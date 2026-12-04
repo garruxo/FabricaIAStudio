@@ -40,9 +40,9 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 2. Conecta el móvil a la misma Wi-Fi.
 3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
 4. Introduce el valor de MASTER_API_TOKEN.
-5. Usa **Instalar app** o el menú de Chrome → **Añadir a pantalla de inicio**.
+5. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La aplicación es una PWA servida por el propio servidor. No necesita instalar Ollama ni modelos en Android. Para distribuir un APK nativo será necesario añadir posteriormente un empaquetado Android (por ejemplo, Capacitor).
+La PWA se sirve desde el propio servidor. Además, el repositorio incluye una aplicación Android nativa ligera que abre esa misma centralita en un WebView y permite configurar la IP del PC al iniciar. El APK de depuración se genera como artefacto de GitHub Actions. El móvil no necesita Ollama ni modelos locales.
 
 ## Funciones de la centralita
 
