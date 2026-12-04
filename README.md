@@ -7,7 +7,7 @@ El PC Linux es el nodo principal: ejecuta Ollama, Redis/Celery, los trabajadores
 ## Arquitectura
 
 - **Servidor central (PC Linux):** FastAPI, Ollama, Redis y trabajadores Celery.
-- **Aplicación móvil:** PWA instalable desde el navegador Android. Se sirve desde el propio servidor.
+- **Aplicación móvil:** PWA móvil servida desde el propio servidor y APK Android nativo que se conecta a él.
 - **Conexión:** LAN/Wi-Fi. La API se protege con un token configurado por el usuario.
 - **Primer departamento operativo:** Fábrica Shorts IA.
 - **Departamentos previstos:** cine, guiones, imagen y audio. Se muestran como módulos preparados, todavía no son motores de producción independientes.
@@ -33,7 +33,7 @@ docker compose up -d --build
 docker compose ps
 ~~~
 
-Abre el panel desde el PC en http://127.0.0.1:8080. Desde un móvil conectado a la misma Wi-Fi, abre http://IP_LOCAL_DEL_PC:8080, introduce el mismo token y usa la opción **Instalar app** del navegador si está disponible.
+Abre el panel desde el PC en http://127.0.0.1:8080. Desde un móvil conectado a la misma Wi-Fi, instala el APK del artefacto de GitHub Actions o abre http://IP_LOCAL_DEL_PC:8080 en Chrome. En el APK, introduce esa dirección al iniciar y después el token del servidor.
 
 Para conocer la IP local del PC en Linux:
 
@@ -57,8 +57,8 @@ hostname -I
 
 ## Alcance actual
 
-La PWA permite conectarse al servidor, consultar el estado de la centralita, ver departamentos, enviar temas a Fábrica Shorts IA, seguir trabajos y descargar MP4 terminados. Los departamentos adicionales son una estructura preparada para futuras integraciones. La PWA es instalable desde Android; no es todavía un APK nativo.
+La PWA permite conectarse al servidor, consultar el estado de la centralita, ver departamentos, enviar temas a Fábrica Shorts IA, seguir trabajos y descargar MP4 terminados. Los departamentos adicionales son una estructura preparada para futuras integraciones. El repositorio incluye un proyecto Android nativo y un flujo de GitHub Actions que genera un APK de depuración. La PWA también está disponible desde el navegador; para instalarla como PWA completa por LAN se recomienda configurar HTTPS.
 
 ## Artefactos
 
-GitHub Actions valida la sintaxis y las pruebas, construye la imagen Docker y empaqueta el proyecto ZIP como artefacto descargable.
+GitHub Actions valida el backend, construye la imagen Docker, empaqueta el proyecto ZIP y genera el APK Android como artefactos descargables.
