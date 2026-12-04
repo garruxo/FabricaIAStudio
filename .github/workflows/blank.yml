@@ -39,12 +39,12 @@ jobs:
         working-directory: .
         run: |
           mkdir -p dist
-          zip -r dist/fabrica-shorts-${{ github.sha }}.zip fabrica-shorts \
+          zip -r dist/master-studio-ai-${{ github.sha }}.zip README.md fabrica-shorts android-master \
             -x '*/__pycache__/*' '*/.pytest_cache/*' '*/.env' '*/salida/*'
       - name: Publicar artefacto
         uses: actions/upload-artifact@v4
         with:
-          name: fabrica-shorts-${{ github.sha }}
+          name: master-studio-ai-source-${{ github.sha }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 30
