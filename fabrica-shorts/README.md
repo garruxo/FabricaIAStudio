@@ -1,61 +1,79 @@
-# Fábrica Distribuida de Shorts con IA
+# MASTER STUDIO AI + Fábrica Distribuida de Shorts
 
-Sistema multi-nodo para producir vídeos verticales: Ollama genera el guion, Edge-TTS crea la voz, Faster-Whisper genera subtítulos y FFmpeg monta el MP4. Celery distribuye las etapas entre trabajadores independientes.
+Este módulo contiene la API de la centralita, la PWA de control móvil y el primer departamento de producción de vídeo.
 
-## Requisitos
+## Arquitectura
 
-- Docker Engine y Docker Compose v2.
-- Ollama ejecutándose en el equipo anfitrión y un modelo descargado (por defecto `qwen2.5:7b`).
-- Una clave de API de Pexels para obtener el vídeo de fondo.
-- Conexión a Internet para Edge-TTS, Pexels y la descarga inicial del modelo Whisper.
+- **PC Linux:** servidor central y procesamiento de IA.
+- **Android:** PWA que se conecta al PC por Wi-Fi/LAN.
+- **API:** FastAPI en el puerto 8080.
+- **Cola:** Redis + Celery.
+- **IA de guion:** Ollama.
+- **Voz:** Edge-TTS.
+- **Subtítulos:** Faster-Whisper.
+- **Montaje:** FFmpeg.
+- **Vídeo de fondo:** Pexels.
 
-## Inicio rápido
+El teléfono solo envía órdenes, consulta estados y descarga los resultados. El trabajo pesado se realiza en el PC.
 
-```bash
+## Instalar en el PC
+
+~~~bash
 cp .env.example .env
-# Edita .env y añade PEXELS_API_KEY
-# Comprueba que Ollama responde en http://localhost:11434
-# Descarga el modelo elegido: ollama pull qwen2.5:7b
+openssl rand -hex 32
+~~~
+
+Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY y revisa OLLAMA_URL y OLLAMA_MODEL.
+
+~~~bash
+ollama pull qwen2.5:7b
 mkdir -p salida
 docker compose up -d --build
 docker compose ps
-```
+~~~
 
-La API queda publicada únicamente en `127.0.0.1:8080` por defecto. Documentación interactiva: `http://127.0.0.1:8080/docs`.
+El servicio se publica en la interfaz definida por API_BIND. Para control desde otros dispositivos de la misma red Wi-Fi, el ejemplo usa API_BIND=0.0.0.0. Mantén esa interfaz dentro de una LAN privada y no abras el puerto en el router.
 
-## Crear un vídeo
+## Conectar Android
 
-```bash
+1. En el PC, ejecuta hostname -I y anota la IP local.
+2. Conecta el móvil a la misma Wi-Fi.
+3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
+4. Introduce el valor de MASTER_API_TOKEN.
+5. Usa **Instalar app** o el menú de Chrome → **Añadir a pantalla de inicio**.
+
+La aplicación es una PWA servida por el propio servidor. No necesita instalar Ollama ni modelos en Android. Para distribuir un APK nativo será necesario añadir posteriormente un empaquetado Android (por ejemplo, Capacitor).
+
+## Funciones de la centralita
+
+- Estado del servidor y conexión a Redis/trabajadores.
+- Panel de departamentos y módulos previstos.
+- Envío de trabajos a Fábrica Shorts IA.
+- Seguimiento de tareas y descarga de MP4.
+- Autenticación Bearer mediante token local.
+
+Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
+
+## Crear un Short
+
+Desde el panel, abre **Fábrica Shorts IA**, escribe un tema y envíalo a producción. También está disponible la API:
+
+~~~bash
 curl -X POST http://127.0.0.1:8080/crear-short \
+  -H "Authorization: Bearer $MASTER_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"tema":"Cinco curiosidades del océano"}'
-```
+~~~
 
-La respuesta incluye `job_id` y `task_id`. Consulta el avance con:
+La respuesta incluye job_id y task_id. La interfaz consulta el progreso y ofrece descargar el MP4 cuando termina.
 
-```bash
-curl http://127.0.0.1:8080/trabajos/TASK_ID
-curl http://127.0.0.1:8080/nodos
-```
+## Seguridad
 
-Los MP4 terminados se guardan en `salida/<job_id>/SHORT_FINAL.mp4`.
+No uses el token de ejemplo. No publiques Redis ni la API en Internet. Si necesitas acceso fuera de casa, prepara una VPN y HTTPS antes de abrir el servicio a redes externas.
 
-## Nodos adicionales
+## Pruebas
 
-Para añadir máquinas de audio o renderizado, instala Docker y usa la misma imagen/código, con el mismo `REDIS_URL` y el volumen compartido de `salida`. Arranca solo la cola asignada:
-
-```bash
-celery -A worker worker --loglevel=INFO -Q audio -n audio@%h --concurrency=1
-celery -A worker worker --loglevel=INFO -Q render -n render@%h --concurrency=1
-```
-
-No expongas Redis ni la API a Internet sin autenticación, TLS y reglas de red adecuadas. En una red LAN, limita el acceso a dispositivos de confianza.
-
-## Desarrollo y pruebas
-
-```bash
+~~~bash
 python -m pip install -r requirements.txt pytest
 pytest -q
-```
-
-El primer uso de Faster-Whisper descarga el modelo seleccionado. En equipos con poca RAM, conserva `WHISPER_MODEL=base` o prueba `tiny`.
+~~~
