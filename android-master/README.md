@@ -22,3 +22,6 @@ gradle --no-daemon :app:assembleDebug
 APK: app/build/outputs/apk/debug/app-debug.apk
 
 El APK de depuración es para pruebas e instalación manual. Para distribuirlo públicamente habrá que generar una versión release firmada con una clave privada propia.
+
+
+La compilación automatizada del APK se ejecuta en el flujo de GitHub Actions del repositorio.
