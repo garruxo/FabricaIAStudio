@@ -1,0 +1,11 @@
+.git
+.github
+.venv
+__pycache__
+.pytest_cache
+.env
+salida/*
+!salida/.gitkeep
+redis_data
+*.mp4
+*.mp3

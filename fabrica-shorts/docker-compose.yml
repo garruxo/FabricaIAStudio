@@ -1,0 +1,80 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  maestro:
+    build: .
+    command: ["uvicorn", "maestro:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "127.0.0.1:\${API_PORT:-8080}:8080"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_URL: \${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: \${OLLAMA_MODEL:-qwen2.5:7b}
+      SALIDA_DIR: /app/salida
+    volumes:
+      - ./salida:/app/salida
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker_cerebro:
+    build: .
+    command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "cerebro", "-n", "cerebro@%h"]
+    environment: &worker_env
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_URL: \${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: \${OLLAMA_MODEL:-qwen2.5:7b}
+      PEXELS_API_KEY: \${PEXELS_API_KEY:-}
+      SALIDA_DIR: /app/salida
+    volumes:
+      - ./salida:/app/salida
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker_audio:
+    build: .
+    command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "audio", "-n", "audio@%h", "--concurrency=1"]
+    environment:
+      <<: *worker_env
+      WHISPER_MODEL: \${WHISPER_MODEL:-base}
+      WHISPER_DEVICE: \${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: \${WHISPER_COMPUTE_TYPE:-int8}
+    volumes:
+      - ./salida:/app/salida
+      - whisper_cache:/root/.cache
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker_render:
+    build: .
+    command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "render", "-n", "render@%h", "--concurrency=1"]
+    environment: *worker_env
+    volumes:
+      - ./salida:/app/salida
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  whisper_cache:

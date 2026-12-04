@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+salida/*
+!salida/.gitkeep
+redis_data/
+*.mp3
+*.mp4
+*.srt
