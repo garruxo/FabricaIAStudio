@@ -34,17 +34,17 @@ jobs:
       - name: Ejecutar pruebas
         run: pytest -q
       - name: Construir imagen Docker
-        run: docker build -t fabrica-shorts:\${{ github.sha }} .
+        run: docker build -t fabrica-shorts:${{ github.sha }} .
       - name: Crear paquete ZIP
         working-directory: .
         run: |
           mkdir -p dist
-          zip -r dist/fabrica-shorts-\${{ github.sha }}.zip fabrica-shorts \
+          zip -r dist/fabrica-shorts-${{ github.sha }}.zip fabrica-shorts \
             -x '*/__pycache__/*' '*/.pytest_cache/*' '*/.env' '*/salida/*'
       - name: Publicar artefacto
         uses: actions/upload-artifact@v4
         with:
-          name: fabrica-shorts-\${{ github.sha }}
+          name: fabrica-shorts-${{ github.sha }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 30
