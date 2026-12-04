@@ -1,0 +1,14 @@
+{
+  "name": "MASTER STUDIO AI",
+  "short_name": "MASTER AI",
+  "description": "Centralita local para departamentos de inteligencia artificial",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#101827",
+  "lang": "es",
+  "icons": [
+    {"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}
