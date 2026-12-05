@@ -30,11 +30,11 @@ CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 AI_CONFIG_FILE = WORK_DIR / "node_ai.json"
 MODEL_CATALOG = [
-    {"name": "qwen3:0.6b", "ram_mb": 1100, "disk_gb": 0.7, "level": "ultraligero"},
-    {"name": "qwen3:1.7b", "ram_mb": 2300, "disk_gb": 1.4, "level": "ligero"},
-    {"name": "qwen3:4b", "ram_mb": 4600, "disk_gb": 2.8, "level": "equilibrado"},
-    {"name": "qwen3:8b", "ram_mb": 8500, "disk_gb": 5.2, "level": "avanzado"},
-    {"name": "qwen3:14b", "ram_mb": 14500, "disk_gb": 9.5, "level": "potente"},
+    {"name": "qwen3:0.6b", "ram_mb": 1100, "disk_gb": 0.7, "min_cores": 1, "level": "ultraligero"},
+    {"name": "qwen3:1.7b", "ram_mb": 2300, "disk_gb": 1.4, "min_cores": 2, "level": "ligero"},
+    {"name": "qwen3:4b", "ram_mb": 4600, "disk_gb": 2.8, "min_cores": 4, "level": "equilibrado"},
+    {"name": "qwen3:8b", "ram_mb": 8500, "disk_gb": 5.2, "min_cores": 6, "level": "avanzado"},
+    {"name": "qwen3:14b", "ram_mb": 14500, "disk_gb": 9.5, "min_cores": 8, "level": "potente"},
 ]
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
 ACTIVE_TASKS = 0
@@ -58,7 +58,7 @@ def selected_model() -> str:
         return ""
 
 
-def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int,
+def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int, cpu_cores: int,
                 ollama_models: list[str]) -> dict:
     ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     ollama_available = bool(shutil.which("ollama"))
@@ -79,7 +79,7 @@ def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int,
     if vram_mb:
         usable_ram += int(vram_mb * 0.65)
     fitting = [item for item in MODEL_CATALOG
-               if item["ram_mb"] <= usable_ram and item["disk_gb"] * 1.25 <= disk_free_gb]
+               if item["ram_mb"] <= usable_ram and item["disk_gb"] * 1.25 <= disk_free_gb and item["min_cores"] <= cpu_cores]
     recommended = fitting[-1]["name"] if fitting else MODEL_CATALOG[0]["name"]
     return {
         "ollama_available": ollama_available, "installed_models": installed,
@@ -123,7 +123,7 @@ def hardware_benchmark() -> dict:
     except (AttributeError, OSError):
         load = 0.0
     disk_free_gb = round(usage.free / (1024 ** 3), 2)
-    ai = discover_ai(available, disk_free_gb, vram, [])
+    ai = discover_ai(available, disk_free_gb, vram, cores, [])
     audio_engines = []
     if importlib.util.find_spec("edge_tts"):
         audio_engines.append("edge-tts")
@@ -209,10 +209,13 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
             raise RuntimeError("Este modelo supera la memoria o el espacio libre detectado en el dispositivo.")
         if not profile["ollama_available"]:
             raise RuntimeError("Ollama no está instalado o no está iniciado. Instala el motor Ollama para este sistema y vuelve a analizar.")
-        result = subprocess.run(["ollama", "pull", model], capture_output=True,
-                                text=True, timeout=3600, check=False)
-        if result.returncode != 0:
-            raise RuntimeError((result.stderr or result.stdout or "No se pudo descargar el modelo")[-1200:])
+        ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        try:
+            response = requests.post(ollama_url + "/api/pull",
+                                     json={"name": model, "stream": False}, timeout=3600)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise RuntimeError(f"No se pudo descargar el modelo desde Ollama: {exc}") from exc
         AI_CONFIG_FILE.write_text(json.dumps({"model": model}, ensure_ascii=False), encoding="utf-8")
         return {"action": action, "model": model, "installed": True,
                 "profile": hardware_benchmark(), "processed_by": NAME}
@@ -264,7 +267,7 @@ def execute(task: dict) -> dict:
             raise ValueError(f"La tarea {kind} requiere instrucciones.")
         context = str(payload.get("context", "")).strip()
         ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-        model = selected_model() or discover_ai(hardware_benchmark()["ram_available_mb"], hardware_benchmark()["disk_free_gb"], hardware_benchmark()["vram_mb"], [])["recommended_model"]
+        model = selected_model() or discover_ai(hardware_benchmark()["ram_available_mb"], hardware_benchmark()["disk_free_gb"], hardware_benchmark()["vram_mb"], hardware_benchmark()["cpu_cores"], [])["recommended_model"]
         system = {
             "script": "Eres guionista profesional. Devuelve SOLO un objeto JSON válido con las claves titulo, locucion y busqueda_video. Sin markdown ni texto adicional. Crea guiones originales y breves para Shorts verticales de unos 45 segundos.",
             "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
