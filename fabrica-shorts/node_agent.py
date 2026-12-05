@@ -112,6 +112,8 @@ def hardware_benchmark() -> dict:
     tools = [name for name in ("ffmpeg", "ffprobe", "ollama") if shutil.which(name)]
     if importlib.util.find_spec("edge_tts"):
         tools.append("edge-tts")
+    if os.getenv("PEXELS_API_KEY", "").strip():
+        tools.append("pexels")
     gpu_name, vram, gpu = "", 0, False
     if shutil.which("nvidia-smi"):
         try:
