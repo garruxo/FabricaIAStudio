@@ -121,3 +121,17 @@ La app Nodo ofrece instalación y estado de:
 - Edge TTS para voces.
 - FFmpeg para montaje y render de vídeo.
 Las órdenes `node_setup` se enrutan exclusivamente al dispositivo cuyo `NODE_ID` coincide con el destino. Android/Termux admite FFmpeg mediante `pkg`; Ollama no se instala automáticamente allí porque no tiene un instalador oficial equivalente.
+
+
+## Aplicación de escritorio independiente (Kali Linux)
+
+La aplicación principal ya puede abrirse sin Docker ni servidor. Instala la interfaz de escritorio con:
+
+~~~bash
+sudo apt update
+sudo apt install -y python3 python3-tk
+cd ~/FabricaIAStudio/fabrica-shorts
+bash scripts/install-desktop-kali.sh
+~~~
+
+Consulta [DESKTOP_KALI.md](./DESKTOP_KALI.md). El escritorio permite crear proyectos y guardar tareas localmente; el servidor distribuido, Redis y la conexión Android se activan bajo demanda desde **Centro de control**. Las tareas guardadas localmente todavía no se envían automáticamente a los nodos: para producción distribuida se usa el backend existente.
