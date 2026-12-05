@@ -11,7 +11,6 @@ import threading
 import time
 from pathlib import Path
 
-import edge_tts
 import requests
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -103,6 +102,7 @@ def execute(task: dict) -> dict:
         voice = str(payload.get("voice", "es-ES-AlvaroNeural"))
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         output = WORK_DIR / f"{task['task_id']}-voice.mp3"
+        import edge_tts
         async def make_audio():
             await edge_tts.Communicate(text, voice).save(str(output))
         asyncio.run(make_audio())
