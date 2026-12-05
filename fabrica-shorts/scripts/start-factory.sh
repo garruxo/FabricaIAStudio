@@ -13,10 +13,12 @@ if ! docker info >/dev/null 2>&1; then
 fi
 if [ ! -f .env ]; then
   cp .env.example .env
+fi
+if grep -q "^MASTER_API_TOKEN=CAMBIA_ESTE_TOKEN" .env || ! grep -q "^MASTER_API_TOKEN=." .env; then
   TOKEN="$(openssl rand -hex 32)"
   sed -i "s/^MASTER_API_TOKEN=.*/MASTER_API_TOKEN=$TOKEN/" .env
   chmod 600 .env
-  echo "Se creó .env con un token nuevo. Guárdalo para iniciar sesión."
+  echo "Se generó un token privado. Puedes consultarlo con: grep MASTER_API_TOKEN .env"
 fi
 docker compose up -d --build
 for i in $(seq 1 60); do
