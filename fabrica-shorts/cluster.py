@@ -41,17 +41,19 @@ JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "developmen
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
-def device_token_valid(raw_token: str, client_ip: str | None = None) -> bool:
+def device_token_valid(raw_token: str, client_ip: str | None = None, required_role: str | None = None) -> bool:
     if not raw_token:
         return False
     digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     with connect() as db:
         rows = db.execute(
-            "SELECT id,ip_address,token_hash FROM device_tokens WHERE revoked_at IS NULL"
+            "SELECT id,ip_address,token_hash,role FROM device_tokens WHERE revoked_at IS NULL"
         ).fetchall()
     for row in rows:
         if not secrets.compare_digest(digest, row["token_hash"]):
             continue
+        if required_role and row["role"] != required_role:
+            return False
         if client_ip:
             try:
                 presented_ip = ipaddress.ip_address(client_ip)
@@ -83,8 +85,11 @@ def connect() -> sqlite3.Connection:
     db.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, ip_address TEXT NOT NULL,
         token_hash TEXT NOT NULL, created_at REAL NOT NULL,
-        last_used REAL, revoked_at REAL
+        last_used REAL, revoked_at REAL, role TEXT NOT NULL DEFAULT 'worker'
     )""")
+    token_columns = {row["name"] for row in db.execute("PRAGMA table_info(device_tokens)").fetchall()}
+    if "role" not in token_columns:
+        db.execute("ALTER TABLE device_tokens ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
     db.execute("""CREATE TABLE IF NOT EXISTS nodes (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
         capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
