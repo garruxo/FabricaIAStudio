@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     private JSONObject lastNetwork = new JSONObject();
     private JSONArray aiNodes = new JSONArray();
     private String cloudModel = "";
+    private boolean queuePaused = false;
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
     private String server() { return prefs().getString(SERVER_KEY, "").replaceAll("/+$", ""); }
@@ -120,7 +121,7 @@ public class MainActivity extends Activity {
         String[] pages = {"Inicio", "Producción", "Nodos", "IA", "Ajustes"};
         for (String p : pages) {
             Button b = navButton(p, p.equals(currentPage));
-            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p)) refreshNetwork(); if ("IA".equals(p)) loadCloudModel(); });
+            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p) || "Producción".equals(p)) refreshNetwork(); if ("Producción".equals(p)) loadQueueState(); if ("IA".equals(p)) loadCloudModel(); });
             nav.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
     }
@@ -205,16 +206,59 @@ public class MainActivity extends Activity {
     private void renderProduction() {
         LinearLayout c = card();
         c.addView(text("Estado de producción", 18, TEXT, true));
-        c.addView(text("La aplicación consulta el estado real de la centralita. Los trabajos nuevos aparecerán aquí al conectarse el flujo de órdenes.", 13, MUTED, false));
-        Button refresh = actionButton("ACTUALIZAR");
-        refresh.setOnClickListener(v -> refreshAll());
+        c.addView(text("MASTER puede pausar la entrada de nuevas tareas, consultar la actividad, cancelar trabajos aún en cola y reintentar tareas fallidas.", 13, MUTED, false));
+        Button refresh = actionButton("ACTUALIZAR ACTIVIDAD");
+        refresh.setOnClickListener(v -> { refreshAll(); refreshNetwork(); loadQueueState(); });
         c.addView(refresh);
+        Button queue = secondaryButton(queuePaused ? "REANUDAR PRODUCCIÓN" : "PAUSAR NUEVAS TAREAS");
+        queue.setOnClickListener(v -> {
+            JSONObject body = new JSONObject();
+            try { body.put("paused", !queuePaused); } catch (Exception ignored) {}
+            request("PUT", "/api/production/queue", body.toString(), result -> {
+                queuePaused = result.optBoolean("paused");
+                renderPage();
+            }, error -> message(error));
+        });
+        c.addView(queue);
+        c.addView(text(queuePaused ? "COLA PAUSADA · Las tareas ya iniciadas continúan." : "COLA ACTIVA · Los nodos pueden recibir nuevos trabajos.", 11, queuePaused ? Color.rgb(255,190,90) : GREEN, true));
         content.addView(c);
+
         LinearLayout info = card();
         info.addView(text("Conexión", 16, TEXT, true));
         info.addView(text("Servidor: " + (server().isEmpty() ? "No configurado" : server()), 12, MUTED, false));
-        info.addView(text("Autenticación: " + (token().isEmpty() ? "Pendiente" : "Token guardado"), 12, MUTED, false));
+        info.addView(text("Autenticación: " + (token().isEmpty() ? "Pendiente" : "Token MASTER guardado"), 12, MUTED, false));
         content.addView(info);
+
+        LinearLayout activity = card();
+        activity.addView(text("Actividad de la fábrica", 17, TEXT, true));
+        JSONArray tasks = lastNetwork.optJSONArray("tasks");
+        if (tasks == null || tasks.length() == 0) {
+            activity.addView(text("No hay tareas recientes. Actualiza la actividad o envía una nueva orden.", 12, MUTED, false));
+        } else {
+            for (int i=0; i<Math.min(tasks.length(), 15); i++) {
+                JSONObject task = tasks.optJSONObject(i); if (task == null) continue;
+                String taskId = task.optString("id", "");
+                String state = task.optString("status", "queued").toLowerCase();
+                activity.addView(text(task.optString("kind", "tarea").toUpperCase() + " · " + state.toUpperCase(), 12, TEXT, true));
+                activity.addView(text("Nodo: " + task.optString("node_name", "Sin asignar") + " · " + taskId, 10, MUTED, false));
+                if ("queued".equals(state) || "failed".equals(state)) {
+                    Button action = secondaryButton("queued".equals(state) ? "Cancelar tarea" : "Reintentar tarea");
+                    action.setOnClickListener(v -> request("POST", "/api/production/tasks/" + taskId + ( "queued".equals(state) ? "/cancel" : "/retry"), "{}", result -> {
+                        message("Estado actualizado: " + result.optString("status"));
+                        refreshNetwork();
+                    }, error -> message(error)));
+                    activity.addView(action);
+                }
+            }
+        }
+        content.addView(activity);
+    }
+
+    private void loadQueueState() {
+        request("GET", "/api/production/queue", null, data -> {
+            queuePaused = data.optBoolean("paused");
+            if (currentPage.equals("Producción")) renderPage();
+        }, error -> message("No se pudo consultar la cola: " + error));
     }
 
     private void renderNodes() {
@@ -554,7 +598,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNetwork() {
-        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos")) renderPage(); },
+        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción")) renderPage(); },
             error -> message("No se pudo cargar la red: " + error));
     }
 
