@@ -193,9 +193,8 @@ def claim_task(node_id: str):
             "SELECT department FROM node_departments WHERE node_id=?", (node_id,)
         ).fetchall()}
         allowed = SENIOR_TASKS if node["role"] == "senior" else JUNIOR_TASKS
-        if assigned:
-            department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS))
-            allowed = (allowed & {"text", "review", "metadata"}) | department_tasks
+        department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
+        allowed = (allowed & {"text", "review", "metadata"}) | department_tasks
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
@@ -217,8 +216,8 @@ def claim_task(node_id: str):
             if node["role"] == "senior" and kind in JUNIOR_TASKS:
                 junior_available = any(
                     junior["active_tasks"] == 0 and
-                    (not junior["departments"] or
-                     any(kind in DEPARTMENTS[d]["tasks"] for d in junior["departments"].split(",") if d in DEPARTMENTS)) and
+                    junior["departments"] and
+                    any(kind in DEPARTMENTS[d]["tasks"] for d in junior["departments"].split(",") if d in DEPARTMENTS) and
                     (not json.loads(junior["capabilities"]) or
                      kind in json.loads(junior["capabilities"]) or
                      any(kind in DEPARTMENTS[d]["tasks"] for d in (junior["departments"] or "").split(",") if d in DEPARTMENTS))
