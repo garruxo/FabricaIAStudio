@@ -6,6 +6,7 @@ central autenticada. SQLite conserva el estado de coordinación en SALIDA_DIR.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -40,24 +41,36 @@ JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "developmen
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
-def device_token_valid(raw_token: str) -> bool:
+def device_token_valid(raw_token: str, client_ip: str | None = None) -> bool:
     if not raw_token:
         return False
     digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     with connect() as db:
         rows = db.execute(
-            "SELECT token_hash FROM device_tokens WHERE revoked_at IS NULL"
+            "SELECT id,ip_address,token_hash FROM device_tokens WHERE revoked_at IS NULL"
         ).fetchall()
-    return any(secrets.compare_digest(digest, row["token_hash"]) for row in rows)
+    for row in rows:
+        if not secrets.compare_digest(digest, row["token_hash"]):
+            continue
+        if client_ip:
+            try:
+                presented_ip = ipaddress.ip_address(client_ip)
+                saved_ip = ipaddress.ip_address(row["ip_address"])
+                if presented_ip != saved_ip:
+                    return False
+            except ValueError:
+                return False
+        return True
+    return False
 
 
-def auth(authorization: str | None = Header(default=None)):
+def auth(authorization: str | None = Header(default=None), request: Request = None):
     if not TOKEN:
         raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
     if supplied and secrets.compare_digest(supplied, TOKEN):
         return True
-    if supplied and device_token_valid(supplied):
+    if supplied and device_token_valid(supplied, request.client.host if request and request.client else None):
         return True
     raise HTTPException(401, "Token de dispositivo no válido o revocado.")
 
