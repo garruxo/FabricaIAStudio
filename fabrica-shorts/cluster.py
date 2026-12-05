@@ -40,12 +40,26 @@ JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "developmen
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
+def device_token_valid(raw_token: str) -> bool:
+    if not raw_token:
+        return False
+    digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    with connect() as db:
+        rows = db.execute(
+            "SELECT token_hash FROM device_tokens WHERE revoked_at IS NULL"
+        ).fetchall()
+    return any(secrets.compare_digest(digest, row["token_hash"]) for row in rows)
+
+
 def auth(authorization: str | None = Header(default=None)):
     if not TOKEN:
         raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
-    if not authorization or not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
-        raise HTTPException(401, "Token de nodo no válido.")
-    return True
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, TOKEN):
+        return True
+    if supplied and device_token_valid(supplied):
+        return True
+    raise HTTPException(401, "Token de dispositivo no válido o revocado.")
 
 
 def connect() -> sqlite3.Connection:
@@ -53,6 +67,11 @@ def connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, ip_address TEXT NOT NULL,
+        token_hash TEXT NOT NULL, created_at REAL NOT NULL,
+        last_used REAL, revoked_at REAL
+    )""")
     db.execute("""CREATE TABLE IF NOT EXISTS nodes (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
         capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
