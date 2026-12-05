@@ -16,8 +16,12 @@ DEPARTMENTS=[("Guion y storyboard","Ideas, investigación, estructura y escenas.
 class Studio:
  def __init__(self,root):
   self.root=root; root.title("MASTER STUDIO AI"); root.geometry("1180x760"); root.minsize(900,620); root.configure(bg=BG)
-  self.server_state=tk.StringVar(value="Servidor apagado · modo independiente"); self.status=tk.StringVar(value="Listo. La fábrica de escritorio funciona sin Docker.")
-  self.db_init(); self.style(); self.layout(); self.refresh_server_status()
+  self.server_state=tk.StringVar(value="Preparando servidor…"); self.status=tk.StringVar(value="Iniciando los servicios de la fábrica.")
+  self.compose_lock=threading.Lock(); self.closing=False
+  self.db_init(); self.style(); self.layout()
+  root.protocol("WM_DELETE_WINDOW",self.on_close)
+  self.refresh_server_status()
+  root.after(700,self.start_server)
  def db_init(self):
   with sqlite3.connect(DB_PATH) as db:
    db.execute("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,department TEXT,title TEXT,instructions TEXT,status TEXT DEFAULT 'LOCAL',created_at TEXT)")
@@ -129,10 +133,13 @@ class Studio:
   if not (APP_DIR/"docker-compose.yml").exists():
    self.root.after(0,lambda:messagebox.showerror("No encontrado","No se encuentra docker-compose.yml en "+str(APP_DIR)));return
   try:
-   cmd=["docker","compose","up","-d","--build"] if action=="up" else ["docker","compose","down"]
-   p=subprocess.run(cmd,cwd=APP_DIR,text=True,capture_output=True,timeout=900);ok=p.returncode==0;msg=(p.stdout or p.stderr)[-1800:]
-   self.root.after(0,lambda:self._server_result(ok,msg,action))
-  except Exception as e:self.root.after(0,lambda:messagebox.showerror("Error",str(e)))
+   with self.compose_lock:
+    cmd=["docker","compose","up","-d","--build","redis","maestro"] if action=="up" else ["docker","compose","down","--remove-orphans"]
+    p=subprocess.run(cmd,cwd=APP_DIR,text=True,capture_output=True,timeout=900)
+   ok=p.returncode==0;msg=(p.stdout or p.stderr)[-1800:]
+   if not self.closing:self.root.after(0,lambda:self._server_result(ok,msg,action))
+  except Exception as e:
+   if not self.closing:self.root.after(0,lambda:messagebox.showerror("Error",str(e)))
  def start_server(self):
   from shutil import which
   if not which("docker"):messagebox.showerror("Docker no instalado","El escritorio funciona sin Docker. Instálalo solo si quieres activar el servidor.");return
@@ -141,6 +148,22 @@ class Studio:
   from shutil import which
   if not which("docker"):return
   self.server_state.set("Deteniendo servidor…");threading.Thread(target=self._compose,args=("down",),daemon=True).start()
+ def on_close(self):
+  if self.closing:return
+  self.closing=True
+  self.server_state.set("Cerrando servicios de MASTER STUDIO AI…")
+  self.status.set("Deteniendo los contenedores antes de cerrar.")
+  def shutdown():
+   from shutil import which
+   try:
+    if which("docker") and (APP_DIR/"docker-compose.yml").exists():
+     with self.compose_lock:
+      subprocess.run(["docker","compose","down","--remove-orphans"],cwd=APP_DIR,text=True,capture_output=True,timeout=180)
+   except Exception:
+    pass
+   try:self.root.after(0,self.root.destroy)
+   except tk.TclError:pass
+  threading.Thread(target=shutdown,daemon=True).start()
  def _server_result(self,ok,msg,action):
   self.server_state.set("Servidor iniciado" if ok and action=="up" else ("Servidor detenido" if ok else "No se pudo completar la operación"))
   self.status.set(" ".join(msg.split())[-220:] if msg else self.server_state.get())
