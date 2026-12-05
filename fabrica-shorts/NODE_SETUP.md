@@ -39,7 +39,7 @@ export MASTER_API_URL="http://192.168.1.50:8080"
 export MASTER_API_TOKEN="EL_MISMO_TOKEN_DEL_MASTER"
 export NODE_NAME="senior-edicion-01"
 export NODE_ROLE="senior"
-export NODE_CAPABILITIES="text,review,metadata,video,render"
+export NODE_CAPABILITIES="text,review,metadata,audio,video,render,script,marketing,development,rnd,organization"
 export NODE_CAPACITY="4"
 python node_agent.py
 ~~~
@@ -51,7 +51,7 @@ export MASTER_API_URL="http://192.168.1.50:8080"
 export MASTER_API_TOKEN="EL_MISMO_TOKEN_DEL_MASTER"
 export NODE_NAME="junior-textos-01"
 export NODE_ROLE="junior"
-export NODE_CAPABILITIES="text,review,metadata"
+export NODE_CAPABILITIES="text,review,metadata,script,marketing,development,rnd,organization"
 export NODE_CAPACITY="1"
 python node_agent.py
 ~~~
@@ -136,3 +136,15 @@ Ejemplo de configuración de un nodo trabajador:
 Usa NODE_ROLE=senior para audio y render. El modelo Ollama debe estar descargado y el servicio accesible desde ese nodo. Si el trabajador no tiene Ollama instalado o accesible, las tareas de texto fallarán y volverán a la cola hasta alcanzar el límite de intentos.
 
 **Red local:** el servidor debe publicar la API en la LAN. Usa API_BIND=0.0.0.0 en el archivo .env del servidor y conecta desde los dispositivos con la IP privada del PC y el puerto configurado. No publiques el servicio directamente en Internet.
+
+## Producción completa de Shorts con MASTER
+
+El formulario principal de Fábrica Shorts IA usa ahora /crear-short-distribuido. El flujo es:
+
+1. MASTER pone el guion en la cola y un nodo con el departamento Guion lo genera mediante Ollama.
+2. MASTER valida el JSON del guion y manda la locución a un Senior con Audio asignado.
+3. MASTER busca y descarga el vídeo vertical desde Pexels, aplicando los límites de resolución y tamaño configurados.
+4. Un Senior con Audio asignado recibe el vídeo y el audio, crea los subtítulos y renderiza el MP4 con FFmpeg.
+5. El MP4 vuelve a MASTER, que lo guarda en salida/<workflow_id>/SHORT_FINAL.mp4. El panel muestra las etapas y permite descargarlo.
+
+Para que funcione, asigna Guion a al menos un Junior o Senior y Audio a al menos un Senior. El PC central necesita PEXELS_API_KEY en su .env. Los nodos de texto necesitan Ollama y un modelo descargado; los Senior necesitan edge-tts y FFmpeg. Si no hay un nodo compatible, la tarea espera en cola hasta que haya uno disponible o se agote el tiempo configurado.
