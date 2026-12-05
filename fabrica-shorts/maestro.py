@@ -67,7 +67,7 @@ class DeviceTokenRequest(BaseModel):
     ip_address: str = Field(min_length=3, max_length=64)
 
 
-def require_master_token(authorization: str | None = Header(default=None)):
+def require_master_token(request: Request, authorization: str | None = Header(default=None)):
     """Acepta el token maestro o un token individual emitido para un dispositivo."""
     if not MASTER_API_TOKEN:
         raise HTTPException(
@@ -77,7 +77,7 @@ def require_master_token(authorization: str | None = Header(default=None)):
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
     if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
         return True
-    if supplied and cluster.device_token_valid(supplied):
+    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None):
         return True
     raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
 
