@@ -133,3 +133,38 @@ def test_factory_intelligence_scores_node_with_local_render_tools():
     score, reasons = intelligence._score(node, "render")
     assert score > 100
     assert "Aceleración GPU disponible" in reasons
+
+
+def test_node_setup_commands_are_only_claimed_by_target_device(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    first = cluster.register_node(cluster.NodeRegistration(
+        name="node-first", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    second = cluster.register_node(cluster.NodeRegistration(
+        name="node-second", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    job_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="node_setup",
+        payload={"target_node_id": first, "action": "install_model", "model": "qwen3:1.7b"},
+        priority=1,
+    ))["task_id"]
+    assert cluster.claim_task(second)["task"] is None
+    claimed = cluster.claim_task(first)["task"]
+    assert claimed["task_id"] == job_id
+    assert claimed["payload"]["target_node_id"] == first
+
+
+def test_ai_model_recommendation_scales_to_local_hardware(monkeypatch):
+    import node_agent
+
+    monkeypatch.setattr(node_agent.shutil, "which", lambda _name: None)
+    def no_local_ollama(*_args, **_kwargs):
+        raise node_agent.requests.RequestException("not running")
+    monkeypatch.setattr(node_agent.requests, "get", no_local_ollama)
+    small = node_agent.discover_ai(6000, 20, 0, 2, [])
+    large = node_agent.discover_ai(13000, 30, 0, 8, [])
+    assert small["recommended_model"] == "qwen3:1.7b"
+    assert large["recommended_model"] == "qwen3:8b"
+    assert not small["ollama_available"]
