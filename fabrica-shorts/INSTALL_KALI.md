@@ -28,12 +28,24 @@ docker compose version
 docker info
 ```
 
-Si tu repositorio ya está descargado, entra en la carpeta `FabricaIAStudio/fabrica-shorts`. Si todavía no:
+Si ya tienes el repositorio descargado, actualízalo y cambia a la rama del PR (los cambios aún no están en `main`):
+
+```bash
+cd ~/FabricaIAStudio
+git fetch origin
+git checkout feature/distributed-factory-nodes
+git pull origin feature/distributed-factory-nodes
+cd fabrica-shorts
+```
+
+Si todavía no tienes el repositorio:
 
 ```bash
 cd ~
 git clone https://github.com/garruxo/FabricaIAStudio.git
-cd FabricaIAStudio/fabrica-shorts
+cd FabricaIAStudio
+git checkout feature/distributed-factory-nodes
+cd fabrica-shorts
 ```
 
 ## 3. Preparar el servidor
