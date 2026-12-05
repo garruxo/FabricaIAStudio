@@ -298,6 +298,10 @@ def claim_task(node_id: str):
                              "development": "ollama", "rnd": "ollama",
                              "organization": "ollama", "audio": "edge-tts", "assets": "pexels",
                              "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
+            if task_payload and task_payload.get("ai_provider") == "cloud" and kind in {
+                "text", "script", "marketing", "development", "rnd", "organization"
+            }:
+                required_tool = None
             if hw and required_tool and required_tool not in tools:
                 return -1
             score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
@@ -442,6 +446,8 @@ class WorkTaskSubmission(BaseModel):
     instructions: str = Field(min_length=3, max_length=12000)
     context: str = Field(default="", max_length=12000)
     priority: int = Field(default=5, ge=1, le=10)
+    ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
+    ai_model: str = Field(default="", max_length=120)
 
 
 @router.get("/departments", dependencies=[Depends(auth)])
@@ -485,7 +491,8 @@ def create_department_task(body: WorkTaskSubmission):
     task_id, now = str(uuid.uuid4()), time.time()
     payload = {"title": body.title, "instructions": body.instructions,
                "context": body.context, "_priority": body.priority,
-               "department": body.department}
+               "department": body.department, "ai_provider": body.ai_provider,
+               "ai_model": body.ai_model}
     with connect() as db:
         db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
                       VALUES(?,?,?,'queued',?,?)""",
