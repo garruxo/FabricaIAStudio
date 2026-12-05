@@ -41,7 +41,7 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 4. Introduce el valor de MASTER_API_TOKEN.
 5. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La PWA se sirve desde el propio servidor. Además, el repositorio incluye una aplicación Android nativa ligera que abre esa misma centralita en un WebView y permite configurar la IP del PC al iniciar. El APK de depuración se genera como artefacto de GitHub Actions. El móvil no necesita Ollama ni modelos locales.
+La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. La primera vez solicita la IP local y el valor de `MASTER_API_TOKEN`; ambos quedan guardados en el dispositivo. El APK de depuración se genera como artefacto de GitHub Actions. El móvil no necesita Ollama ni modelos locales.
 
 ## Funciones de la centralita
 
