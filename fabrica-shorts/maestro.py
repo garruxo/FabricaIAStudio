@@ -68,6 +68,14 @@ class DeviceTokenRequest(BaseModel):
     role: str = Field(default="worker", pattern="^(master|worker)$")
 
 
+class InstallModelsRequest(BaseModel):
+    models: list[str] = Field(min_length=1, max_length=10)
+
+
+class SelectModelRequest(BaseModel):
+    model: str = Field(min_length=3, max_length=80)
+
+
 def require_master_token(request: Request, authorization: str | None = Header(default=None)):
     """Acepta el token maestro o un token individual emitido para un dispositivo."""
     if not MASTER_API_TOKEN:
@@ -143,6 +151,79 @@ def revoke_device_token(device_id: str):
     if not cur.rowcount:
         raise HTTPException(status_code=404, detail="Dispositivo no encontrado o ya revocado.")
     return {"device_id": device_id, "revoked": True}
+
+
+@app.get("/api/session", dependencies=[Depends(require_master_token)])
+def current_session():
+    return {"role": "master", "permissions": ["production:read", "production:write", "nodes:manage", "devices:manage", "ai:manage", "marketing:approve"]}
+
+
+@app.get("/api/ai/nodes", dependencies=[Depends(require_master_token)])
+def list_node_ai():
+    with cluster.connect() as db:
+        rows = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+    result = []
+    for row in rows:
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        result.append({
+            "node_id": node["id"], "name": node["name"], "role": node["role"],
+            "status": node["status"], "last_seen": node["last_seen"],
+            "ollama_available": benchmark.get("ollama_available", False),
+            "installed_models": benchmark.get("installed_models", []),
+            "selected_model": benchmark.get("selected_model", ""),
+            "model_options": benchmark.get("model_options", []),
+            "recommended_model": benchmark.get("recommended_model", ""),
+            "disk_free_gb": benchmark.get("disk_free_gb", 0),
+        })
+    return {"nodes": result}
+
+
+@app.post("/api/ai/nodes/{node_id}/models", status_code=202, dependencies=[Depends(require_master_token)])
+def install_node_models(node_id: str, body: InstallModelsRequest):
+    selected = list(dict.fromkeys(body.models))
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Nodo desconocido.")
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        if time.time() - node["last_seen"] > 90:
+            raise HTTPException(409, "El nodo está desconectado.")
+        if not benchmark.get("ollama_available"):
+            raise HTTPException(409, "Ollama no está instalado o iniciado en este nodo.")
+        options = {item.get("name"): item for item in benchmark.get("model_options", [])}
+        unsupported = [model for model in selected if model not in options]
+        if unsupported:
+            raise HTTPException(422, "El hardware no admite: " + ", ".join(unsupported))
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": "install_models", "models": selected, "target_node_id": node_id,
+                   "_priority": 1, "title": "Descargar modelos de IA"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "models": selected, "status": "queued"}
+
+
+@app.post("/api/ai/nodes/{node_id}/select-model", status_code=202, dependencies=[Depends(require_master_token)])
+def select_node_model(node_id: str, body: SelectModelRequest):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Nodo desconocido.")
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        if body.model not in benchmark.get("installed_models", []):
+            raise HTTPException(422, "El modelo seleccionado no está instalado en ese nodo.")
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": "select_model", "model": body.model, "target_node_id": node_id,
+                   "_priority": 1, "title": "Seleccionar modelo IA"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "model": body.model, "status": "queued"}
 
 
 @app.get("/", include_in_schema=False)
