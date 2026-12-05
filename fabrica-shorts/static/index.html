@@ -54,11 +54,12 @@
          <button id="activate-ai-model" class="button secondary" type="button">Establecer modelo activo</button>
          <div id="ai-model-feedback" class="form-note" role="status"></div>
        </section>
-       <section class="section-head"><div><p class="eyebrow">CLOUD AI GATEWAY</p><h2>Inteligencia artificial en la nube</h2><p class="muted-copy">Configura un proveedor compatible con la API OpenAI (por ejemplo OpenAI, OpenRouter, Groq o DeepSeek). La clave se guarda únicamente en el servidor MASTER y no se envía a los nodos.</p></div></section>
+       <section class="section-head"><div><p class="eyebrow">CLOUD AI GATEWAY</p><h2>Inteligencia artificial en la nube</h2><p class="muted-copy">Conecta directamente OpenAI, Anthropic Claude o Google Gemini; también admite servicios compatibles con OpenAI. La clave se guarda únicamente en MASTER y nunca se envía a los nodos.</p></div></section>
        <section class="panel cloud-ai-panel">
          <form id="cloud-ai-form">
-           <label for="cloud-base-url">URL base HTTPS del proveedor</label><input id="cloud-base-url" type="url" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1" required>
-           <label for="cloud-model">Modelo cloud</label><input id="cloud-model" maxlength="120" placeholder="Ej. gpt-4.1-mini" required>
+           <label for="cloud-provider">Proveedor de IA</label><select id="cloud-provider"><option value="openai">OpenAI · GPT</option><option value="anthropic">Anthropic · Claude</option><option value="gemini">Google · Gemini</option><option value="openai_compatible">Otro proveedor compatible con OpenAI</option></select>
+           <label for="cloud-base-url">URL base HTTPS <span class="muted-copy">(automática salvo proveedor compatible)</span></label><input id="cloud-base-url" type="url" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1" required>
+           <label for="cloud-model">Identificador exacto del modelo</label><input id="cloud-model" maxlength="120" placeholder="Ej. gpt-4.1-mini / claude-sonnet / gemini-2.5-flash" required>
            <label for="cloud-api-key">Clave API del proveedor</label><input id="cloud-api-key" type="password" autocomplete="new-password" placeholder="Pega la clave API (se conserva si lo dejas vacío)">
            <label class="inline-check"><input id="cloud-enabled" type="checkbox"> Activar IA cloud para tareas autorizadas</label>
            <div class="cloud-actions"><button class="button" type="submit">Guardar configuración cloud</button><button id="cloud-test" class="button secondary" type="button">Probar conexión</button></div>
