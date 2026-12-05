@@ -50,6 +50,7 @@
         <form id="device-form" class="device-form">
           <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
           <label for="device-ip">IP local del dispositivo</label><input id="device-ip" maxlength="64" placeholder="Ej. 192.168.1.35" required>
+          <label for="device-role">Rol del dispositivo</label><select id="device-role"><option value="worker">Colaborador / Worker</option><option value="master">MASTER · Control total</option></select>
           <button class="button" type="submit">＋ Crear token para este dispositivo</button>
         </form>
         <p class="form-note">En el móvil puedes consultar la IP en los detalles de la red Wi-Fi. El token es la credencial real; la IP queda registrada como referencia y puede cambiar si el router reasigna direcciones.</p>
