@@ -180,7 +180,11 @@ def _store_master_file(path: Path, task_id: str) -> str:
     file_id = str(uuid.uuid4())
     target = cluster.FILES / file_id
     shutil.copyfile(path, target)
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    hasher = hashlib.sha256()
+    with target.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    digest = hasher.hexdigest()
     with cluster.connect() as db:
         db.execute("""INSERT INTO files(id,name,path,size,sha256,created_at,task_id)
                       VALUES(?,?,?,?,?,?,?)""",
