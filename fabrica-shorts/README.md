@@ -38,10 +38,12 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 1. En el PC, ejecuta hostname -I y anota la IP local.
 2. Conecta el móvil a la misma Wi-Fi.
 3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
-4. Introduce el valor de MASTER_API_TOKEN.
-5. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
+4. Entra inicialmente en el panel con el token maestro configurado en `.env`.
+5. En **Dispositivos y autorizaciones**, introduce un nombre y la IP local del móvil y pulsa **Crear token para este dispositivo**.
+6. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor.
+7. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. La primera vez solicita la IP local y el valor de `MASTER_API_TOKEN`; ambos quedan guardados en el dispositivo. El APK de depuración se genera como artefacto de GitHub Actions. El móvil no necesita Ollama ni modelos locales.
+La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. Cada móvil o nodo puede tener un token individual, revocable desde el panel del PC. El token se almacena como hash en SQLite y solo se muestra durante su creación. La IP registrada es una referencia de red; la credencial real es el token, por lo que un cambio de IP no sustituye la revocación. El móvil no necesita Ollama ni modelos locales.
 
 ## Funciones de la centralita
 
@@ -53,6 +55,7 @@ La PWA se sirve desde el propio servidor. Además, el APK Android incluye una in
 - Acceso directo de escritorio para Kali: `bash scripts/install-kali.sh`.
 - Mapa de nodos: `http://IP_DEL_SERVIDOR:8080/network`.
 - Autenticación Bearer mediante token local.
+- Gestión de dispositivos: crear credenciales individuales por IP/nombre y revocarlas desde **Dispositivos y autorizaciones**. Solo el token maestro puede administrar credenciales.
 
 Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
 
