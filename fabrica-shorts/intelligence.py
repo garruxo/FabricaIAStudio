@@ -95,6 +95,9 @@ def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
     score -= load * 0.55
     score -= max(0, int(profile["active_tasks"])) * 18
     score *= max(0.25, min(float(profile["capacity"]), 4.0)) / 1.5
+    if profile["role"] == "junior" and kind in {"script", "marketing", "review", "metadata", "organization"}:
+        score += 12
+        reasons.append("Preferencia para tareas ligeras")
     reasons.append(f"Carga actual {load:.0f}%")
     return score, reasons
 
