@@ -21,3 +21,28 @@ renderJobs();setInterval(()=>{if(token&&!$("#dashboard").classList.contains("hid
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;$("#install").classList.remove("hidden")});
 $("#install").addEventListener("click",async()=>{if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$("#install").classList.add("hidden")});
 if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/static/sw.js").catch(()=>{}));
+const DEPT_LABELS={audio:"Audio",script:"Guion",marketing:"Marketing",development:"Desarrollo",rnd:"I + D",organization:"Organización"};
+async function loadTeam(){
+  const data=await api("/api/cluster/departments"),root=$("#team");
+  if(!data.nodes.length){root.innerHTML='<p class="empty">No hay dispositivos registrados. Instala node_agent.py en otro equipo y configúralo para conectar con la IP del servidor.</p>';return}
+  root.innerHTML=data.nodes.map(n=>'<article class="node-card" data-node="'+escapeHtml(n.id)+'"><div class="node-head"><div><strong>'+escapeHtml(n.name)+' · '+escapeHtml(n.role.toUpperCase())+'</strong><small>'+escapeHtml(n.id)+' · '+escapeHtml(n.status)+' · '+n.active_tasks+' tarea(s) activa(s)</small></div><span class="status">'+(Date.now()/1000-n.last_seen<90?"EN LÍNEA":"SIN SEÑAL")+'</span></div><div class="role-checks">'+data.departments.map(d=>'<label class="role-check"><input type="checkbox" value="'+d.id+'" '+(n.departments.includes(d.id)?"checked":"")+' '+(n.role==="junior"&&d.id==="audio"?"disabled":"")+'>'+escapeHtml(d.label)+'</label>').join("")+'</div><div class="node-actions"><button class="button secondary save-roles" data-node="'+escapeHtml(n.id)+'">Guardar roles</button></div></article>').join("");
+  root.querySelectorAll(".save-roles").forEach(button=>button.addEventListener("click",async()=>{
+    const card=button.closest(".node-card"),departments=[...card.querySelectorAll("input:checked")].map(x=>x.value);
+    button.disabled=true;try{await api("/api/cluster/nodes/"+encodeURIComponent(button.dataset.node)+"/departments",{method:"PUT",body:JSON.stringify({departments})});button.textContent="Guardado";}catch(e){alert(e.message)}finally{button.disabled=false;setTimeout(()=>button.textContent="Guardar roles",1500)}
+  }));
+}
+async function loadDepartmentTasks(){
+  const data=await api("/api/cluster/work/tasks"),root=$("#department-tasks");
+  root.innerHTML=data.tasks.length?data.tasks.map(t=>'<div class="job"><div><strong>'+escapeHtml(t.payload.title||t.kind)+' · '+escapeHtml(DEPT_LABELS[t.payload.department]||t.kind)+'</strong><small>'+escapeHtml(t.id)+' · '+new Date(t.created_at*1000).toLocaleString()+'</small>'+(t.result&&t.result.output?'<small>'+escapeHtml(t.result.output.slice(0,280))+'</small>':t.error?'<small>'+escapeHtml(t.error)+'</small>':'')+'</div><div class="job-actions"><span class="job-state">'+escapeHtml(t.status.toUpperCase())+'</span></div></div>').join(""):'<p class="empty">Todavía no hay tareas de departamento.</p>';
+}
+$("#load-team")?.addEventListener("click",()=>loadTeam().catch(e=>alert(e.message)));
+$("#load-tasks")?.addEventListener("click",()=>loadDepartmentTasks().catch(e=>alert(e.message)));
+$("#task-form")?.addEventListener("submit",async e=>{
+  e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent="Creando…";
+  try{
+    const body={department:$("#department").value,title:$("#task-title").value.trim(),instructions:$("#instructions").value.trim(),context:$("#context").value.trim(),priority:Number($("#priority").value)};
+    const result=await api("/api/cluster/work/tasks",{method:"POST",body:JSON.stringify(body)});
+    $("#task-title").value="";$("#instructions").value="";$("#context").value="";
+    await loadDepartmentTasks();alert("Tarea creada y puesta en cola: "+result.task_id);
+  }catch(err){alert(err.message)}finally{button.disabled=false;button.textContent="Crear y enviar tarea"}
+});
