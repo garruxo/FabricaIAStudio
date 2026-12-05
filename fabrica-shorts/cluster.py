@@ -239,6 +239,13 @@ def claim_task(node_id: str):
                 return -1
             meta = json.loads(candidate_node["metadata"] or "{}")
             hw = meta.get("benchmark") or {}
+            tools = set(hw.get("tools", []))
+            required_tool = {"script": "ollama", "marketing": "ollama",
+                             "development": "ollama", "rnd": "ollama",
+                             "organization": "ollama", "audio": "edge-tts",
+                             "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
+            if hw and required_tool and required_tool not in tools:
+                return -1
             score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
             score += min(20.0, int(hw.get("cpu_cores", 1)) * 2)
             if kind == "render" and hw.get("gpu_available"):
@@ -257,20 +264,6 @@ def claim_task(node_id: str):
             if ranked:
                 ranked.sort(key=lambda item: (-item[0], item[1]))
                 if ranked[0][1] != node_id:
-                    continue
-            # Los trabajos ligeros se reservan primero a Juniors disponibles;
-            # Senior los absorbe cuando no hay un Junior elegible.
-            if node["role"] == "senior" and kind in JUNIOR_TASKS:
-                junior_available = any(
-                    junior["active_tasks"] == 0 and
-                    junior["departments"] and
-                    any(kind in DEPARTMENTS[d]["tasks"] for d in junior["departments"].split(",") if d in DEPARTMENTS) and
-                    (not json.loads(junior["capabilities"]) or
-                     kind in json.loads(junior["capabilities"]) or
-                     any(kind in DEPARTMENTS[d]["tasks"] for d in (junior["departments"] or "").split(",") if d in DEPARTMENTS))
-                    for junior in online_juniors
-                )
-                if junior_available:
                     continue
             chosen = candidate
             break
