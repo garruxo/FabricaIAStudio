@@ -28,7 +28,15 @@ FILES = ROOT / "cluster_files"
 MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
 LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
 ALLOWED_ROLES = {"senior", "junior"}
-JUNIOR_TASKS = {"text", "review", "metadata"}
+DEPARTMENTS = {
+    "audio": {"label": "Audio", "tasks": {"audio"}, "tier": "senior"},
+    "script": {"label": "Guion", "tasks": {"script"}, "tier": "junior"},
+    "marketing": {"label": "Marketing", "tasks": {"marketing"}, "tier": "junior"},
+    "development": {"label": "Desarrollo", "tasks": {"development"}, "tier": "junior"},
+    "rnd": {"label": "I + D", "tasks": {"rnd"}, "tier": "junior"},
+    "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
+}
+JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization"}
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render"}
 
 
@@ -50,6 +58,10 @@ def connect() -> sqlite3.Connection:
         capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
         status TEXT NOT NULL DEFAULT 'online', last_seen REAL NOT NULL,
         active_tasks INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}'
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS node_departments (
+        node_id TEXT NOT NULL, department TEXT NOT NULL, assigned_at REAL NOT NULL,
+        PRIMARY KEY(node_id, department)
     )""")
     db.execute("""CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
@@ -177,7 +189,13 @@ def claim_task(node_id: str):
         db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
                       updated_at=? WHERE status='running' AND lease_until<?""", (now, now))
         caps = set(json.loads(node["capabilities"]))
+        assigned = {r["department"] for r in db.execute(
+            "SELECT department FROM node_departments WHERE node_id=?", (node_id,)
+        ).fetchall()}
         allowed = SENIOR_TASKS if node["role"] == "senior" else JUNIOR_TASKS
+        if assigned:
+            department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS))
+            allowed = (allowed & {"text", "review", "metadata"}) | department_tasks
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
@@ -305,3 +323,76 @@ def download_file(file_id: str):
     if FILES not in path.parents or not path.is_file():
         raise HTTPException(404, "Archivo no disponible.")
     return FileResponse(path, filename=row["name"], media_type="application/octet-stream")
+
+
+
+class DepartmentAssignment(BaseModel):
+    departments: list[str] = Field(default_factory=list, max_length=6)
+
+
+class WorkTaskSubmission(BaseModel):
+    department: str
+    title: str = Field(min_length=2, max_length=160)
+    instructions: str = Field(min_length=3, max_length=12000)
+    context: str = Field(default="", max_length=12000)
+    priority: int = Field(default=5, ge=1, le=10)
+
+
+@router.get("/departments", dependencies=[Depends(auth)])
+def list_departments():
+    with connect() as db:
+        nodes = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+        assignments = db.execute("SELECT node_id,department FROM node_departments").fetchall()
+    assigned = {}
+    for item in assignments:
+        assigned.setdefault(item["node_id"], []).append(item["department"])
+    return {
+        "departments": [{"id": key, **value} for key, value in DEPARTMENTS.items()],
+        "nodes": [{**_node(n), "departments": assigned.get(n["id"], [])} for n in nodes],
+    }
+
+
+@router.put("/nodes/{node_id}/departments", dependencies=[Depends(auth)])
+def assign_departments(node_id: str, body: DepartmentAssignment):
+    selected = sorted(set(body.departments))
+    unknown = set(selected) - set(DEPARTMENTS)
+    if unknown:
+        raise HTTPException(422, "Departamento desconocido.")
+    with connect() as db:
+        node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not node:
+            raise HTTPException(404, "Nodo desconocido.")
+        if node["role"] == "junior" and "audio" in selected:
+            raise HTTPException(422, "Audio requiere un nodo Senior.")
+        db.execute("DELETE FROM node_departments WHERE node_id=?", (node_id,))
+        db.executemany("INSERT INTO node_departments(node_id,department,assigned_at) VALUES(?,?,?)",
+                       [(node_id, dep, time.time()) for dep in selected])
+        db.commit()
+    return {"node_id": node_id, "departments": selected, "assigned": True}
+
+
+@router.post("/work/tasks", status_code=202, dependencies=[Depends(auth)])
+def create_department_task(body: WorkTaskSubmission):
+    if body.department not in DEPARTMENTS:
+        raise HTTPException(422, "Departamento no reconocido.")
+    kind = next(iter(DEPARTMENTS[body.department]["tasks"]))
+    task_id, now = str(uuid.uuid4()), time.time()
+    payload = {"title": body.title, "instructions": body.instructions,
+               "context": body.context, "_priority": body.priority,
+               "department": body.department}
+    with connect() as db:
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, kind, json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "status": "queued", "department": body.department, "kind": kind}
+
+
+@router.get("/work/tasks", dependencies=[Depends(auth)])
+def list_department_tasks(limit: int = 50):
+    limit = max(1, min(limit, 100))
+    with connect() as db:
+        rows = db.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    return {"tasks": [{**dict(row), "payload": json.loads(row["payload"]),
+                       "result": json.loads(row["result"]) if row["result"] else None}
+                      for row in rows]}
