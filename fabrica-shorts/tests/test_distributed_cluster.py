@@ -310,3 +310,37 @@ def test_cloud_task_can_route_to_node_without_local_ollama(tmp_path, monkeypatch
     claimed = cluster.claim_task(node_id)["task"]
     assert claimed["task_id"] == task["task_id"]
     assert claimed["payload"]["ai_provider"] == "cloud"
+
+
+def test_only_master_device_can_use_master_administration(tmp_path, monkeypatch):
+    import hashlib
+    import time
+    import pytest
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    monkeypatch.setattr(cluster, "TOKEN", "server-master-secret")
+    with cluster.connect() as db:
+        for device_id, role, token in [
+            ("master", "master", "mobile-master"),
+            ("worker", "worker", "mobile-worker"),
+        ]:
+            db.execute(
+                "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role) VALUES(?,?,?,?,?,?)",
+                (device_id, device_id, "192.168.1.30" if role == "master" else "192.168.1.31",
+                 hashlib.sha256(token.encode()).hexdigest(), time.time(), role),
+            )
+        db.commit()
+
+    def request_from(ip):
+        return Request({"type": "http", "method": "GET", "path": "/", "headers": [],
+                        "query_string": b"", "server": ("test", 80), "client": (ip, 1234),
+                        "scheme": "http"})
+
+    assert cluster.auth_master(request_from("192.168.1.30"), "Bearer mobile-master")
+    with pytest.raises(HTTPException) as error:
+        cluster.auth_master(request_from("192.168.1.31"), "Bearer mobile-worker")
+    assert error.value.status_code == 403
