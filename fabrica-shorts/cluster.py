@@ -106,6 +106,11 @@ def connect() -> sqlite3.Connection:
         updated_at REAL NOT NULL, lease_until REAL, attempts INTEGER NOT NULL DEFAULT 0,
         result TEXT, error TEXT
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL
+    )""")
+    db.execute("INSERT OR IGNORE INTO system_settings(key,value,updated_at) VALUES('queue_paused','false',?)",
+               (time.time(),))
     db.execute("""CREATE TABLE IF NOT EXISTS files (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
         size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at REAL NOT NULL,
@@ -234,6 +239,9 @@ def claim_task(node_id: str):
             raise HTTPException(404, "Nodo desconocido.")
         if now - node["last_seen"] > 90:
             raise HTTPException(409, "Nodo sin heartbeat reciente.")
+        queue_state = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
+        if queue_state and queue_state["value"] == "true":
+            return {"task": None, "paused": True}
         # Recupera tareas cuyo lease expiró tras una desconexión y libera
         # los contadores de carga de los nodos que las habían reclamado.
         expired = db.execute(
