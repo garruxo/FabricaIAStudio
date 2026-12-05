@@ -262,7 +262,10 @@ public class MainActivity extends Activity {
         LinearLayout local = card();
         local.addView(text("Modelos locales · Ollama", 18, TEXT, true));
         local.addView(text("Descarga uno o varios modelos en un nodo compatible. MASTER comprueba memoria y espacio; los modelos no se descargan en el servidor central salvo que elijas ese nodo.", 13, MUTED, false));
-        Button download = actionButton("DESCARGAR UNO O VARIOS MODELOS");
+        Button setup = actionButton("INSTALAR / INICIAR OLLAMA EN UN NODO");
+        setup.setOnClickListener(v -> setupOllamaOnNode());
+        local.addView(setup);
+        Button download = secondaryButton("DESCARGAR UNO O VARIOS MODELOS");
         download.setOnClickListener(v -> chooseAiNode(true));
         local.addView(download);
         Button active = secondaryButton("ELEGIR MODELO ACTIVO");
@@ -288,6 +291,32 @@ public class MainActivity extends Activity {
             cloudModel = data.optBoolean("enabled", false) ? data.optString("model", "") : "";
             if (currentPage.equals("IA")) renderPage();
         }, error -> { cloudModel = ""; });
+    }
+
+    private void setupOllamaOnNode() {
+        request("GET", "/api/ai/nodes", null, data -> {
+            JSONArray nodes = data.optJSONArray("nodes");
+            if (nodes == null || nodes.length() == 0) { message("No hay nodos registrados."); return; }
+            java.util.ArrayList<JSONObject> eligible = new java.util.ArrayList<>();
+            java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+            for (int i=0; i<nodes.length(); i++) {
+                JSONObject node = nodes.optJSONObject(i);
+                if (node == null) continue;
+                eligible.add(node);
+                labels.add(node.optString("name", "Nodo") + " · " +
+                    (node.optBoolean("ollama_binary") ? "Iniciar Ollama" : "Instalar Ollama"));
+            }
+            new AlertDialog.Builder(this).setTitle("Preparar motor IA en")
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    JSONObject node = eligible.get(which);
+                    JSONObject body = new JSONObject();
+                    try { body.put("action", node.optBoolean("ollama_binary") ? "start_ollama" : "install_ollama"); }
+                    catch (Exception ignored) {}
+                    request("POST", "/api/ai/nodes/" + node.optString("node_id") + "/ollama", body.toString(),
+                        result -> message("Preparación enviada a " + node.optString("name") + ". Tarea: " + result.optString("task_id")),
+                        error -> message(error));
+                }).setNegativeButton("Cancelar", null).show();
+        }, error -> message(error));
     }
 
     private void chooseAiNode(boolean install) {
