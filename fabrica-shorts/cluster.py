@@ -323,6 +323,10 @@ def claim_task(node_id: str):
                 "text", "script", "marketing", "development", "rnd", "organization"
             }:
                 required_tool = None
+            if required_tool == "ollama" and not hw.get("ollama_available", False):
+                # No asignar IA local a un nodo que solo tenga el binario instalado
+                # pero cuyo servicio Ollama no esté respondiendo.
+                return -1
             if hw and required_tool and required_tool not in tools:
                 return -1
             score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
