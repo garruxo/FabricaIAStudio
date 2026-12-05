@@ -215,10 +215,10 @@ def claim_task(node_id: str):
         ).fetchall()
         def can_run(kind: str, payload: dict[str, Any]) -> bool:
             target = payload.get("target_node_id")
+            if kind == "node_setup":
+                return target == node_id
             if target:
                 return target == node_id and kind in caps
-            if kind == "node_setup":
-                return False
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
                     (kind == "render" and "video" in caps))
