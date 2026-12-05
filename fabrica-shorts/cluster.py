@@ -164,7 +164,16 @@ def claim_task(node_id: str):
             raise HTTPException(404, "Nodo desconocido.")
         if now - node["last_seen"] > 90:
             raise HTTPException(409, "Nodo sin heartbeat reciente.")
-        # Recupera tareas cuyo lease expiró tras una desconexión.
+        # Recupera tareas cuyo lease expiró tras una desconexión y libera
+        # los contadores de carga de los nodos que las habían reclamado.
+        expired = db.execute(
+            "SELECT assigned_node,COUNT(*) n FROM tasks WHERE status='running' AND lease_until<? GROUP BY assigned_node",
+            (now,),
+        ).fetchall()
+        for item in expired:
+            if item["assigned_node"]:
+                db.execute("UPDATE nodes SET active_tasks=MAX(0,active_tasks-?) WHERE id=?",
+                           (item["n"], item["assigned_node"]))
         db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
                       updated_at=? WHERE status='running' AND lease_until<?""", (now, now))
         caps = set(json.loads(node["capabilities"]))
