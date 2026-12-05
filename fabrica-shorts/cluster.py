@@ -1,0 +1,277 @@
+"""API de nodos distribuidos: registro, asignación automática y transferencia de archivos.
+
+Los nodos nunca acceden directamente a Redis. Toda comunicación pasa por la API
+central autenticada. SQLite conserva el estado de coordinación en SALIDA_DIR.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/cluster", tags=["cluster"])
+TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
+ROOT = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
+DB = ROOT / "cluster.sqlite3"
+FILES = ROOT / "cluster_files"
+MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
+LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
+ALLOWED_ROLES = {"senior", "junior"}
+JUNIOR_TASKS = {"text", "review", "metadata"}
+SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render", "short_pipeline"}
+
+
+def auth(authorization: str | None = Header(default=None)):
+    if not TOKEN:
+        raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
+    if not authorization or not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
+        raise HTTPException(401, "Token de nodo no válido.")
+    return True
+
+
+def connect() -> sqlite3.Connection:
+    ROOT.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB, timeout=15)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("""CREATE TABLE IF NOT EXISTS nodes (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
+        capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'online', last_seen REAL NOT NULL,
+        active_tasks INTEGER NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '{}'
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL,
+        status TEXT NOT NULL, assigned_node TEXT, created_at REAL NOT NULL,
+        updated_at REAL NOT NULL, lease_until REAL, attempts INTEGER NOT NULL DEFAULT 0,
+        result TEXT, error TEXT
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS files (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
+        size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at REAL NOT NULL,
+        task_id TEXT
+    )""")
+    db.commit()
+    return db
+
+
+class NodeRegistration(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    role: str
+    capabilities: list[str] = Field(default_factory=list, max_length=30)
+    capacity: float = Field(default=1.0, ge=0.1, le=100)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskSubmission(BaseModel):
+    kind: str = Field(min_length=2, max_length=40)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    priority: int = Field(default=5, ge=1, le=10)
+
+
+class Heartbeat(BaseModel):
+    active_tasks: int = Field(default=0, ge=0, le=100)
+    status: str = Field(default="online", pattern="^(online|busy|offline)$")
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskCompletion(BaseModel):
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
+def _node(row: sqlite3.Row) -> dict[str, Any]:
+    return {**dict(row), "capabilities": json.loads(row["capabilities"]),
+            "metadata": json.loads(row["metadata"])}
+
+
+@router.get("/status", dependencies=[Depends(auth)])
+def cluster_status():
+    with connect() as db:
+        nodes = db.execute("SELECT * FROM nodes ORDER BY role,name").fetchall()
+        counts = db.execute("SELECT status,COUNT(*) n FROM tasks GROUP BY status").fetchall()
+    return {"nodes": [_node(n) for n in nodes],
+            "tasks": {r["status"]: r["n"] for r in counts},
+            "scheduler": "automatic", "transport": "authenticated-api"}
+
+
+@router.post("/nodes/register", dependencies=[Depends(auth)])
+def register_node(body: NodeRegistration):
+    role = body.role.lower()
+    if role not in ALLOWED_ROLES:
+        raise HTTPException(422, "El rol debe ser senior o junior.")
+    caps = sorted(set(c.lower() for c in body.capabilities))
+    allowed = SENIOR_TASKS if role == "senior" else JUNIOR_TASKS
+    if not set(caps).issubset(allowed):
+        raise HTTPException(422, f"Capacidades no permitidas para {role}.")
+    node_id = str(uuid.uuid4())
+    now = time.time()
+    with connect() as db:
+        db.execute("""INSERT INTO nodes(id,name,role,capabilities,capacity,last_seen,metadata)
+                      VALUES(?,?,?,?,?,?,?)""",
+                   (node_id, body.name, role, json.dumps(caps), body.capacity, now,
+                    json.dumps(body.metadata)))
+        db.commit()
+    return {"node_id": node_id, "role": role, "status": "registered",
+            "heartbeat_interval_seconds": 20}
+
+
+@router.post("/nodes/{node_id}/heartbeat", dependencies=[Depends(auth)])
+def heartbeat(node_id: str, body: Heartbeat):
+    with connect() as db:
+        cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?,metadata=?
+                            WHERE id=?""",
+                         (time.time(), body.status, body.active_tasks,
+                          json.dumps(body.metadata), node_id))
+        db.commit()
+        if not cur.rowcount:
+            raise HTTPException(404, "Nodo desconocido.")
+    return {"ok": True}
+
+
+@router.post("/tasks", status_code=202, dependencies=[Depends(auth)])
+def submit_task(body: TaskSubmission):
+    kind = body.kind.lower()
+    if kind not in SENIOR_TASKS:
+        raise HTTPException(422, "Tipo de tarea no reconocido.")
+    task_id, now = str(uuid.uuid4()), time.time()
+    payload = dict(body.payload)
+    payload["_priority"] = body.priority
+    with connect() as db:
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, kind, json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "status": "queued", "kind": kind}
+
+
+@router.get("/nodes/{node_id}/tasks/next", dependencies=[Depends(auth)])
+def claim_task(node_id: str):
+    now = time.time()
+    with connect() as db:
+        node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not node:
+            raise HTTPException(404, "Nodo desconocido.")
+        if now - node["last_seen"] > 90:
+            raise HTTPException(409, "Nodo sin heartbeat reciente.")
+        # Recupera tareas cuyo lease expiró tras una desconexión.
+        db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
+                      updated_at=? WHERE status='running' AND lease_until<?""", (now, now))
+        caps = set(json.loads(node["capabilities"]))
+        allowed = SENIOR_TASKS if node["role"] == "senior" else JUNIOR_TASKS
+        rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
+                             ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
+                             LIMIT 100""").fetchall()
+        chosen = next((r for r in rows if r["kind"] in allowed and
+                       (not caps or r["kind"] in caps or
+                        (r["kind"] == "render" and "video" in caps))), None)
+        if not chosen:
+            return {"task": None}
+        lease = now + LEASE_SECONDS
+        db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
+                      updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'""",
+                   (node_id, lease, now, chosen["id"]))
+        db.execute("UPDATE nodes SET active_tasks=active_tasks+1 WHERE id=?", (node_id,))
+        db.commit()
+        return {"task": {"task_id": chosen["id"], "kind": chosen["kind"],
+                         "payload": json.loads(chosen["payload"]), "lease_until": lease}}
+
+
+@router.post("/tasks/{task_id}/complete", dependencies=[Depends(auth)])
+def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(alias="X-Node-ID")):
+    with connect() as db:
+        row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row or row["assigned_node"] != x_node_id or row["status"] != "running":
+            raise HTTPException(409, "La tarea no pertenece a este nodo o ya no está activa.")
+        db.execute("UPDATE tasks SET status='completed',result=?,updated_at=?,lease_until=NULL WHERE id=?",
+                   (json.dumps(body.result), time.time(), task_id))
+        db.execute("UPDATE nodes SET active_tasks=MAX(0,active_tasks-1) WHERE id=?", (x_node_id,))
+        db.commit()
+    return {"ok": True, "status": "completed"}
+
+
+@router.post("/tasks/{task_id}/fail", dependencies=[Depends(auth)])
+def fail_task(task_id: str, error: str = "worker_error",
+              x_node_id: str = Header(alias="X-Node-ID")):
+    with connect() as db:
+        row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row or row["assigned_node"] != x_node_id or row["status"] != "running":
+            raise HTTPException(409, "La tarea no pertenece a este nodo o ya no está activa.")
+        status = "queued" if row["attempts"] < 3 else "failed"
+        db.execute("""UPDATE tasks SET status=?,error=?,assigned_node=NULL,lease_until=NULL,
+                      updated_at=? WHERE id=?""",
+                   (status, error[:1000], time.time(), task_id))
+        db.execute("UPDATE nodes SET active_tasks=MAX(0,active_tasks-1) WHERE id=?", (x_node_id,))
+        db.commit()
+    return {"ok": True, "status": status}
+
+
+@router.get("/tasks/{task_id}", dependencies=[Depends(auth)])
+def task_status(task_id: str):
+    with connect() as db:
+        row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Tarea no encontrada.")
+    data = dict(row)
+    data["payload"] = json.loads(data["payload"])
+    data["result"] = json.loads(data["result"]) if data["result"] else None
+    return data
+
+
+@router.put("/files", dependencies=[Depends(auth)])
+async def upload_file(request: Request, filename: str, task_id: str | None = None):
+    safe_name = Path(filename).name
+    if not safe_name or safe_name in {".", ".."} or len(safe_name) > 180:
+        raise HTTPException(400, "Nombre de archivo no válido.")
+    declared = request.headers.get("content-length")
+    if declared and int(declared) > MAX_UPLOAD:
+        raise HTTPException(413, "Archivo superior al límite configurado.")
+    FILES.mkdir(parents=True, exist_ok=True)
+    file_id = str(uuid.uuid4())
+    target = FILES / file_id
+    size, digest = 0, hashlib.sha256()
+    try:
+        with target.open("wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise HTTPException(413, "Archivo superior al límite configurado.")
+                digest.update(chunk)
+                out.write(chunk)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    if size == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(400, "Archivo vacío.")
+    with connect() as db:
+        db.execute("""INSERT INTO files(id,name,path,size,sha256,created_at,task_id)
+                      VALUES(?,?,?,?,?,?,?)""",
+                   (file_id, safe_name, str(target), size, digest.hexdigest(), time.time(), task_id))
+        db.commit()
+    return {"file_id": file_id, "filename": safe_name, "size": size,
+            "sha256": digest.hexdigest(), "task_id": task_id}
+
+
+@router.get("/files/{file_id}", dependencies=[Depends(auth)])
+def download_file(file_id: str):
+    if not re.fullmatch(r"[a-f0-9-]{36}", file_id):
+        raise HTTPException(400, "Identificador no válido.")
+    with connect() as db:
+        row = db.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Archivo no encontrado.")
+    path = Path(row["path"]).resolve()
+    if FILES not in path.parents or not path.is_file():
+        raise HTTPException(404, "Archivo no disponible.")
+    return FileResponse(path, filename=row["name"], media_type="application/octet-stream")
