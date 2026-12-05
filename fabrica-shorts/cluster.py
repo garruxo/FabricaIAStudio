@@ -77,6 +77,19 @@ def auth(request: Request, authorization: str | None = Header(default=None)):
     raise HTTPException(401, "Token de dispositivo no válido o revocado.")
 
 
+def auth_master(request: Request, authorization: str | None = Header(default=None)):
+    if not TOKEN:
+        raise HTTPException(503, "Configura el token maestro en el servidor.")
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, TOKEN):
+        return True
+    if supplied and device_token_valid(
+        supplied, request.client.host if request and request.client else None, required_role="master"
+    ):
+        return True
+    raise HTTPException(403, "Esta operación requiere un dispositivo con rol MASTER.")
+
+
 def connect() -> sqlite3.Connection:
     ROOT.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB, timeout=15)
@@ -158,7 +171,7 @@ def _node(row: sqlite3.Row) -> dict[str, Any]:
             "metadata": json.loads(row["metadata"])}
 
 
-@router.get("/status", dependencies=[Depends(auth)])
+@router.get("/status", dependencies=[Depends(auth_master)])
 def cluster_status():
     with connect() as db:
         nodes = db.execute("SELECT * FROM nodes ORDER BY role,name").fetchall()
@@ -214,7 +227,7 @@ def heartbeat(node_id: str, body: Heartbeat):
     return {"ok": True}
 
 
-@router.post("/tasks", status_code=202, dependencies=[Depends(auth)])
+@router.post("/tasks", status_code=202, dependencies=[Depends(auth_master)])
 def submit_task(body: TaskSubmission):
     kind = body.kind.lower()
     if kind not in SENIOR_TASKS:
@@ -458,7 +471,7 @@ class WorkTaskSubmission(BaseModel):
     ai_model: str = Field(default="", max_length=120)
 
 
-@router.get("/departments", dependencies=[Depends(auth)])
+@router.get("/departments", dependencies=[Depends(auth_master)])
 def list_departments():
     with connect() as db:
         nodes = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
@@ -472,7 +485,7 @@ def list_departments():
     }
 
 
-@router.put("/nodes/{node_id}/departments", dependencies=[Depends(auth)])
+@router.put("/nodes/{node_id}/departments", dependencies=[Depends(auth_master)])
 def assign_departments(node_id: str, body: DepartmentAssignment):
     selected = sorted(set(body.departments))
     unknown = set(selected) - set(DEPARTMENTS)
@@ -491,7 +504,7 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
     return {"node_id": node_id, "departments": selected, "assigned": True}
 
 
-@router.post("/work/tasks", status_code=202, dependencies=[Depends(auth)])
+@router.post("/work/tasks", status_code=202, dependencies=[Depends(auth_master)])
 def create_department_task(body: WorkTaskSubmission):
     if body.department not in DEPARTMENTS:
         raise HTTPException(422, "Departamento no reconocido.")
@@ -522,7 +535,7 @@ def create_department_task(body: WorkTaskSubmission):
     return {"task_id": task_id, "status": "queued", "department": body.department, "kind": kind}
 
 
-@router.get("/work/tasks", dependencies=[Depends(auth)])
+@router.get("/work/tasks", dependencies=[Depends(auth_master)])
 def list_department_tasks(limit: int = 50):
     limit = max(1, min(limit, 100))
     with connect() as db:
