@@ -201,6 +201,9 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     if action in {"install_ollama", "start_ollama"}:
         system = platform.system().lower()
+        is_termux = "com.termux" in os.getenv("PREFIX", "") or bool(os.getenv("TERMUX_VERSION"))
+        if is_termux:
+            raise RuntimeError("Android/Termux no dispone de un instalador oficial compatible de Ollama. Este nodo puede usar audio/vídeo local y delegar la IA a otro equipo.")
         binary = shutil.which("ollama")
         if action == "start_ollama" or binary:
             if not binary:
@@ -286,13 +289,16 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
     if action == "install_video":
         system = platform.system().lower()
         if system == "linux":
-            if os.geteuid() == 0:
+            is_termux = "com.termux" in os.getenv("PREFIX", "") or bool(os.getenv("TERMUX_VERSION"))
+            if is_termux and shutil.which("pkg"):
+                command = ["pkg", "install", "-y", "ffmpeg"]
+            elif os.geteuid() == 0:
                 command = ["apt-get", "install", "-y", "ffmpeg"]
             elif shutil.which("sudo"):
                 command = ["sudo", "-n", "apt-get", "install", "-y", "ffmpeg"]
             else:
                 raise RuntimeError("FFmpeg requiere permisos de administrador. En Debian/Kali ejecuta: sudo apt install ffmpeg")
-            if not shutil.which("apt-get"):
+            if not is_termux and not shutil.which("apt-get"):
                 raise RuntimeError("No se detectó apt. Instala FFmpeg con el gestor de paquetes de tu sistema.")
         elif system == "darwin" and shutil.which("brew"):
             command = ["brew", "install", "ffmpeg"]
