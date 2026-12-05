@@ -487,6 +487,10 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
 def create_department_task(body: WorkTaskSubmission):
     if body.department not in DEPARTMENTS:
         raise HTTPException(422, "Departamento no reconocido.")
+    if body.ai_provider == "cloud" and body.department not in {"script", "marketing", "development", "rnd", "organization"}:
+        raise HTTPException(422, "La selección de IA cloud solo se aplica a departamentos de texto; audio y render usan sus motores específicos.")
+    if body.ai_provider == "cloud" and not body.ai_model.strip():
+        raise HTTPException(422, "Selecciona un modelo cloud configurado en MASTER.")
     kind = "audio" if body.department == "audio" else next(iter(DEPARTMENTS[body.department]["tasks"]))
     task_id, now = str(uuid.uuid4()), time.time()
     payload = {"title": body.title, "instructions": body.instructions,
