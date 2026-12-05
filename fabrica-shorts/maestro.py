@@ -362,11 +362,10 @@ def estado_short_distribuido(workflow_id: str):
     if task_ids:
         placeholders = ",".join("?" for _ in task_ids)
         with cluster.connect() as db:
-            rows = db.execute(
-                """SELECT t.id,t.kind,t.status,t.assigned_node,n.name AS node_name
-                   FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node
-                   WHERE t.id IN (""" + placeholders + ")""", task_ids
-            ).fetchall()
+            query = ("SELECT t.id,t.kind,t.status,t.assigned_node,n.name AS node_name "
+                     "FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node "
+                     "WHERE t.id IN (" + placeholders + ")")
+            rows = db.execute(query, task_ids).fetchall()
         for row in rows:
             contributions.append({
                 "task_id": row["id"], "kind": row["kind"], "status": row["status"],
