@@ -160,3 +160,34 @@ Abre `http://IP_DEL_PC_CENTRAL:8080/node` desde el dispositivo que quieras incor
 4. Arranca `python node_agent.py`.
 
 El portal web es la interfaz común de gestión; el agente local es quien ejecuta las tareas y publica la telemetría real. En Android/iOS el navegador no puede ejecutar FFmpeg u Ollama como servicio del sistema.
+
+
+## Estudio de motores locales (aplicación Nodo)
+
+En `/node`, cada dispositivo muestra tres motores independientes:
+
+- **Inteligencia local:** el agente consulta CPU, núcleos, RAM disponible, GPU/VRAM detectada y espacio libre. Compara los modelos del catálogo local con el presupuesto de recursos y propone un tamaño adecuado. No descarga ningún modelo al abrir la app: la instalación se inicia desde el botón de confirmación.
+- **Motor de audio:** Edge TTS se instala en el dispositivo mediante el agente y genera archivos de voz MP3. Requiere conexión a Internet para sintetizar voces.
+- **Motor de vídeo:** FFmpeg se detecta o se instala con el gestor de paquetes compatible. El render y montaje se ejecutan en el nodo, nunca en la central.
+
+### Primera vinculación
+
+1. Abre `http://IP_DEL_PC_CENTRAL:8080/node` en el dispositivo y registra el nodo.
+2. Copia el `NODE_ID` que aparece en la tarjeta Identidad del nodo.
+3. En el mismo dispositivo, inicia el agente con ese ID:
+
+~~~bash
+export MASTER_API_URL="http://IP_DEL_PC_CENTRAL:8080"
+export MASTER_API_TOKEN="EL_TOKEN_DE_LA_FABRICA"
+export NODE_ID="UUID_COPIADO_DE_LA_APP"
+export NODE_ROLE="auto"
+python node_agent.py
+~~~
+
+4. Vuelve a la app Nodo y pulsa **Volver a medir**. Cuando aparezca **AGENTE ACTIVO**, el perfil procede del sistema real y se habilitan las instalaciones.
+5. Si Ollama no está instalado, pulsa **Instalar motor Ollama**. Después elige el modelo recomendado e instala solo ese modelo. La recomendación se calcula de nuevo en cada dispositivo.
+6. Instala el motor de voces y FFmpeg desde sus respectivas tarjetas cuando el sistema lo permita.
+
+El instalador de Ollama está habilitado para Linux, macOS con Homebrew y Windows con winget. Si el sistema no tiene el gestor o permisos necesarios, la app informa del paso manual; no intenta elevar privilegios sin autorización. Android no tiene un instalador Ollama oficial equivalente: el nodo puede participar en tareas compatibles, pero la IA local requiere un runtime Android específico antes de habilitar modelos.
+
+**Importante:** el perfilado del navegador es solo orientativo. La decisión final y la instalación se ejecutan en el agente del propio dispositivo. No se descargan modelos grandes sin pulsar el botón de instalación.
