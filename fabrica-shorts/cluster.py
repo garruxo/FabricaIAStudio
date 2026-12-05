@@ -240,7 +240,7 @@ def claim_task(node_id: str):
             meta = json.loads(candidate_node["metadata"] or "{}")
             hw = meta.get("benchmark") or {}
             tools = set(hw.get("tools", []))
-            required_tool = {"script": "ollama", "marketing": "ollama",
+            required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                              "development": "ollama", "rnd": "ollama",
                              "organization": "ollama", "audio": "edge-tts",
                              "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
