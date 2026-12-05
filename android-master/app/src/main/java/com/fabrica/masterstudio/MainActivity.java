@@ -14,6 +14,9 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.Switch;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,6 +49,8 @@ public class MainActivity extends Activity {
     private String currentPage = "Inicio";
     private JSONObject lastStatus = new JSONObject();
     private JSONObject lastNetwork = new JSONObject();
+    private JSONArray aiNodes = new JSONArray();
+    private String cloudModel = "";
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
     private String server() { return prefs().getString(SERVER_KEY, "").replaceAll("/+$", ""); }
@@ -105,16 +110,17 @@ public class MainActivity extends Activity {
         if ("Inicio".equals(currentPage)) renderHome();
         else if ("Producción".equals(currentPage)) renderProduction();
         else if ("Nodos".equals(currentPage)) renderNodes();
+        else if ("IA".equals(currentPage)) renderAI();
         else renderSettings();
         renderNav();
     }
 
     private void renderNav() {
         nav.removeAllViews();
-        String[] pages = {"Inicio", "Producción", "Nodos", "Ajustes"};
+        String[] pages = {"Inicio", "Producción", "Nodos", "IA", "Ajustes"};
         for (String p : pages) {
             Button b = navButton(p, p.equals(currentPage));
-            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p)) refreshNetwork(); });
+            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p)) refreshNetwork(); if ("IA".equals(p)) loadCloudModel(); });
             nav.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
     }
@@ -145,12 +151,24 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
         ep.topMargin = dp(13); ep.bottomMargin = dp(12);
         order.addView(topic, ep);
+        Spinner aiProvider = new Spinner(this);
+        String[] providerLabels = {"IA local · Ollama en los nodos", "IA cloud · proveedor configurado"};
+        aiProvider.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, providerLabels));
+        LinearLayout.LayoutParams providerParams = new LinearLayout.LayoutParams(-1, -2);
+        providerParams.bottomMargin = dp(12);
+        order.addView(aiProvider, providerParams);
         Button send = actionButton("ENVIAR A PRODUCCIÓN");
         send.setOnClickListener(v -> {
             String value = topic.getText().toString().trim();
             if (value.length() < 3) { message("Escribe una orden de al menos 3 caracteres."); return; }
+            boolean useCloud = aiProvider.getSelectedItemPosition() == 1;
+            if (useCloud && cloudModel.isEmpty()) { message("Configura primero la IA cloud desde la pestaña IA."); return; }
             send.setEnabled(false); send.setText("ENVIANDO…");
-            request("POST", "/crear-short-distribuido", "{\"tema\":" + JSONObject.quote(value) + "}", result -> {
+            JSONObject orderBody = new JSONObject();
+            try { orderBody.put("tema", value); orderBody.put("ai_provider", useCloud ? "cloud" : "local");
+                  orderBody.put("ai_model", useCloud ? cloudModel : ""); }
+            catch (Exception ignored) {}
+            request("POST", "/crear-short-distribuido", orderBody.toString(), result -> {
                 send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN");
                 message("Orden recibida por la centralita. ID: " + result.optString("job_id", "creado"));
                 topic.setText(""); currentPage = "Producción"; renderPage();
@@ -238,6 +256,131 @@ public class MainActivity extends Activity {
             }
             content.addView(c2);
         }
+    }
+
+    private void renderAI() {
+        LinearLayout local = card();
+        local.addView(text("Modelos locales · Ollama", 18, TEXT, true));
+        local.addView(text("Descarga uno o varios modelos en un nodo compatible. MASTER comprueba memoria y espacio; los modelos no se descargan en el servidor central salvo que elijas ese nodo.", 13, MUTED, false));
+        Button download = actionButton("DESCARGAR UNO O VARIOS MODELOS");
+        download.setOnClickListener(v -> chooseAiNode(true));
+        local.addView(download);
+        Button active = secondaryButton("ELEGIR MODELO ACTIVO");
+        active.setOnClickListener(v -> chooseAiNode(false));
+        local.addView(active);
+        content.addView(local);
+
+        LinearLayout cloud = card();
+        cloud.addView(text("IA en la nube", 18, TEXT, true));
+        cloud.addView(text(cloudModel.isEmpty() ? "Proveedor cloud sin configurar." : "Modelo cloud autorizado: " + cloudModel, 13, MUTED, false));
+        Button configure = actionButton("CONFIGURAR PROVEEDOR CLOUD");
+        configure.setOnClickListener(v -> editCloudAI());
+        cloud.addView(configure);
+        Button test = secondaryButton("PROBAR CONEXIÓN CLOUD");
+        test.setOnClickListener(v -> request("POST", "/api/ai/cloud/test", "{}", data ->
+            message("Conexión correcta con " + data.optString("model") + "."), error -> message(error)));
+        cloud.addView(test);
+    }
+
+    private void loadCloudModel() {
+        request("GET", "/api/ai/cloud", null, data -> {
+            cloudModel = data.optBoolean("enabled", false) ? data.optString("model", "") : "";
+            if (currentPage.equals("IA")) renderPage();
+        }, error -> { cloudModel = ""; });
+    }
+
+    private void chooseAiNode(boolean install) {
+        request("GET", "/api/ai/nodes", null, data -> {
+            aiNodes = data.optJSONArray("nodes") == null ? new JSONArray() : data.optJSONArray("nodes");
+            if (aiNodes.length() == 0) { message("No hay nodos registrados."); return; }
+            String[] labels = new String[aiNodes.length()];
+            for (int i = 0; i < aiNodes.length(); i++) {
+                JSONObject node = aiNodes.optJSONObject(i);
+                labels[i] = node.optString("name", "Nodo") + " · " +
+                    (node.optBoolean("ollama_available") ? "Ollama listo" : "Ollama no disponible");
+            }
+            new AlertDialog.Builder(this).setTitle("Selecciona el nodo")
+                .setItems(labels, (dialog, which) -> {
+                    JSONObject node = aiNodes.optJSONObject(which);
+                    if (install) chooseModelsToInstall(node); else chooseActiveModel(node);
+                }).setNegativeButton("Cancelar", null).show();
+        }, error -> message(error));
+    }
+
+    private void chooseModelsToInstall(JSONObject node) {
+        if (!node.optBoolean("ollama_available")) { message("Este nodo no tiene Ollama iniciado."); return; }
+        JSONArray options = node.optJSONArray("model_options");
+        JSONArray installed = node.optJSONArray("installed_models");
+        if (options == null || options.length() == 0) { message("No hay modelos compatibles con este hardware."); return; }
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        for (int i=0; i<options.length(); i++) {
+            JSONObject item = options.optJSONObject(i);
+            String name = item.optString("name", "");
+            boolean exists = false;
+            if (installed != null) for (int j=0; j<installed.length(); j++) if (name.equals(installed.optString(j))) exists = true;
+            if (!exists) { names.add(name); labels.add(name + " · RAM " + item.optInt("ram_mb") + " MB · disco " + item.optDouble("disk_gb") + " GB"); }
+        }
+        if (names.isEmpty()) { message("Todos los modelos compatibles ya están instalados."); return; }
+        String[] choices = labels.toArray(new String[0]);
+        boolean[] checked = new boolean[choices.length];
+        new AlertDialog.Builder(this).setTitle("Modelos para " + node.optString("name"))
+            .setMultiChoiceItems(choices, checked, (dialog, which, selected) -> checked[which] = selected)
+            .setPositiveButton("Descargar seleccionados", (dialog, which) -> {
+                JSONArray models = new JSONArray();
+                for (int i=0; i<checked.length; i++) if (checked[i]) models.put(names.get(i));
+                if (models.length() == 0) { message("No has seleccionado modelos."); return; }
+                JSONObject body = new JSONObject();
+                try { body.put("models", models); } catch (Exception ignored) {}
+                request("POST", "/api/ai/nodes/" + node.optString("node_id") + "/models", body.toString(),
+                    result -> message("Descarga enviada a " + node.optString("name") + ". Tarea: " + result.optString("task_id")),
+                    error -> message("No se pudo iniciar la descarga: " + error));
+            }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private void chooseActiveModel(JSONObject node) {
+        JSONArray installed = node.optJSONArray("installed_models");
+        if (installed == null || installed.length() == 0) { message("Este nodo todavía no tiene modelos instalados."); return; }
+        String[] models = new String[installed.length()];
+        for (int i=0; i<installed.length(); i++) models[i] = installed.optString(i);
+        new AlertDialog.Builder(this).setTitle("Modelo activo · " + node.optString("name"))
+            .setItems(models, (dialog, which) -> {
+                JSONObject body = new JSONObject();
+                try { body.put("model", models[which]); } catch (Exception ignored) {}
+                request("POST", "/api/ai/nodes/" + node.optString("node_id") + "/select-model", body.toString(),
+                    result -> message("Modelo activo solicitado: " + models[which]), error -> message(error));
+            }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private void editCloudAI() {
+        request("GET", "/api/ai/cloud", null, config -> showCloudDialog(config), error -> message(error));
+    }
+
+    private void showCloudDialog(JSONObject config) {
+        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(6), dp(18), dp(4));
+        EditText base = new EditText(this); base.setSingleLine(true); base.setText(config.optString("base_url", "https://api.openai.com/v1"));
+        base.setHint("https://api.openai.com/v1"); base.setTextColor(TEXT); base.setHintTextColor(MUTED);
+        EditText model = new EditText(this); model.setSingleLine(true); model.setText(config.optString("model", ""));
+        model.setHint("Nombre exacto del modelo"); model.setTextColor(TEXT); model.setHintTextColor(MUTED);
+        EditText key = new EditText(this); key.setSingleLine(true); key.setHint(config.optBoolean("api_key_configured") ? "Clave guardada; vacío conserva la actual" : "Clave API");
+        key.setTextColor(TEXT); key.setHintTextColor(MUTED); key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        Switch enabled = new Switch(this); enabled.setText("Activar proveedor cloud"); enabled.setTextColor(TEXT); enabled.setChecked(config.optBoolean("enabled"));
+        form.addView(text("URL base HTTPS", 12, MUTED, true)); form.addView(base);
+        form.addView(text("Modelo", 12, MUTED, true)); form.addView(model);
+        form.addView(text("Clave API", 12, MUTED, true)); form.addView(key); form.addView(enabled);
+        new AlertDialog.Builder(this).setTitle("Configurar IA cloud").setView(form)
+            .setPositiveButton("Guardar", (dialog, which) -> {
+                JSONObject body = new JSONObject();
+                try { body.put("base_url", base.getText().toString().trim()); body.put("model", model.getText().toString().trim());
+                      body.put("api_key", key.getText().toString()); body.put("enabled", enabled.isChecked()); }
+                catch (Exception ignored) {}
+                request("PUT", "/api/ai/cloud", body.toString(), result -> {
+                    cloudModel = result.optBoolean("enabled") ? result.optString("model", "") : "";
+                    message("Configuración cloud guardada en el servidor MASTER.");
+                    if (currentPage.equals("IA")) renderPage();
+                }, error -> message("No se pudo guardar: " + error));
+            }).setNegativeButton("Cancelar", null).show();
     }
 
     private void renderSettings() {
@@ -339,7 +482,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setRequestMethod(method); conn.setConnectTimeout(5000); conn.setReadTimeout(10000);
+                conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.contains("/cloud/test") ? 180000 : 20000);
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
@@ -370,6 +513,7 @@ public class MainActivity extends Activity {
         connection.setText("CONECTANDO…");
         request("GET", "/api/estado", null, data -> {
             lastStatus = data; connection.setText("● ONLINE"); connection.setTextColor(GREEN);
+            loadCloudModel();
             renderPage();
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
