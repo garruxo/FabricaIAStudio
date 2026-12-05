@@ -387,12 +387,16 @@ def _cloud_completion(config: dict, model: str, system: str, prompt: str, contex
                                if isinstance(part, dict) and part.get("type") == "text")
         elif provider == "gemini":
             from urllib.parse import quote
+            gemini_body = {
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {"maxOutputTokens": 2048},
+            }
+            if system:
+                gemini_body["systemInstruction"] = {"parts": [{"text": system}]}
             response = requests.post(
                 base_url + "/models/" + quote(model, safe="") + ":generateContent",
                 headers={"x-goog-api-key": config["api_key"], "content-type": "application/json"},
-                json={"systemInstruction": {"parts": [{"text": system}]} if system else None,
-                      "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                      "generationConfig": {"maxOutputTokens": 2048}},
+                json=gemini_body,
                 timeout=(10, 180),
             )
             response.raise_for_status()
