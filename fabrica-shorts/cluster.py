@@ -253,6 +253,8 @@ def claim_task(node_id: str):
             score -= float(hw.get("load_percent", 0)) * 0.6
             score -= int(candidate_node["active_tasks"]) * 20
             score += min(10.0, float(candidate_node["capacity"]) * 2)
+            if role == "junior" and kind in JUNIOR_TASKS:
+                score += 12
             return score
         chosen = None
         for candidate in rows:
