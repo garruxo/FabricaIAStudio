@@ -344,3 +344,24 @@ def test_only_master_device_can_use_master_administration(tmp_path, monkeypatch)
     with pytest.raises(HTTPException) as error:
         cluster.auth_master(request_from("192.168.1.31"), "Bearer mobile-worker")
     assert error.value.status_code == 403
+
+
+def test_local_ai_task_is_not_assigned_when_ollama_is_not_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="node-without-running-ollama", role="junior",
+        capabilities=["text", "review", "metadata", "script", "marketing"],
+        metadata={"benchmark": {"tools": ["ollama"], "ollama_available": False,
+                                "ram_available_mb": 8192, "cpu_cores": 4}},
+    ))["node_id"]
+    cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["script"]))
+    task = cluster.create_department_task(cluster.WorkTaskSubmission(
+        department="script", title="Guion local", instructions="Escribe un guion."
+    ))
+    claimed = cluster.claim_task(node_id)
+    assert claimed.get("task") is None
+    with cluster.connect() as db:
+        row = db.execute("SELECT status FROM tasks WHERE id=?", (task["task_id"],)).fetchone()
+    assert row["status"] == "queued"
