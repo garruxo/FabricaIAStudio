@@ -68,9 +68,9 @@ El dispositivo con rol **MASTER** tiene autoridad para administrar la producció
 
 - Desde el panel web o la pestaña **IA** de la app Android MASTER se puede instalar/iniciar Ollama en nodos compatibles, descargar varios modelos locales en una sola orden y seleccionar el modelo activo de cada nodo.
 - La fábrica comprueba RAM, CPU y espacio disponible antes de enviar una descarga. Los modelos se instalan en el nodo elegido, no en el servidor central por defecto.
-- Para IA cloud se configura un endpoint HTTPS compatible con la API OpenAI (por ejemplo OpenAI, OpenRouter, Groq o DeepSeek), el nombre exacto del modelo y la clave API. La clave se guarda en salida/.cloud_ai.json con permisos restrictivos y nunca se envía al agente Worker.
-- Las órdenes de guion y texto pueden elegir IA local o cloud. El nodo ejecutor solicita la respuesta cloud a través de la centralita; la clave permanece en MASTER.
-- El uso cloud puede generar costes y enviar el contenido de la tarea al proveedor externo. Actívalo solo cuando quieras usar ese servicio y revisa sus condiciones y precios.
+- Para IA cloud se puede seleccionar OpenAI (GPT), Anthropic (Claude), Google (Gemini) o un endpoint propio compatible con OpenAI. Cada proveedor utiliza su formato y autenticación nativos; se configura el identificador exacto del modelo y la clave API. La clave se guarda en salida/.cloud_ai.json con permisos restrictivos y nunca se envía al agente Worker.
+- Las órdenes de guion y texto pueden elegir IA local o cloud. El nodo ejecutor solicita la respuesta cloud a través de la centralita; la clave permanece en MASTER. La conexión se prueba desde **Probar conexión** antes de autorizar tareas.
+- El uso de una API cloud es independiente de una suscripción de ChatGPT, Claude o Gemini: necesitas habilitar el acceso API y sus condiciones de facturación pueden ser distintas. El contenido de la tarea se envía al proveedor seleccionado. Revisa privacidad, límites y precios antes de activar la integración. Para IA local, el nodo solo se considera apto cuando Ollama está respondiendo, no solo instalado.
 
 ## Crear un Short
 
