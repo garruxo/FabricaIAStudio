@@ -17,7 +17,7 @@ Copia la carpeta `fabrica-shorts` al dispositivo o clona el repositorio. En cada
 cd fabrica-shorts
 python3 -m venv .venv
 source .venv/bin/activate
-pip install requests
+pip install requests psutil
 ~~~
 
 En nodos Senior que generen audio, instala además `edge-tts`:
