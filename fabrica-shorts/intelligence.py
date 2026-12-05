@@ -33,6 +33,7 @@ class Benchmark(BaseModel):
     os: str = ""
     architecture: str = ""
     ollama_available: bool = False
+    ollama_binary: bool = False
     installed_models: list[str] = Field(default_factory=list)
     recommended_model: str = ""
     model_options: list[dict[str, Any]] = Field(default_factory=list)
