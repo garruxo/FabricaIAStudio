@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short, _find_video_url, PEXELS_MAX_DOWNLOAD_MB, TTS_VOICE
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
+from intelligence import router as intelligence_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
@@ -33,6 +34,7 @@ app = FastAPI(
 )
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 app.include_router(cluster_router)
+app.include_router(intelligence_router)
 
 
 class ShortRequest(BaseModel):
@@ -55,6 +57,12 @@ def require_master_token(authorization: str | None = Header(default=None)):
 @app.get("/", include_in_schema=False)
 def panel_principal():
     return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/node", include_in_schema=False)
+def node_application():
+    """Interfaz universal para incorporar y perfilar dispositivos trabajadores."""
+    return FileResponse(BASE_DIR / "static" / "node.html")
 
 
 @app.get("/health")
