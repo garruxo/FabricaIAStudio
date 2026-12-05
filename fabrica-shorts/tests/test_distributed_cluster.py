@@ -14,6 +14,8 @@ def test_junior_gets_light_tasks_and_senior_gets_render(tmp_path, monkeypatch):
     senior = cluster.register_node(cluster.NodeRegistration(
         name="senior-test", role="senior", capabilities=["text", "review", "metadata", "video", "render"]
     ))["node_id"]
+    cluster.assign_departments(junior, cluster.DepartmentAssignment(departments=["script"]))
+    cluster.assign_departments(senior, cluster.DepartmentAssignment(departments=["audio"]))
 
     text_job = cluster.submit_task(cluster.TaskSubmission(
         kind="text", payload={"text": "test"}, priority=1
