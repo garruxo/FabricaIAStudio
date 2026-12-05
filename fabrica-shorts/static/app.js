@@ -51,7 +51,7 @@ $("#task-form")?.addEventListener("submit",async e=>{
 
 async function loadDevices(){
   const data=await api("/api/devices"),root=$("#device-list");
-  root.innerHTML=data.devices.length?data.devices.map(d=>'<article class="device-row"><div><strong>'+escapeHtml(d.name)+'</strong><small>IP: '+escapeHtml(d.ip_address)+' · Creado: '+new Date(d.created_at*1000).toLocaleString()+'</small><small class="'+(d.revoked_at?'status ready':'status')+'">'+(d.revoked_at?'REVOCADO':'AUTORIZADO')+'</small></div>'+(!d.revoked_at?'<button class="button secondary revoke-device" data-id="'+escapeHtml(d.id)+'" type="button">Revocar</button>':'')+'</article>').join(""):'<p class="empty">Todavía no hay dispositivos autorizados.</p>';
+  root.innerHTML=data.devices.length?data.devices.map(d=>'<article class="device-row"><div><strong>'+escapeHtml(d.name)+' · '+(d.role==='master'?'MASTER':'WORKER')+'</strong><small>IP: '+escapeHtml(d.ip_address)+' · Creado: '+new Date(d.created_at*1000).toLocaleString()+'</small><small class="'+(d.revoked_at?'status ready':'status')+'">'+(d.revoked_at?'REVOCADO':(d.role==='master'?'CONTROL TOTAL':'COLABORADOR'))+'</small></div>'+(!d.revoked_at?'<button class="button secondary revoke-device" data-id="'+escapeHtml(d.id)+'" type="button">Revocar</button>':'')+'</article>').join(""):'<p class="empty">Todavía no hay dispositivos autorizados.</p>';
   root.querySelectorAll(".revoke-device").forEach(button=>button.addEventListener("click",async()=>{
     if(!confirm("¿Revocar el acceso de este dispositivo?"))return;
     button.disabled=true;
@@ -62,11 +62,11 @@ async function loadDevices(){
 $("#device-form")?.addEventListener("submit",async e=>{
   e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent="Generando token…";
   try{
-    const body={name:$("#device-name").value.trim(),ip_address:$("#device-ip").value.trim()};
+    const body={name:$("#device-name").value.trim(),ip_address:$("#device-ip").value.trim(),role:$("#device-role").value};
     const result=await api("/api/devices",{method:"POST",body:JSON.stringify(body)});
     const panel=$("#new-device-token");panel.classList.remove("hidden");
     panel.innerHTML="";
-    const title=document.createElement("strong");title.textContent="Token de "+result.name+" · "+result.ip_address;
+    const title=document.createElement("strong");title.textContent="Token "+(result.role==="master"?"MASTER":"WORKER")+" · "+result.name+" · "+result.ip_address;
     const warning=document.createElement("p");warning.textContent="Cópialo ahora y guárdalo en Ajustes de la aplicación móvil. Por seguridad no volverá a mostrarse.";
     const tokenText=document.createElement("textarea");tokenText.readOnly=true;tokenText.rows=3;tokenText.value=result.token;
     const copy=document.createElement("button");copy.type="button";copy.className="button";copy.textContent="Copiar token";
