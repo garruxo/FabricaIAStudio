@@ -26,7 +26,27 @@ from intelligence import router as intelligence_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
+SALIDA_DIR.mkdir(parents=True, exist_ok=True)
 MASTER_API_TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
+
+# Bootstrap seguro: si no se ha definido un secreto real, la centralita crea
+# uno persistente en el volumen de salida. No se imprime en los registros.
+if not MASTER_API_TOKEN or MASTER_API_TOKEN.upper().startswith("CAMBIA"):
+    master_token_file = SALIDA_DIR / ".master_admin_token"
+    try:
+        MASTER_API_TOKEN = master_token_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        MASTER_API_TOKEN = ""
+    if not MASTER_API_TOKEN:
+        MASTER_API_TOKEN = secrets.token_urlsafe(48)
+        master_token_file.write_text(MASTER_API_TOKEN + "\\n", encoding="utf-8")
+        try:
+            master_token_file.chmod(0o600)
+        except OSError:
+            pass
+    os.environ["MASTER_API_TOKEN"] = MASTER_API_TOKEN
+# cluster.py se importa antes de este bootstrap; sincronizamos el secreto.
+cluster.TOKEN = MASTER_API_TOKEN
 
 app = FastAPI(
     title="MASTER STUDIO AI",
