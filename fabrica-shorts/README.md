@@ -77,3 +77,14 @@ No uses el token de ejemplo. No publiques Redis ni la API en Internet. Si necesi
 python -m pip install -r requirements.txt pytest
 pytest -q
 ~~~
+
+## Nodos distribuidos Senior y Junior
+
+La centralita expone una API autenticada para registrar nodos, asignar trabajos automáticamente y transferir archivos. Redis permanece interno y no se publica el puerto 6379. Consulta [NODE_SETUP.md](./NODE_SETUP.md) para instalar agentes en otros PCs y [CLUSTER_API.md](./CLUSTER_API.md) para la API.
+
+- Junior: texto, revisión y metadatos.
+- Senior: lo anterior más generación de audio y render de vídeo local con FFmpeg.
+- Los archivos se transfieren por HTTP autenticado y se almacenan en `salida/cluster_files`.
+- Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
+
+La producción existente `/crear-short` sigue funcionando con su cadena Celery original. La API de clúster es una ruta adicional para distribuir tareas especializadas; la cadena completa de Shorts todavía no se ha migrado al scheduler distribuido.
