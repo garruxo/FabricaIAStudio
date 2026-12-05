@@ -74,6 +74,10 @@ class InstallModelsRequest(BaseModel):
     models: list[str] = Field(min_length=1, max_length=10)
 
 
+class OllamaSetupRequest(BaseModel):
+    action: str = Field(pattern="^(install_ollama|start_ollama)$")
+
+
 class SelectModelRequest(BaseModel):
     model: str = Field(min_length=3, max_length=80)
 
@@ -195,6 +199,28 @@ def list_node_ai():
             "disk_free_gb": benchmark.get("disk_free_gb", 0),
         })
     return {"nodes": result}
+
+
+@app.post("/api/ai/nodes/{node_id}/ollama", status_code=202, dependencies=[Depends(require_master_token)])
+def setup_node_ollama(node_id: str, body: OllamaSetupRequest):
+    with cluster.connect() as db:
+        node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not node:
+            raise HTTPException(404, "Nodo desconocido.")
+        if time.time() - node["last_seen"] > 90:
+            raise HTTPException(409, "El nodo está desconectado.")
+        metadata = json.loads(node["metadata"] or "{}")
+        benchmark = metadata.get("benchmark") or {}
+        if str(benchmark.get("os", "")).lower() in {"android", "termux"}:
+            raise HTTPException(422, "Este nodo Android no admite el instalador oficial de Ollama.")
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": body.action, "target_node_id": node_id, "_priority": 1,
+                   "title": "Preparar motor Ollama"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "action": body.action, "status": "queued"}
 
 
 @app.post("/api/ai/nodes/{node_id}/models", status_code=202, dependencies=[Depends(require_master_token)])
