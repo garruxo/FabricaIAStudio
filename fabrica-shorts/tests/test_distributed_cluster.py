@@ -84,3 +84,52 @@ def test_junior_cannot_be_assigned_audio(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(Exception):
         cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["audio"]))
+
+
+def test_auto_node_uses_hardware_profile_and_can_claim_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="auto-render", role="auto",
+        capabilities=["text", "review", "metadata", "audio", "video", "render"]
+    ))["node_id"]
+    cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["audio"]))
+    job_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="render", payload={"video_file_id": "video", "audio_file_id": "audio"}
+    ))["task_id"]
+    claimed = cluster.claim_task(node_id)["task"]
+    assert claimed["task_id"] == job_id
+    assert claimed["kind"] == "render"
+
+
+def test_factory_intelligence_rejects_missing_required_tool():
+    import intelligence
+
+    node = {
+        "id": "node-1", "name": "Browser-only", "role": "auto",
+        "status": "online", "active_tasks": 0, "capacity": 1,
+        "capabilities": ["render", "video"],
+        "metadata": {"benchmark": {"ram_available_mb": 4096,
+            "cpu_cores": 4, "gpu_available": False,
+            "load_percent": 5, "tools": ["web-app"]}},
+    }
+    score, reasons = intelligence._score(node, "render")
+    assert score == -1
+    assert "No declara capacidad o herramienta compatible" in reasons
+
+
+def test_factory_intelligence_scores_node_with_local_render_tools():
+    import intelligence
+
+    node = {
+        "id": "node-2", "name": "Render Worker", "role": "auto",
+        "status": "online", "active_tasks": 0, "capacity": 2,
+        "capabilities": ["render", "video"],
+        "metadata": {"benchmark": {"ram_available_mb": 8192,
+            "cpu_cores": 8, "gpu_available": True, "vram_mb": 8192,
+            "load_percent": 10, "tools": ["ffmpeg"]}},
+    }
+    score, reasons = intelligence._score(node, "render")
+    assert score > 100
+    assert "Aceleración GPU disponible" in reasons
