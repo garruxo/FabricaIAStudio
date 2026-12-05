@@ -64,7 +64,13 @@ def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
     caps = set(profile["capabilities"])
     tools = set(hw.get("tools", []))
     departments = set(profile["departments"])
+    required_tool = {"script": "ollama", "marketing": "ollama",
+                     "development": "ollama", "rnd": "ollama",
+                     "organization": "ollama", "audio": "edge-tts",
+                     "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
     compatible = kind in caps or (kind in {"script","marketing","development","rnd","organization"} and "ollama" in tools)
+    if hw and required_tool and required_tool not in tools:
+        compatible = False
     if kind == "audio":
         compatible = compatible and ("audio" in caps or "audio" in departments or "edge-tts" in tools)
     if kind in {"video","render"}:
