@@ -22,6 +22,8 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
       SALIDA_DIR: /app/salida
+      CLUSTER_MAX_UPLOAD_MB: ${CLUSTER_MAX_UPLOAD_MB:-512}
+      CLUSTER_TASK_LEASE_SECONDS: ${CLUSTER_TASK_LEASE_SECONDS:-180}
     volumes:
       - ./salida:/app/salida
     extra_hosts:
@@ -39,6 +41,9 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      PEXELS_MAX_HEIGHT: ${PEXELS_MAX_HEIGHT:-1080}
+      PEXELS_MAX_WIDTH: ${PEXELS_MAX_WIDTH:-1920}
+      PEXELS_MAX_DOWNLOAD_MB: ${PEXELS_MAX_DOWNLOAD_MB:-180}
       SALIDA_DIR: /app/salida
     volumes:
       - ./salida:/app/salida
