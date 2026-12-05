@@ -144,6 +144,7 @@ class Studio:
   tk.Button(row,text="■  Detener servidor",command=self.stop_server,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(side="left",padx=(0,8))
   tk.Button(row,text="↻  Comprobar estado",command=self.refresh_server_status,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(side="left")
   tk.Button(box,text="Abrir panel web de nodos  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/network"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
+  tk.Button(box,text="Gestionar dispositivos y crear tokens  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
   tk.Label(self.content,text="Dependencias",bg=BG,fg=TEXT,font=("DejaVu Sans",12,"bold")).pack(anchor="w",pady=(24,8))
   for line in ["Docker y Docker Compose: solo para el modo servidor distribuido.","Ollama: opcional; se instala en los nodos que ejecuten modelos locales.","Sin servidor: puedes abrir el estudio, crear proyectos y guardar tareas localmente.","Android y los nodos LAN necesitan el servidor activo para comunicarse."]:
    tk.Label(self.content,text="•  "+line,bg=BG,fg=MUTED,anchor="w",wraplength=820,justify="left").pack(fill="x",pady=4)
