@@ -142,21 +142,43 @@ $("#activate-ai-model")?.addEventListener("click",async()=>{
   try{const result=await api("/api/ai/nodes/"+encodeURIComponent(node.node_id)+"/select-model",{method:"POST",body:JSON.stringify({model})});$("#ai-model-feedback").textContent="Selección enviada al nodo. Tarea: "+result.task_id;}
   catch(e){alert(e.message)}
 });
+const CLOUD_DEFAULTS={
+  openai:"https://api.openai.com/v1",
+  anthropic:"https://api.anthropic.com",
+  gemini:"https://generativelanguage.googleapis.com/v1beta",
+  openai_compatible:""
+};
+function updateCloudProviderFields(){
+  const provider=$("#cloud-provider").value,base=$("#cloud-base-url");
+  if(provider!=="openai_compatible"){
+    base.value=CLOUD_DEFAULTS[provider]||"";
+    base.readOnly=true;
+    base.placeholder=CLOUD_DEFAULTS[provider]||"";
+  }else{
+    base.readOnly=false;
+    if(!base.value||Object.values(CLOUD_DEFAULTS).includes(base.value))base.value="";
+    base.placeholder="https://tu-proveedor.example/v1";
+  }
+}
+$("#cloud-provider")?.addEventListener("change",updateCloudProviderFields);
 async function loadCloudAI(){
   const data=await api("/api/ai/cloud");
-  $("#cloud-base-url").value=data.base_url||"https://api.openai.com/v1";
+  $("#cloud-provider").value=data.provider||"openai_compatible";
+  $("#cloud-base-url").value=data.base_url||CLOUD_DEFAULTS[$("#cloud-provider").value]||"";
+  updateCloudProviderFields();
+  if(data.provider==="openai_compatible")$("#cloud-base-url").value=data.base_url||"";
   $("#cloud-model").value=data.model||"";
   $("#cloud-enabled").checked=!!data.enabled;
   $("#cloud-api-key").placeholder=data.api_key_configured?"Clave guardada (déjala vacía para conservarla)":"Introduce la clave API";
   cloudModel=data.enabled?(data.model||""):"";
   const option=$("#task-ai-provider").querySelector('option[value="cloud"]');
   if(option)option.disabled=!data.enabled;
-  $("#cloud-ai-feedback").textContent=data.enabled?"IA cloud configurada · "+data.model:"IA cloud desactivada o sin configurar";
+  $("#cloud-ai-feedback").textContent=data.enabled?"IA cloud conectada · "+(data.provider||"openai_compatible")+" · "+data.model:"IA cloud desactivada o sin configurar";
 }
 $("#cloud-ai-form")?.addEventListener("submit",async e=>{
   e.preventDefault();const button=e.submitter;button.disabled=true;
   try{
-    const body={base_url:$("#cloud-base-url").value.trim(),model:$("#cloud-model").value.trim(),api_key:$("#cloud-api-key").value,enabled:$("#cloud-enabled").checked};
+    const body={provider:$("#cloud-provider").value,base_url:$("#cloud-base-url").value.trim(),model:$("#cloud-model").value.trim(),api_key:$("#cloud-api-key").value,enabled:$("#cloud-enabled").checked};
     await api("/api/ai/cloud",{method:"PUT",body:JSON.stringify(body)});
     $("#cloud-api-key").value="";await loadCloudAI();$("#cloud-ai-feedback").textContent="Configuración guardada en el servidor MASTER.";
   }catch(err){$("#cloud-ai-feedback").textContent=err.message;}
