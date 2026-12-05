@@ -29,7 +29,7 @@ MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
 LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
 ALLOWED_ROLES = {"senior", "junior", "auto"}
 DEPARTMENTS = {
-    "audio": {"label": "Audio", "tasks": {"audio", "video", "render"}, "tier": "senior"},
+    "audio": {"label": "Audio y vídeo", "tasks": {"audio", "assets", "video", "render"}, "tier": "senior"},
     "script": {"label": "Guion", "tasks": {"script"}, "tier": "junior"},
     "marketing": {"label": "Marketing", "tasks": {"marketing"}, "tier": "junior"},
     "development": {"label": "Desarrollo", "tasks": {"development"}, "tier": "junior"},
@@ -37,7 +37,7 @@ DEPARTMENTS = {
     "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
 }
 JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "node_setup"}
-SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render"}
+SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
 def auth(authorization: str | None = Header(default=None)):
@@ -228,7 +228,7 @@ def claim_task(node_id: str):
                 return target == node_id and kind in caps
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
-                    (kind == "render" and "video" in caps))
+                    (kind in {"assets", "render"} and "video" in caps))
         # El nodo que consulta no gana por llegar primero: se compara con todos
         # los nodos vivos compatibles y se reserva el trabajo para el mejor perfil.
         live_nodes = db.execute(
@@ -240,7 +240,7 @@ def claim_task(node_id: str):
             node_caps = set(json.loads(candidate_node["capabilities"]))
             if role == "junior" and kind not in JUNIOR_TASKS:
                 return -1
-            if node_caps and kind not in node_caps and not (kind == "render" and "video" in node_caps):
+            if node_caps and kind not in node_caps and not (kind in {"assets", "render"} and "video" in node_caps):
                 return -1
             deps = {r["department"] for r in db.execute(
                 "SELECT department FROM node_departments WHERE node_id=?",
