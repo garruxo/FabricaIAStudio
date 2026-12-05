@@ -84,6 +84,8 @@ def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
     compatible = (kind in caps or
                   (kind in {"script","marketing","development","rnd","organization"} and "ollama" in tools) or
                   (kind == "assets" and ("video" in caps or "audio" in departments or "pexels" in tools)))
+    if required_tool == "ollama" and not hw.get("ollama_available", False):
+        compatible = False
     if hw and required_tool and required_tool not in tools:
         compatible = False
     if kind == "audio":
