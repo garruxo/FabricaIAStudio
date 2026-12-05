@@ -38,7 +38,7 @@ class Studio:
   body=tk.Frame(self.root,bg=BG);body.pack(fill="both",expand=True,padx=22,pady=18)
   side=tk.Frame(body,bg="#0c141b",width=205);side.pack(side="left",fill="y");side.pack_propagate(False)
   tk.Label(side,text="ESPACIO DE TRABAJO",bg="#0c141b",fg=MUTED,font=("DejaVu Sans",8,"bold")).pack(anchor="w",padx=16,pady=(20,12))
-  for label,cmd in [("▦  Resumen",self.show_home),("＋  Nueva tarea",self.new_task),("▤  Proyectos",self.projects),("⌘  Centro de control",self.open_control)]:
+  for label,cmd in [("▦  Resumen",self.show_home),("＋  Nueva tarea",self.new_task),("▤  Proyectos",self.projects),("☷  Tareas guardadas",self.tasks),("⌘  Centro de control",self.open_control)]:
    tk.Button(side,text=label,command=cmd,anchor="w",bg="#0c141b",fg=TEXT,activebackground=PANEL2,relief="flat",padx=16,pady=12).pack(fill="x",padx=7)
   tk.Frame(side,bg="#263943",height=1).pack(fill="x",padx=14,pady=18)
   tk.Label(side,text="ESTADO DEL SISTEMA",bg="#0c141b",fg=MUTED,font=("DejaVu Sans",8,"bold")).pack(anchor="w",padx=16)
@@ -86,6 +86,15 @@ class Studio:
    with sqlite3.connect(DB_PATH) as db:db.execute("INSERT INTO tasks(department,title,instructions,created_at) VALUES(?,?,?,?)",(dep.get(),t,body,datetime.now().isoformat(timespec="seconds")))
    self.status.set("Tarea guardada en el espacio local.");messagebox.showinfo("Tarea guardada","La tarea está guardada localmente. Todavía no se ha enviado a ningún nodo.");self.show_home()
   tk.Button(form,text="Guardar tarea en este PC",command=save,bg=ACCENT,fg="#08221b",relief="flat",padx=14,pady=9).pack(anchor="w")
+ def tasks(self):
+  self.clear();self.heading("Producción local","Tareas guardadas","Estas tareas están almacenadas en este PC. Para distribuirlas, activa el servidor y utiliza la centralita web.")
+  tree=ttk.Treeview(self.content,columns=("department","title","status","date"),show="headings")
+  for col,label,width in [("department","Departamento",180),("title","Tarea",330),("status","Estado",100),("date","Creada",160)]:
+   tree.heading(col,text=label);tree.column(col,width=width,anchor="w")
+  tree.pack(fill="both",expand=True)
+  with sqlite3.connect(DB_PATH) as db: rows=db.execute("SELECT department,title,status,created_at FROM tasks ORDER BY id DESC").fetchall()
+  for row in rows:tree.insert("","end",values=row)
+  if not rows:tk.Label(self.content,text="Aún no has guardado tareas.",bg=BG,fg=MUTED).pack(anchor="w",pady=12)
  def projects(self):
   self.clear();self.heading("Organización","Proyectos","Crea y conserva proyectos en el almacenamiento local de MASTER STUDIO AI.")
   bar=tk.Frame(self.content,bg=PANEL,padx=14,pady=14);bar.pack(fill="x")
