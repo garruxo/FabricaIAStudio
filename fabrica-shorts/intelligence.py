@@ -48,6 +48,7 @@ TASK_REQUIREMENTS = {
     "script": {"ram": 1200, "cpu": 1, "gpu": False, "tools": ["ollama"]},
     "marketing": {"ram": 800, "cpu": 1, "gpu": False, "tools": ["ollama"]},
     "audio": {"ram": 1200, "cpu": 2, "gpu": False, "tools": ["edge-tts"]},
+    "assets": {"ram": 512, "cpu": 1, "gpu": False, "tools": ["pexels"]},
     "video": {"ram": 1800, "cpu": 2, "gpu": False, "tools": ["ffmpeg"]},
     "render": {"ram": 2500, "cpu": 4, "gpu": False, "tools": ["ffmpeg"]},
     "review": {"ram": 500, "cpu": 1, "gpu": False, "tools": []},
@@ -78,9 +79,11 @@ def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
     departments = set(profile["departments"])
     required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                      "development": "ollama", "rnd": "ollama",
-                     "organization": "ollama", "audio": "edge-tts",
+                     "organization": "ollama", "audio": "edge-tts", "assets": "pexels",
                      "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
-    compatible = kind in caps or (kind in {"script","marketing","development","rnd","organization"} and "ollama" in tools)
+    compatible = (kind in caps or
+                  (kind in {"script","marketing","development","rnd","organization"} and "ollama" in tools) or
+                  (kind == "assets" and ("video" in caps or "audio" in departments or "pexels" in tools)))
     if hw and required_tool and required_tool not in tools:
         compatible = False
     if kind == "audio":
