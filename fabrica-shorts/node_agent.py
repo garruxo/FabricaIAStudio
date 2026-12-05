@@ -90,7 +90,7 @@ def execute(task: dict) -> dict:
         ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
         model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
         system = {
-            "script": "Eres guionista profesional. Crea guiones originales, claros y estructurados.",
+            "script": "Eres guionista profesional. Devuelve SOLO un objeto JSON válido con las claves titulo, locucion y busqueda_video. Sin markdown ni texto adicional. Crea guiones originales y breves para Shorts verticales de unos 45 segundos.",
             "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
             "development": "Eres ingeniero de software. Propón soluciones mantenibles, seguras y comprobables.",
             "rnd": "Eres investigador de I+D. Formula hipótesis, experimentos seguros y criterios verificables.",
@@ -139,11 +139,48 @@ def execute(task: dict) -> dict:
         video = fetch_file(video_id, "source.mp4")
         audio = fetch_file(audio_id, "voice.mp3")
         output = WORK_DIR / f"{task['task_id']}-render.mp4"
+        subtitle_text = str(payload.get("subtitle_text", "")).strip()
+        filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+        if subtitle_text:
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(audio)],
+                capture_output=True, text=True, check=True, timeout=30)
+            duration = max(1.0, float(probe.stdout.strip()))
+            words = subtitle_text.split()
+            chunks, current = [], ""
+            for word in words:
+                candidate = (current + " " + word).strip()
+                if len(candidate) > 38 and current:
+                    chunks.append(current)
+                    current = word
+                else:
+                    current = candidate
+            if current:
+                chunks.append(current)
+            total_chars = max(1, sum(len(x) for x in chunks))
+            cursor = 0.0
+            srt_lines = []
+            for index, chunk in enumerate(chunks, 1):
+                span = duration * len(chunk) / total_chars
+                start, end = cursor, min(duration, cursor + span)
+                def stamp(value):
+                    millis = int(value * 1000)
+                    hours, millis = divmod(millis, 3600000)
+                    minutes, millis = divmod(millis, 60000)
+                    seconds, millis = divmod(millis, 1000)
+                    return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
+                srt_lines.extend([str(index), f"{stamp(start)} --> {stamp(end)}",
+                                  chunk.upper(), ""])
+                cursor = end
+            srt_path = WORK_DIR / f"{task['task_id']}.srt"
+            srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
+            filters += f",subtitles={srt_path}:force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=70'"
         command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                    "-stream_loop", "-1", "-i", str(video), "-i", str(audio),
-                   "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-                   "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264",
-                   "-preset", "veryfast", "-crf", "23", "-c:a", "aac",
+                   "-vf", filters, "-map", "0:v:0", "-map", "1:a:0",
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                    "-shortest", "-movflags", "+faststart", str(output)]
         subprocess.run(command, check=True, timeout=900)
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
