@@ -134,8 +134,6 @@ def hardware_benchmark() -> dict:
     audio_engines = []
     if importlib.util.find_spec("edge_tts"):
         audio_engines.append("edge-tts")
-    if importlib.util.find_spec("piper"):
-        audio_engines.append("piper")
     return {
         "cpu_cores": cores, "cpu_score": float(cores * 1000),
         "ram_total_mb": total, "ram_available_mb": available,
