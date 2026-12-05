@@ -53,7 +53,7 @@ def _profile(node: dict[str, Any]) -> dict[str, Any]:
             "status": node["status"], "active_tasks": node["active_tasks"],
             "capacity": node["capacity"], "capabilities": node["capabilities"],
             "departments": meta.get("departments", []), "hardware": hw,
-            "last_seen": node["last_seen"]}
+            "last_seen": node.get("last_seen", 0)}
 
 
 def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
