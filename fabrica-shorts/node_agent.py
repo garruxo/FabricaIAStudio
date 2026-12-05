@@ -95,6 +95,7 @@ def register():
         try:
             api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
                 json={"active_tasks": 0, "status": "online"})
+            publish_benchmark()
             print(f"[NODE] Reanudado {NODE_ID}", flush=True)
             return
         except requests.RequestException:
@@ -173,8 +174,8 @@ def execute(task: dict) -> dict:
         return {"node": NAME, "role": ROLE, "platform": platform.platform(),
                 "capabilities": CAPABILITIES}
     if kind == "audio":
-        if ROLE != "senior":
-            raise RuntimeError("La generación de audio está reservada a Senior.")
+        if ROLE not in {"senior", "auto"}:
+            raise RuntimeError("La generación de audio requiere capacidades Senior o Auto.")
         text = str(payload.get("text") or payload.get("instructions") or "").strip()
         if not text:
             raise ValueError("La tarea audio requiere payload.text")
@@ -187,8 +188,8 @@ def execute(task: dict) -> dict:
         asyncio.run(make_audio())
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
     if kind in {"video", "render"}:
-        if ROLE != "senior":
-            raise RuntimeError("Renderizado reservado a nodos Senior.")
+        if ROLE not in {"senior", "auto"}:
+            raise RuntimeError("Renderizado requiere capacidades Senior o Auto.")
         video_id, audio_id = payload.get("video_file_id"), payload.get("audio_file_id")
         if not video_id or not audio_id:
             raise ValueError("Render requiere video_file_id y audio_file_id.")
@@ -258,8 +259,8 @@ def main():
     global ACTIVE_TASKS
     if not TOKEN:
         raise SystemExit("Falta MASTER_API_TOKEN.")
-    if ROLE not in {"senior", "junior"}:
-        raise SystemExit("NODE_ROLE debe ser senior o junior.")
+    if ROLE not in {"senior", "junior", "auto"}:
+        raise SystemExit("NODE_ROLE debe ser auto, senior o junior.")
     if ROLE == "junior" and any(c in CAPABILITIES for c in ("video", "render", "audio")):
         raise SystemExit("Un Junior no puede anunciar capacidades audiovisuales.")
     register()
