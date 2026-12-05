@@ -1,4 +1,4 @@
-# Conectar nodos Senior y Junior
+# Conectar nodos Auto, Senior y Junior
 
 La comunicación es exclusivamente mediante la API autenticada del MASTER. Los nodos no necesitan Redis ni acceso directo a la base de datos central.
 
@@ -38,7 +38,7 @@ Configura variables de entorno (sustituye IP y token):
 export MASTER_API_URL="http://192.168.1.50:8080"
 export MASTER_API_TOKEN="EL_MISMO_TOKEN_DEL_MASTER"
 export NODE_NAME="senior-edicion-01"
-export NODE_ROLE="senior"
+export NODE_ROLE="auto"
 export NODE_CAPABILITIES="text,review,metadata,audio,video,render,script,marketing,development,rnd,organization"
 export NODE_CAPACITY="4"
 python node_agent.py
@@ -133,7 +133,7 @@ Ejemplo de configuración de un nodo trabajador:
     export OLLAMA_MODEL="qwen2.5:3b"
     python node_agent.py
 
-Usa NODE_ROLE=senior para audio y render. El modelo Ollama debe estar descargado y el servicio accesible desde ese nodo. Si el trabajador no tiene Ollama instalado o accesible, las tareas de texto fallarán y volverán a la cola hasta alcanzar el límite de intentos.
+Usa NODE_ROLE=auto para que la fábrica elija trabajos según el perfil; NODE_ROLE=senior y NODE_ROLE=junior se mantienen por compatibilidad. El agente publica automáticamente CPU, RAM disponible, espacio libre, herramientas detectadas y GPU NVIDIA si está disponible. La central compara estos datos y la carga para decidir qué nodo debe reclamar cada trabajo. El modelo Ollama debe estar descargado y el servicio accesible desde ese nodo. Si el trabajador no tiene Ollama instalado o accesible, las tareas de texto fallarán y volverán a la cola hasta alcanzar el límite de intentos.
 
 **Red local:** el servidor debe publicar la API en la LAN. Usa API_BIND=0.0.0.0 en el archivo .env del servidor y conecta desde los dispositivos con la IP privada del PC y el puerto configurado. No publiques el servicio directamente en Internet.
 
@@ -148,3 +148,15 @@ El formulario principal de Fábrica Shorts IA usa ahora /crear-short-distribuido
 5. El MP4 vuelve a MASTER, que lo guarda en salida/<workflow_id>/SHORT_FINAL.mp4. El panel muestra las etapas y permite descargarlo.
 
 Para que funcione, asigna Guion a al menos un Junior o Senior y Audio a al menos un Senior. El PC central necesita PEXELS_API_KEY en su .env. Los nodos de texto necesitan Ollama y un modelo descargado; los Senior necesitan edge-tts y FFmpeg. Si no hay un nodo compatible, la tarea espera en cola hasta que haya uno disponible o se agote el tiempo configurado.
+
+
+## Aplicación universal y vinculación del agente
+
+Abre `http://IP_DEL_PC_CENTRAL:8080/node` desde el dispositivo que quieras incorporar. El portal registra el nodo en modo `auto`, muestra su identificador y permite consultar su perfil. Para convertirlo en trabajador real:
+
+1. Instala el agente y los motores que correspondan en ese equipo.
+2. Copia el identificador que muestra la aplicación.
+3. Configura `export NODE_ID="IDENTIFICADOR_MOSTRADO"` junto con MASTER_API_URL y MASTER_API_TOKEN.
+4. Arranca `python node_agent.py`.
+
+El portal web es la interfaz común de gestión; el agente local es quien ejecuta las tareas y publica la telemetría real. En Android/iOS el navegador no puede ejecutar FFmpeg u Ollama como servicio del sistema.
