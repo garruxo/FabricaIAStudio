@@ -20,10 +20,9 @@ El teléfono solo envía órdenes, consulta estados y descarga los resultados. E
 
 ~~~bash
 cp .env.example .env
-openssl rand -hex 32
 ~~~
 
-Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY si usarás ese catálogo. Ollama es opcional y debe instalarse en los nodos de IA, no en la central.
+La primera vez, MASTER STUDIO AI genera automáticamente el token maestro y lo guarda en `salida/.master_admin_token`. En el programa de escritorio, abre **Centro de control** y pulsa **Copiar token maestro de administración** para entrar en el panel. No hace falta editar el token a mano. Añade tu clave Pexels a PEXELS_API_KEY si usarás ese catálogo. Ollama es opcional y debe instalarse en los nodos de IA, no en la central.
 
 ~~~bash
 mkdir -p salida
@@ -38,7 +37,7 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 1. En el PC, ejecuta hostname -I y anota la IP local.
 2. Conecta el móvil a la misma Wi-Fi.
 3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
-4. Entra inicialmente en el panel con el token maestro configurado en `.env`.
+4. Entra inicialmente en el panel con el token maestro que copias desde **Centro de control** en el programa de escritorio.
 5. En **Dispositivos y autorizaciones**, introduce un nombre y la IP local del móvil y pulsa **Crear token para este dispositivo**.
 6. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor.
 7. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
