@@ -59,6 +59,11 @@ def panel_principal():
     return FileResponse(BASE_DIR / "static" / "index.html")
 
 
+@app.get("/network", include_in_schema=False)
+def network_panel():
+    """Panel opcional para visualizar nodos, servidor y fábrica."""
+    return FileResponse(BASE_DIR / "static" / "network.html")
+
 @app.get("/node", include_in_schema=False)
 def node_application():
     """Interfaz universal para incorporar y perfilar dispositivos trabajadores."""
