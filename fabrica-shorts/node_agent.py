@@ -380,6 +380,22 @@ def execute(task: dict) -> dict:
             "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
+        provider = payload.get("ai_provider", "local")
+        if provider == "cloud":
+            cloud_model = str(payload.get("ai_model", "")).strip()
+            if not cloud_model:
+                raise ValueError("La tarea cloud no tiene un modelo autorizado por MASTER.")
+            cloud_result = api("POST", "/api/ai/chat", json={
+                "task_id": task["task_id"], "node_id": NODE_ID, "model": cloud_model,
+                "system": system, "prompt": prompt, "context": context,
+            }).json()
+            answer = str(cloud_result.get("output", "")).strip()
+            if not answer:
+                raise RuntimeError("La IA cloud devolvió una respuesta vacía.")
+            return {"output": answer, "department": kind, "model": cloud_model,
+                    "provider": "cloud", "processed_by": NAME}
+        if provider != "local":
+            raise ValueError("Proveedor IA no reconocido.")
         request_body = {
             "model": model, "stream": False,
             "messages": [{"role": "system", "content": system},
