@@ -1,26 +1,27 @@
 """Agente de nodo Senior/Junior. Solo necesita acceso HTTP a la centralita."""
 from __future__ import annotations
 
-import argparse
+import asyncio
 import hashlib
 import os
 import platform
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
+import edge_tts
 import requests
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
 NODE_ID = os.getenv("NODE_ID", "")
+NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
 ROLE = os.getenv("NODE_ROLE", "junior").lower()
 NAME = os.getenv("NODE_NAME", socket.gethostname())
-CAPABILITIES = [x.strip() for x in os.getenv(
-    "NODE_CAPABILITIES", "text,review,metadata" if ROLE == "junior"
-    else "text,review,metadata,audio,video,render,short_pipeline"
-).split(",") if x.strip()]
+DEFAULT_CAPS = "text,review,metadata" if ROLE == "junior" else "text,review,metadata,audio,video,render"
+CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
 SESSION = requests.Session()
@@ -35,6 +36,16 @@ def api(method: str, path: str, **kwargs):
 
 def register():
     global NODE_ID
+    if not NODE_ID and NODE_ID_FILE.is_file():
+        NODE_ID = NODE_ID_FILE.read_text(encoding="utf-8").strip()
+    if NODE_ID:
+        try:
+            api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
+                json={"active_tasks": 0, "status": "online"})
+            print(f"[NODE] Reanudado {NODE_ID}", flush=True)
+            return
+        except requests.RequestException:
+            NODE_ID = ""
     info = {"platform": platform.platform(), "python": platform.python_version(),
             "processor": platform.processor(), "cpu_count": os.cpu_count()}
     data = api("POST", "/api/cluster/nodes/register", json={
@@ -42,6 +53,7 @@ def register():
         "capacity": float(os.getenv("NODE_CAPACITY", "1")), "metadata": info
     }).json()
     NODE_ID = data["node_id"]
+    NODE_ID_FILE.write_text(NODE_ID, encoding="utf-8")
     print(f"[NODE] {NAME} registrado como {ROLE}: {NODE_ID}", flush=True)
 
 
@@ -81,6 +93,19 @@ def execute(task: dict) -> dict:
     if kind == "metadata":
         return {"node": NAME, "role": ROLE, "platform": platform.platform(),
                 "capabilities": CAPABILITIES}
+    if kind == "audio":
+        if ROLE != "senior":
+            raise RuntimeError("La generación de audio está reservada a Senior.")
+        text = str(payload.get("text", "")).strip()
+        if not text:
+            raise ValueError("La tarea audio requiere payload.text")
+        voice = str(payload.get("voice", "es-ES-AlvaroNeural"))
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        output = WORK_DIR / f"{task['task_id']}-voice.mp3"
+        async def make_audio():
+            await edge_tts.Communicate(text, voice).save(str(output))
+        asyncio.run(make_audio())
+        return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
     if kind in {"video", "render"}:
         if ROLE != "senior":
             raise RuntimeError("Renderizado reservado a nodos Senior.")
@@ -98,11 +123,17 @@ def execute(task: dict) -> dict:
                    "-shortest", "-movflags", "+faststart", str(output)]
         subprocess.run(command, check=True, timeout=900)
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
-    if kind == "audio":
-        raise RuntimeError("El módulo de audio dedicado aún debe instalarse en este nodo.")
-    if kind == "short_pipeline":
-        raise RuntimeError("La cadena integral de Shorts se mantiene en el worker de fábrica; usa tareas video/render.")
     raise ValueError(f"Tipo de tarea no implementado: {kind}")
+
+
+def heartbeat_loop():
+    while True:
+        try:
+            api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
+                json={"active_tasks": 1, "status": "busy"})
+        except requests.RequestException:
+            pass
+        time.sleep(20)
 
 
 def main():
@@ -110,18 +141,16 @@ def main():
         raise SystemExit("Falta MASTER_API_TOKEN.")
     if ROLE not in {"senior", "junior"}:
         raise SystemExit("NODE_ROLE debe ser senior o junior.")
-    if ROLE == "junior" and any(c in CAPABILITIES for c in ("video", "render", "short_pipeline")):
-        raise SystemExit("Un Junior no puede anunciar capacidades de vídeo.")
+    if ROLE == "junior" and any(c in CAPABILITIES for c in ("video", "render", "audio")):
+        raise SystemExit("Un Junior no puede anunciar capacidades audiovisuales.")
     register()
-    last_heartbeat = 0.0
+    threading.Thread(target=heartbeat_loop, daemon=True).start()
     while True:
         try:
-            if time.time() - last_heartbeat > 20:
-                api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
-                    json={"active_tasks": 0, "status": "online"})
-                last_heartbeat = time.time()
             task = api("GET", f"/api/cluster/nodes/{NODE_ID}/tasks/next").json().get("task")
             if not task:
+                api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
+                    json={"active_tasks": 0, "status": "online"})
                 time.sleep(POLL_SECONDS)
                 continue
             try:
