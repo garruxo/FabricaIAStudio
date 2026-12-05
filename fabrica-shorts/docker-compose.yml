@@ -18,10 +18,7 @@ services:
       - "${API_BIND:-0.0.0.0}:${API_PORT:-8080}:8080"
     environment:
       REDIS_URL: redis://redis:6379/0
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
-      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
       PEXELS_MAX_HEIGHT: ${PEXELS_MAX_HEIGHT:-1080}
       PEXELS_MAX_WIDTH: ${PEXELS_MAX_WIDTH:-1920}
       PEXELS_MAX_DOWNLOAD_MB: ${PEXELS_MAX_DOWNLOAD_MB:-180}
