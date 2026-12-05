@@ -308,11 +308,11 @@ public class MainActivity extends Activity {
         url.setHint("http://192.168.1.20:8080"); url.setTextColor(TEXT); url.setHintTextColor(MUTED);
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText apiToken = new EditText(this); apiToken.setSingleLine(true); apiToken.setText(token());
-        apiToken.setHint("Token MASTER_API_TOKEN"); apiToken.setTextColor(TEXT); apiToken.setHintTextColor(MUTED);
+        apiToken.setHint("Token individual del dispositivo"); apiToken.setTextColor(TEXT); apiToken.setHintTextColor(MUTED);
         apiToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(url); form.addView(apiToken);
         new AlertDialog.Builder(this).setTitle("Conectar con el PC central")
-            .setMessage("Introduce la IP local y el token configurado en el archivo .env del servidor.")
+            .setMessage("Introduce la IP local del PC y el token individual que has creado para este móvil en el panel del PC.")
             .setView(form).setCancelable(false)
             .setPositiveButton("Guardar y conectar", (d,w) -> {
                 String u = url.getText().toString().trim().replaceAll("/+$", "");
