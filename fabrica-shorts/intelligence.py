@@ -30,6 +30,16 @@ class Benchmark(BaseModel):
     capabilities: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     load_percent: float = Field(default=0, ge=0, le=100)
+    os: str = ""
+    architecture: str = ""
+    ollama_available: bool = False
+    installed_models: list[str] = Field(default_factory=list)
+    recommended_model: str = ""
+    model_options: list[dict[str, Any]] = Field(default_factory=list)
+    selected_model: str = ""
+    selection_reason: str = ""
+    audio_engines: list[str] = Field(default_factory=list)
+    video_engine: str = ""
 
 
 TASK_REQUIREMENTS = {
@@ -127,6 +137,19 @@ def save_benchmark(node_id: str, body: Benchmark):
                    (json.dumps(metadata), max(0.1, min(4.0, body.cpu_cores / 4)), node_id))
         db.commit()
     return {"ok": True, "profile": body.model_dump()}
+
+
+@router.get("/nodes/{node_id}/profile", dependencies=[Depends(cluster.auth)])
+def node_profile(node_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Nodo desconocido")
+    node = cluster._node(row)
+    profile = _profile(node)
+    if not profile["hardware"]:
+        raise HTTPException(409, "El agente de este dispositivo todavía no ha publicado sus métricas reales.")
+    return profile
 
 
 @router.get("/recommend", dependencies=[Depends(cluster.auth)])
