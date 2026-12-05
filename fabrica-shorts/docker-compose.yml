@@ -39,6 +39,7 @@ services:
     restart: unless-stopped
 
   worker_cerebro:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "cerebro", "-n", "cerebro@%h"]
     environment: &worker_env
@@ -60,6 +61,7 @@ services:
     restart: unless-stopped
 
   worker_audio:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "audio", "-n", "audio@%h", "--concurrency=1"]
     environment:
@@ -76,6 +78,7 @@ services:
     restart: unless-stopped
 
   worker_render:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "render", "-n", "render@%h", "--concurrency=1"]
     environment: *worker_env
