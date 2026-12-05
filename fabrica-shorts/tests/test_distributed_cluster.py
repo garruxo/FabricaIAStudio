@@ -209,3 +209,35 @@ def test_heartbeat_renews_long_running_task_lease(tmp_path, monkeypatch):
     with cluster.connect() as db:
         lease = db.execute("SELECT lease_until FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
     assert lease > time.time() + cluster.LEASE_SECONDS - 2
+
+
+
+def test_assets_download_is_routed_to_senior_media_node(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    junior = cluster.register_node(cluster.NodeRegistration(
+        name="junior-assets", role="junior",
+        capabilities=["text", "review", "metadata", "script"]
+    ))["node_id"]
+    senior = cluster.register_node(cluster.NodeRegistration(
+        name="senior-assets", role="auto",
+        capabilities=["text", "review", "metadata", "audio", "video", "render"]
+    ))["node_id"]
+    cluster.assign_departments(senior, cluster.DepartmentAssignment(departments=["audio"]))
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="assets", payload={"query": "ocean waves"}, priority=2
+    ))["task_id"]
+    assert cluster.claim_task(junior)["task"] is None
+    claimed = cluster.claim_task(senior)["task"]
+    assert claimed["task_id"] == task_id
+    assert claimed["kind"] == "assets"
+
+
+def test_workflow_schema_tracks_asset_worker_contribution(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    with cluster.connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)")}
+    assert "assets_task_id" in columns
