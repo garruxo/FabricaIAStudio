@@ -88,3 +88,23 @@ La centralita expone una API autenticada para registrar nodos, asignar trabajos 
 - Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
 
 El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un Junior, envía la locución a un Senior para generar audio, descarga el vídeo de Pexels en la centralita y encarga a un Senior el render final con subtítulos. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
+
+
+## Inteligencia dual y roles adaptativos
+
+La arquitectura incorpora dos capas:
+
+- **Factory Intelligence:** motor ligero en la centralita que inventaría nodos, analiza perfiles comunicados por los agentes y recomienda el mejor equipo para guion, audio, vídeo o render. El scheduler compara los nodos vivos compatibles por hardware y carga, en lugar de asignar por orden de llegada.
+- **Node Intelligence:** el agente de cada dispositivo detecta CPU, RAM disponible, espacio libre, GPU NVIDIA cuando existe y herramientas instaladas (Ollama, FFmpeg, Edge-TTS). Envía el perfil a la central y ejecuta localmente las tareas que tiene disponibles.
+
+Los roles `junior` y `senior` se mantienen por compatibilidad. Se añade `auto`: el dispositivo anuncia sus capacidades y la fábrica selecciona tareas según los recursos y herramientas. Los departamentos siguen siendo una política de autorización/asignación que se puede configurar desde la consola.
+
+## Aplicación universal de nodo
+
+- Consola central: `http://IP_DEL_SERVIDOR:8080/`
+- Portal de gestión del nodo: `http://IP_DEL_SERVIDOR:8080/node`
+- El portal funciona como interfaz web instalable en equipos y móviles compatibles.
+- Para ejecutar tareas reales en segundo plano, cada equipo de cómputo debe instalar y mantener activo `node_agent.py`, junto con Ollama/FFmpeg/Edge-TTS según su función. Un navegador o WebView no puede ejecutar esos motores ni medir toda la telemetría del hardware.
+- El portal web solo puede estimar recursos limitados del navegador; las métricas fiables llegan desde el agente.
+
+Consulta [INTELLIGENCE.md](./INTELLIGENCE.md) para endpoints, criterios y limitaciones.
