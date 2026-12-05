@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short
+from cluster import router as cluster_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
@@ -20,10 +21,11 @@ MASTER_API_TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
 
 app = FastAPI(
     title="MASTER STUDIO AI",
-    version="1.0.0",
+    version="1.1.0",
     description="Centralita local para coordinar departamentos y trabajadores de IA.",
 )
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+app.include_router(cluster_router)
 
 
 class ShortRequest(BaseModel):
