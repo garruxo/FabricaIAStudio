@@ -97,12 +97,15 @@ def execute(task: dict) -> dict:
             "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
-        response = requests.post(ollama + "/api/chat", json={
+        request_body = {
             "model": model, "stream": False,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": prompt + "\\n\\nContexto:\\n" + context}],
             "options": {"temperature": 0.4},
-        }, timeout=600)
+        }
+        if kind == "script":
+            request_body["format"] = "json"
+        response = requests.post(ollama + "/api/chat", json=request_body, timeout=600)
         response.raise_for_status()
         answer = response.json().get("message", {}).get("content", "").strip()
         if not answer:
