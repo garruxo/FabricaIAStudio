@@ -39,7 +39,7 @@ if not MASTER_API_TOKEN or MASTER_API_TOKEN.upper().startswith("CAMBIA"):
         MASTER_API_TOKEN = ""
     if not MASTER_API_TOKEN:
         MASTER_API_TOKEN = secrets.token_urlsafe(48)
-        master_token_file.write_text(MASTER_API_TOKEN + "\\n", encoding="utf-8")
+        master_token_file.write_text(MASTER_API_TOKEN + "\n", encoding="utf-8")
         try:
             master_token_file.chmod(0o600)
         except OSError:
@@ -65,6 +65,31 @@ class ShortRequest(BaseModel):
 class DeviceTokenRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     ip_address: str = Field(min_length=3, max_length=64)
+
+
+def require_master_token(authorization: str | None = Header(default=None)):
+    """Acepta el token maestro o un token individual emitido para un dispositivo."""
+    if not MASTER_API_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="Centralita sin configurar: define MASTER_API_TOKEN en el archivo .env y reinicia.",
+        )
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
+        return True
+    if supplied and cluster.device_token_valid(supplied):
+        return True
+    raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
+
+
+def require_admin_token(authorization: str | None = Header(default=None)):
+    """Solo el token maestro puede crear, consultar o revocar credenciales."""
+    if not MASTER_API_TOKEN:
+        raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
+    expected = f"Bearer {MASTER_API_TOKEN}"
+    if not authorization or not secrets.compare_digest(authorization, expected):
+        raise HTTPException(status_code=403, detail="Esta operación requiere el token maestro del PC.")
+    return True
 
 
 @app.get("/api/devices", dependencies=[Depends(require_admin_token)])
@@ -113,31 +138,6 @@ def revoke_device_token(device_id: str):
     if not cur.rowcount:
         raise HTTPException(status_code=404, detail="Dispositivo no encontrado o ya revocado.")
     return {"device_id": device_id, "revoked": True}
-
-
-def require_master_token(authorization: str | None = Header(default=None)):
-    """Acepta el token maestro o un token individual emitido para un dispositivo."""
-    if not MASTER_API_TOKEN:
-        raise HTTPException(
-            status_code=503,
-            detail="Centralita sin configurar: define MASTER_API_TOKEN en el archivo .env y reinicia.",
-        )
-    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
-    if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
-        return True
-    if supplied and cluster.device_token_valid(supplied):
-        return True
-    raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
-
-
-def require_admin_token(authorization: str | None = Header(default=None)):
-    """Solo el token maestro puede crear, consultar o revocar credenciales."""
-    if not MASTER_API_TOKEN:
-        raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
-    expected = f"Bearer {MASTER_API_TOKEN}"
-    if not authorization or not secrets.compare_digest(authorization, expected):
-        raise HTTPException(status_code=403, detail="Esta operación requiere el token maestro del PC.")
-    return True
 
 
 @app.get("/", include_in_schema=False)
