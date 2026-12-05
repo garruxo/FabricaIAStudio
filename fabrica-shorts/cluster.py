@@ -275,7 +275,9 @@ def claim_task(node_id: str):
             "SELECT * FROM nodes WHERE status!='offline' AND last_seen>?",
             (now - 90,),
         ).fetchall()
-        def routing_score(candidate_node, kind: str) -> float:
+        def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:
+            if kind == "node_setup":
+                return 1000.0 if task_payload and task_payload.get("target_node_id") == candidate_node["id"] else -1
             role = candidate_node["role"]
             node_caps = set(json.loads(candidate_node["capabilities"]))
             if role == "junior" and kind not in JUNIOR_TASKS:
@@ -319,7 +321,7 @@ def claim_task(node_id: str):
                 ranked = [(1000.0 if other["id"] == task_payload.get("target_node_id") else -1,
                            other["id"]) for other in live_nodes]
             else:
-                ranked = [(routing_score(other, kind), other["id"]) for other in live_nodes]
+                ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in live_nodes]
             ranked = [(score, node_id) for score, node_id in ranked if score >= 0]
             if ranked:
                 ranked.sort(key=lambda item: (-item[0], item[1]))
