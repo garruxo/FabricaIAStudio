@@ -1,0 +1,243 @@
+import json
+
+import cluster
+
+
+def test_junior_gets_light_tasks_and_senior_gets_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+
+    junior = cluster.register_node(cluster.NodeRegistration(
+        name="junior-test", role="junior", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    senior = cluster.register_node(cluster.NodeRegistration(
+        name="senior-test", role="senior", capabilities=["text", "review", "metadata", "video", "render"]
+    ))["node_id"]
+    cluster.assign_departments(junior, cluster.DepartmentAssignment(departments=["script"]))
+    cluster.assign_departments(senior, cluster.DepartmentAssignment(departments=["audio"]))
+
+    text_job = cluster.submit_task(cluster.TaskSubmission(
+        kind="text", payload={"text": "test"}, priority=1
+    ))["task_id"]
+    claimed_text = cluster.claim_task(junior)["task"]
+    assert claimed_text["task_id"] == text_job
+    assert cluster.complete_task(
+        text_job, cluster.TaskCompletion(result={"ok": True}), junior
+    )["status"] == "completed"
+
+    render_job = cluster.submit_task(cluster.TaskSubmission(
+        kind="render", payload={"video_file_id": "v", "audio_file_id": "a"}
+    ))["task_id"]
+    assert cluster.claim_task(junior)["task"] is None
+    claimed_render = cluster.claim_task(senior)["task"]
+    assert claimed_render["task_id"] == render_job
+    assert claimed_render["kind"] == "render"
+
+
+def test_pexels_selector_prefers_configured_resolution(monkeypatch):
+    import worker
+
+    monkeypatch.setattr(worker, "PEXELS_MAX_HEIGHT", 1080)
+    monkeypatch.setattr(worker, "PEXELS_MAX_WIDTH", 1920)
+    data = {"videos": [{
+        "video_files": [
+            {"link": "https://cdn.example/4k.mp4", "width": 2160, "height": 3840},
+            {"link": "https://cdn.example/1080.mp4", "width": 1080, "height": 1920},
+        ]
+    }]}
+    assert worker._find_video_url(data) == "https://cdn.example/1080.mp4"
+
+
+
+def test_department_assignment_and_specialized_task_queue(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="multi-role", role="junior",
+        capabilities=["text", "review", "metadata", "script", "marketing", "organization"]
+    ))["node_id"]
+    assigned = cluster.assign_departments(node_id, cluster.DepartmentAssignment(
+        departments=["script", "marketing", "organization"]
+    ))
+    assert set(assigned["departments"]) == {"script", "marketing", "organization"}
+
+    task = cluster.create_department_task(cluster.WorkTaskSubmission(
+        department="marketing", title="Campaña de lanzamiento",
+        instructions="Diseña una campaña para presentar un vídeo educativo.",
+        context="Público general", priority=3
+    ))
+    assert task["status"] == "queued"
+    assert task["kind"] == "marketing"
+    assert cluster.claim_task(node_id)["task"]["task_id"] == task["task_id"]
+
+
+def test_junior_cannot_be_assigned_audio(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="junior-audio", role="junior", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    import pytest
+    with pytest.raises(Exception):
+        cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["audio"]))
+
+
+def test_auto_node_uses_hardware_profile_and_can_claim_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="auto-render", role="auto",
+        capabilities=["text", "review", "metadata", "audio", "video", "render"]
+    ))["node_id"]
+    cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["audio"]))
+    job_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="render", payload={"video_file_id": "video", "audio_file_id": "audio"}
+    ))["task_id"]
+    claimed = cluster.claim_task(node_id)["task"]
+    assert claimed["task_id"] == job_id
+    assert claimed["kind"] == "render"
+
+
+def test_factory_intelligence_rejects_missing_required_tool():
+    import intelligence
+
+    node = {
+        "id": "node-1", "name": "Browser-only", "role": "auto",
+        "status": "online", "active_tasks": 0, "capacity": 1,
+        "capabilities": ["render", "video"],
+        "metadata": {"benchmark": {"ram_available_mb": 4096,
+            "cpu_cores": 4, "gpu_available": False,
+            "load_percent": 5, "tools": ["web-app"]}},
+    }
+    score, reasons = intelligence._score(node, "render")
+    assert score == -1
+    assert "No declara capacidad o herramienta compatible" in reasons
+
+
+def test_factory_intelligence_scores_node_with_local_render_tools():
+    import intelligence
+
+    node = {
+        "id": "node-2", "name": "Render Worker", "role": "auto",
+        "status": "online", "active_tasks": 0, "capacity": 2,
+        "capabilities": ["render", "video"],
+        "metadata": {"benchmark": {"ram_available_mb": 8192,
+            "cpu_cores": 8, "gpu_available": True, "vram_mb": 8192,
+            "load_percent": 10, "tools": ["ffmpeg"]}},
+    }
+    score, reasons = intelligence._score(node, "render")
+    assert score > 100
+    assert "Aceleración GPU disponible" in reasons
+
+
+def test_node_setup_commands_are_only_claimed_by_target_device(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    first = cluster.register_node(cluster.NodeRegistration(
+        name="node-first", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    second = cluster.register_node(cluster.NodeRegistration(
+        name="node-second", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    job_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="node_setup",
+        payload={"target_node_id": first, "action": "install_model", "model": "qwen3:1.7b"},
+        priority=1,
+    ))["task_id"]
+    assert cluster.claim_task(second)["task"] is None
+    claimed = cluster.claim_task(first)["task"]
+    assert claimed["task_id"] == job_id
+    assert claimed["payload"]["target_node_id"] == first
+
+
+def test_ai_model_recommendation_scales_to_local_hardware(monkeypatch):
+    import node_agent
+
+    monkeypatch.setattr(node_agent.shutil, "which", lambda _name: None)
+    def no_local_ollama(*_args, **_kwargs):
+        raise node_agent.requests.RequestException("not running")
+    monkeypatch.setattr(node_agent.requests, "get", no_local_ollama)
+    small = node_agent.discover_ai(6000, 20, 0, 2, [])
+    large = node_agent.discover_ai(13000, 30, 0, 8, [])
+    assert small["recommended_model"] == "qwen3:1.7b"
+    assert large["recommended_model"] == "qwen3:8b"
+    assert not small["ollama_available"]
+
+
+def test_voice_preview_job_is_routed_to_selected_audio_node(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    voice_node = cluster.register_node(cluster.NodeRegistration(
+        name="voice-node", role="auto", capabilities=["text", "review", "metadata", "audio"]
+    ))["node_id"]
+    other_node = cluster.register_node(cluster.NodeRegistration(
+        name="other-node", role="auto", capabilities=["text", "review", "metadata", "audio"]
+    ))["node_id"]
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="audio", payload={"target_node_id": voice_node, "text": "Prueba de voz"}
+    ))["task_id"]
+    assert cluster.claim_task(other_node)["task"] is None
+    claimed = cluster.claim_task(voice_node)["task"]
+    assert claimed["task_id"] == task_id
+    assert claimed["kind"] == "audio"
+
+
+def test_heartbeat_renews_long_running_task_lease(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="setup-worker", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="node_setup", payload={"target_node_id": node_id, "action": "install_model"}
+    ))["task_id"]
+    cluster.claim_task(node_id)
+    with cluster.connect() as db:
+        db.execute("UPDATE tasks SET lease_until=? WHERE id=?", (time.time() + 1, task_id))
+        db.commit()
+    cluster.heartbeat(node_id, cluster.Heartbeat(active_tasks=1, status="busy"))
+    with cluster.connect() as db:
+        lease = db.execute("SELECT lease_until FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+    assert lease > time.time() + cluster.LEASE_SECONDS - 2
+
+
+
+def test_assets_download_is_routed_to_senior_media_node(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    junior = cluster.register_node(cluster.NodeRegistration(
+        name="junior-assets", role="junior",
+        capabilities=["text", "review", "metadata", "script"]
+    ))["node_id"]
+    senior = cluster.register_node(cluster.NodeRegistration(
+        name="senior-assets", role="auto",
+        capabilities=["text", "review", "metadata", "audio", "video", "render"]
+    ))["node_id"]
+    cluster.assign_departments(senior, cluster.DepartmentAssignment(departments=["audio"]))
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="assets", payload={"query": "ocean waves"}, priority=2
+    ))["task_id"]
+    assert cluster.claim_task(junior)["task"] is None
+    claimed = cluster.claim_task(senior)["task"]
+    assert claimed["task_id"] == task_id
+    assert claimed["kind"] == "assets"
+
+
+def test_workflow_schema_tracks_asset_worker_contribution(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    with cluster.connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)")}
+    assert "assets_task_id" in columns

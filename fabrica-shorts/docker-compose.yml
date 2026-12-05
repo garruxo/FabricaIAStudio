@@ -15,13 +15,17 @@ services:
     build: .
     command: ["uvicorn", "maestro:app", "--host", "0.0.0.0", "--port", "8080"]
     ports:
-      - "${API_BIND:-127.0.0.1}:${API_PORT:-8080}:8080"
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-8080}:8080"
     environment:
       REDIS_URL: redis://redis:6379/0
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
+      PEXELS_MAX_HEIGHT: ${PEXELS_MAX_HEIGHT:-1080}
+      PEXELS_MAX_WIDTH: ${PEXELS_MAX_WIDTH:-1920}
+      PEXELS_MAX_DOWNLOAD_MB: ${PEXELS_MAX_DOWNLOAD_MB:-180}
+      DISTRIBUTED_WORKFLOW_TIMEOUT: ${DISTRIBUTED_WORKFLOW_TIMEOUT:-3600}
       SALIDA_DIR: /app/salida
+      CLUSTER_MAX_UPLOAD_MB: ${CLUSTER_MAX_UPLOAD_MB:-512}
+      CLUSTER_TASK_LEASE_SECONDS: ${CLUSTER_TASK_LEASE_SECONDS:-180}
     volumes:
       - ./salida:/app/salida
     extra_hosts:
@@ -32,6 +36,7 @@ services:
     restart: unless-stopped
 
   worker_cerebro:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "cerebro", "-n", "cerebro@%h"]
     environment: &worker_env
@@ -39,6 +44,9 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      PEXELS_MAX_HEIGHT: ${PEXELS_MAX_HEIGHT:-1080}
+      PEXELS_MAX_WIDTH: ${PEXELS_MAX_WIDTH:-1920}
+      PEXELS_MAX_DOWNLOAD_MB: ${PEXELS_MAX_DOWNLOAD_MB:-180}
       SALIDA_DIR: /app/salida
     volumes:
       - ./salida:/app/salida
@@ -50,6 +58,7 @@ services:
     restart: unless-stopped
 
   worker_audio:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "audio", "-n", "audio@%h", "--concurrency=1"]
     environment:
@@ -66,6 +75,7 @@ services:
     restart: unless-stopped
 
   worker_render:
+    profiles: ["legacy-local"]
     build: .
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "render", "-n", "render@%h", "--concurrency=1"]
     environment: *worker_env

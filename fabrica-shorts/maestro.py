@@ -3,6 +3,12 @@ import os
 import re
 import secrets
 import uuid
+import json
+import time
+import hashlib
+import shutil
+import requests
+from fastapi import BackgroundTasks
 from pathlib import Path
 from typing import Annotated
 
@@ -12,7 +18,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short
+from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short, _find_video_url, PEXELS_MAX_DOWNLOAD_MB, TTS_VOICE
+import cluster
+from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
+from intelligence import router as intelligence_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
@@ -20,10 +29,12 @@ MASTER_API_TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
 
 app = FastAPI(
     title="MASTER STUDIO AI",
-    version="1.0.0",
+    version="1.1.0",
     description="Centralita local para coordinar departamentos y trabajadores de IA.",
 )
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+app.include_router(cluster_router)
+app.include_router(intelligence_router)
 
 
 class ShortRequest(BaseModel):
@@ -48,6 +59,17 @@ def panel_principal():
     return FileResponse(BASE_DIR / "static" / "index.html")
 
 
+@app.get("/network", include_in_schema=False)
+def network_panel():
+    """Panel opcional para visualizar nodos, servidor y fábrica."""
+    return FileResponse(BASE_DIR / "static" / "network.html")
+
+@app.get("/node", include_in_schema=False)
+def node_application():
+    """Interfaz universal para incorporar y perfilar dispositivos trabajadores."""
+    return FileResponse(BASE_DIR / "static" / "node.html")
+
+
 @app.get("/health")
 def health():
     return {"estado": "ok", "servicio": "master-studio-ai"}
@@ -56,16 +78,16 @@ def health():
 @app.get("/api/estado", dependencies=[Depends(require_master_token)])
 def estado_centralita():
     try:
-        inspector = celery_app.control.inspect(timeout=2)
-        ping = inspector.ping() or {}
-        active = inspector.active_queues() or {}
-        nodos = sorted(set(ping) | set(active))
+        with cluster.connect() as db:
+            rows = db.execute("SELECT name,last_seen FROM nodes ORDER BY name").fetchall()
+        now = time.time()
+        connected = [row["name"] for row in rows if now - row["last_seen"] < 90]
         redis_ok = bool(celery_app.backend.client.ping())
         return {
             "centralita": "ONLINE",
             "redis": "ONLINE" if redis_ok else "OFFLINE",
-            "nodos_conectados": len(nodos),
-            "nodos": nodos,
+            "nodos_conectados": len(connected),
+            "nodos": connected,
             "departamentos": [
                 {"id": "shorts", "nombre": "Fábrica Shorts IA", "estado": "DISPONIBLE", "tipo": "produccion"},
                 {"id": "cine", "nombre": "Estudio de cine", "estado": "PREPARADO", "tipo": "modulo"},
@@ -76,15 +98,11 @@ def estado_centralita():
         }
     except Exception:
         return {
-            "centralita": "ONLINE",
-            "redis": "SIN_CONEXION",
-            "nodos_conectados": 0,
-            "nodos": [],
-            "departamentos": [
-                {"id": "shorts", "nombre": "Fábrica Shorts IA", "estado": "SIN_CONEXION", "tipo": "produccion"},
-            ],
+            "centralita": "ONLINE", "redis": "SIN_CONEXION",
+            "nodos_conectados": 0, "nodos": [],
+            "departamentos": [{"id": "shorts", "nombre": "Fábrica Shorts IA",
+                               "estado": "SIN_CONEXION", "tipo": "produccion"}],
         }
-
 
 @app.post("/crear-short", status_code=202, dependencies=[Depends(require_master_token)])
 def lanzar_produccion(request: ShortRequest):
@@ -132,3 +150,235 @@ def descargar_short(job_id: str):
     if SALIDA_DIR not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="El vídeo todavía no está disponible.")
     return FileResponse(target, media_type="video/mp4", filename=f"short-{job_id}.mp4")
+
+
+PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "").strip()
+DISTRIBUTED_TIMEOUT = int(os.getenv("DISTRIBUTED_WORKFLOW_TIMEOUT", "3600"))
+
+
+def _workflow_update(workflow_id: str, **fields):
+    allowed = {"status", "stage", "script_task_id", "audio_task_id",
+               "assets_task_id", "render_task_id", "result", "error"}
+    values = {k: v for k, v in fields.items() if k in allowed}
+    values["updated_at"] = time.time()
+    with cluster.connect() as db:
+        assignments = ",".join(f"{key}=?" for key in values)
+        db.execute(f"UPDATE shorts_workflows SET {assignments} WHERE id=?",
+                   (*[json.dumps(v) if k == "result" and v is not None else v
+                      for k, v in values.items()], workflow_id))
+        db.commit()
+
+
+def _workflow_task(task_id: str, timeout: int = DISTRIBUTED_TIMEOUT) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with cluster.connect() as db:
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise RuntimeError(f"No existe la tarea distribuida {task_id}")
+        if row["status"] == "completed":
+            return json.loads(row["result"] or "{}")
+        if row["status"] == "failed":
+            raise RuntimeError(row["error"] or f"Falló la tarea {task_id}")
+        time.sleep(3)
+    raise TimeoutError(f"Tiempo agotado esperando la tarea {task_id}")
+
+
+def _store_master_file(path: Path, task_id: str) -> str:
+    cluster.FILES.mkdir(parents=True, exist_ok=True)
+    file_id = str(uuid.uuid4())
+    target = cluster.FILES / file_id
+    shutil.copyfile(path, target)
+    hasher = hashlib.sha256()
+    with target.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    digest = hasher.hexdigest()
+    with cluster.connect() as db:
+        db.execute("""INSERT INTO files(id,name,path,size,sha256,created_at,task_id)
+                      VALUES(?,?,?,?,?,?,?)""",
+                   (file_id, path.name, str(target), target.stat().st_size,
+                    digest, time.time(), task_id))
+        db.commit()
+    return file_id
+
+
+def _download_pexels_background(query: str, workflow_id: str) -> str:
+    if not PEXELS_API_KEY:
+        raise RuntimeError("Configura PEXELS_API_KEY para la producción distribuida.")
+    search = requests.get("https://api.pexels.com/videos/search",
+        params={"query": query, "orientation": "portrait", "per_page": 5},
+        headers={"Authorization": PEXELS_API_KEY}, timeout=(10, 30))
+    search.raise_for_status()
+    video_url = _find_video_url(search.json())
+    response = requests.get(video_url, stream=True, timeout=(10, 90))
+    response.raise_for_status()
+    max_bytes = PEXELS_MAX_DOWNLOAD_MB * 1024 * 1024
+    declared = int(response.headers.get("Content-Length", "0") or 0)
+    if declared > max_bytes:
+        response.close()
+        raise ValueError(f"Vídeo Pexels supera {PEXELS_MAX_DOWNLOAD_MB} MB")
+    folder = SALIDA_DIR / workflow_id
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "fondo.mp4"
+    total = 0
+    try:
+        with target.open("wb") as out:
+            for chunk in response.iter_content(1024 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"Vídeo Pexels supera {PEXELS_MAX_DOWNLOAD_MB} MB")
+                out.write(chunk)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        response.close()
+    return _store_master_file(target, workflow_id)
+
+
+def run_distributed_short(workflow_id: str, topic: str):
+    try:
+        _workflow_update(workflow_id, status="RUNNING", stage="GUION")
+        script_task = cluster.create_department_task(WorkTaskSubmission(
+            department="script", title=f"Guion Short: {topic[:100]}",
+            instructions=("Escribe un guion original para un YouTube Short vertical de unos 45 segundos "
+                          f"sobre: {topic}. Devuelve SOLO un JSON válido con las claves "
+                          "titulo, locucion y busqueda_video. Sin markdown."),
+            context="La locución debe ser breve, natural y apta para público general.",
+            priority=2))
+        _workflow_update(workflow_id, script_task_id=script_task["task_id"])
+        script_result = _workflow_task(script_task["task_id"])
+        from utils import parse_script
+        script = parse_script(script_result.get("output", ""))
+        _workflow_update(workflow_id, stage="AUDIO")
+        audio_task = cluster.submit_task(TaskSubmission(
+            kind="audio", payload={"text": script["locucion"], "voice": TTS_VOICE},
+            priority=2))
+        _workflow_update(workflow_id, audio_task_id=audio_task["task_id"])
+        audio_result = _workflow_task(audio_task["task_id"])
+        audio_file_id = (audio_result.get("artifact") or {}).get("file_id")
+        if not audio_file_id:
+            raise RuntimeError("El nodo Senior no devolvió el archivo de audio.")
+        _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
+        assets_task = cluster.submit_task(TaskSubmission(
+            kind="assets", payload={"query": script["busqueda_video"]}, priority=2))
+        _workflow_update(workflow_id, assets_task_id=assets_task["task_id"])
+        assets_result = _workflow_task(assets_task["task_id"])
+        video_file_id = (assets_result.get("artifact") or {}).get("file_id")
+        if not video_file_id:
+            raise RuntimeError("El nodo Senior no devolvió el recurso de vídeo.")
+        _workflow_update(workflow_id, stage="RENDER")
+        render_task = cluster.submit_task(TaskSubmission(
+            kind="render",
+            payload={"video_file_id": video_file_id, "audio_file_id": audio_file_id,
+                     "subtitle_text": script["locucion"]},
+            priority=2))
+        _workflow_update(workflow_id, render_task_id=render_task["task_id"])
+        render_result = _workflow_task(render_task["task_id"])
+        artifact = (render_result.get("artifact") or {}).get("file_id")
+        if not artifact:
+            raise RuntimeError("El nodo Senior no devolvió el MP4 final.")
+        with cluster.connect() as db:
+            file_row = db.execute("SELECT path FROM files WHERE id=?", (artifact,)).fetchone()
+        if not file_row:
+            raise RuntimeError("No se encuentra el MP4 devuelto por el nodo.")
+        output_dir = SALIDA_DIR / workflow_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        final_path = output_dir / "SHORT_FINAL.mp4"
+        shutil.copyfile(file_row["path"], final_path)
+        _workflow_update(workflow_id, status="COMPLETED", stage="FINALIZADO",
+                         result={"job_id": workflow_id, "archivo": str(final_path),
+                                 "titulo": script["titulo"]})
+    except Exception as exc:
+        _workflow_update(workflow_id, status="FAILED", stage="ERROR", error=str(exc)[:1500])
+
+
+@app.post("/crear-short-distribuido", status_code=202,
+          dependencies=[Depends(require_master_token)])
+def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks):
+    workflow_id, now = str(uuid.uuid4()), time.time()
+    with cluster.connect() as db:
+        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at)
+                      VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
+                   (workflow_id, request.tema.strip(), now, now))
+        db.commit()
+    background.add_task(run_distributed_short, workflow_id, request.tema.strip())
+    return {"job_id": workflow_id, "workflow_id": workflow_id,
+            "estado": "EN_COLA", "modo": "distribuido"}
+
+
+@app.get("/api/network", dependencies=[Depends(require_master_token)])
+def network_overview():
+    """Topología LAN y contribución real de cada nodo a las tareas activas."""
+    now = time.time()
+    with cluster.connect() as db:
+        nodes = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+        assignments = db.execute("SELECT node_id,department FROM node_departments").fetchall()
+        tasks = db.execute("""SELECT t.id,t.kind,t.status,t.assigned_node,t.created_at,t.updated_at,
+                              t.payload,n.name AS node_name
+                              FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node
+                              ORDER BY t.created_at DESC LIMIT 100""").fetchall()
+    departments = {}
+    for item in assignments:
+        departments.setdefault(item["node_id"], []).append(item["department"])
+    return {
+        "server": {"name": os.uname().nodename if hasattr(os, "uname") else "MASTER SERVER", "status": "online"},
+        "factory": {"name": "Fábrica Shorts IA", "status": "online"},
+        "nodes": [{
+            "id": n["id"], "name": n["name"], "role": n["role"],
+            "status": "online" if now - n["last_seen"] < 90 else "offline",
+            "last_seen": n["last_seen"], "active_tasks": n["active_tasks"],
+            "departments": departments.get(n["id"], []),
+            "metadata": json.loads(n["metadata"] or "{}")
+        } for n in nodes],
+        "tasks": [{
+            "id": t["id"], "kind": t["kind"], "status": t["status"],
+            "node_id": t["assigned_node"], "node_name": t["node_name"],
+            "created_at": t["created_at"], "payload": json.loads(t["payload"] or "{}")
+        } for t in tasks]
+    }
+
+
+@app.get("/trabajos-distribuidos/{workflow_id}",
+         dependencies=[Depends(require_master_token)])
+def estado_short_distribuido(workflow_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM shorts_workflows WHERE id=?", (workflow_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Producción distribuida no encontrada.")
+    data = dict(row)
+    data["resultado"] = json.loads(data["result"]) if data["result"] else None
+    data.pop("result", None)
+    task_ids = [data.get("script_task_id"), data.get("audio_task_id"), data.get("assets_task_id"), data.get("render_task_id")]
+    task_ids = [task_id for task_id in task_ids if task_id]
+    contributions = []
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        with cluster.connect() as db:
+            query = ("SELECT t.id,t.kind,t.status,t.assigned_node,n.name AS node_name "
+                     "FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node "
+                     "WHERE t.id IN (" + placeholders + ")")
+            rows = db.execute(query, task_ids).fetchall()
+        for row in rows:
+            contributions.append({
+                "task_id": row["id"], "kind": row["kind"], "status": row["status"],
+                "node_id": row["assigned_node"], "node_name": row["node_name"] or "Nodo pendiente"
+            })
+    data["contributions"] = contributions
+    data["contributing_nodes"] = sorted({item["node_name"] for item in contributions if item["node_id"]})
+    return data
+
+
+@app.get("/descargas-distribuidas/{workflow_id}",
+         dependencies=[Depends(require_master_token)])
+def descargar_short_distribuido(workflow_id: str):
+    if not re.fullmatch(r"[a-f0-9-]{36}", workflow_id):
+        raise HTTPException(400, "Identificador no válido.")
+    target = (SALIDA_DIR / workflow_id / "SHORT_FINAL.mp4").resolve()
+    if SALIDA_DIR not in target.parents or not target.is_file():
+        raise HTTPException(404, "El vídeo todavía no está disponible.")
+    return FileResponse(target, media_type="video/mp4",
+                        filename=f"short-{workflow_id}.mp4")

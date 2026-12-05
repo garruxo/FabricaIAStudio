@@ -4,11 +4,11 @@ Este módulo contiene la API de la centralita, la PWA de control móvil y el pri
 
 ## Arquitectura
 
-- **PC Linux:** servidor central y procesamiento de IA.
+- **PC Linux:** centralita ligera, API, Redis privado y panel de control; no necesita Ollama ni render local.
 - **Android:** PWA que se conecta al PC por Wi-Fi/LAN.
 - **API:** FastAPI en el puerto 8080.
 - **Cola:** Redis + Celery.
-- **IA de guion:** Ollama.
+- **IA de guion:** Ollama opcional en los nodos que ejecuten tareas de IA.
 - **Voz:** Edge-TTS.
 - **Subtítulos:** Faster-Whisper.
 - **Montaje:** FFmpeg.
@@ -23,10 +23,9 @@ cp .env.example .env
 openssl rand -hex 32
 ~~~
 
-Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY y revisa OLLAMA_URL y OLLAMA_MODEL.
+Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY si usarás ese catálogo. Ollama es opcional y debe instalarse en los nodos de IA, no en la central.
 
 ~~~bash
-ollama pull qwen2.5:7b
 mkdir -p salida
 docker compose up -d --build
 docker compose ps
@@ -46,10 +45,13 @@ La PWA se sirve desde el propio servidor. Además, el repositorio incluye una ap
 
 ## Funciones de la centralita
 
-- Estado del servidor y conexión a Redis/trabajadores.
+- Estado del servidor, mapa de red y conexión de nodos.
 - Panel de departamentos y módulos previstos.
 - Envío de trabajos a Fábrica Shorts IA.
-- Seguimiento de tareas y descarga de MP4.
+- Seguimiento de tareas, nodos que aportan a cada Short y descarga de MP4.
+- Herramientas de guion, audio, recursos, montaje, marketing e I+D con asignación a nodos.
+- Acceso directo de escritorio para Kali: `bash scripts/install-kali.sh`.
+- Mapa de nodos: `http://IP_DEL_SERVIDOR:8080/network`.
 - Autenticación Bearer mediante token local.
 
 Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
@@ -77,3 +79,45 @@ No uses el token de ejemplo. No publiques Redis ni la API en Internet. Si necesi
 python -m pip install -r requirements.txt pytest
 pytest -q
 ~~~
+
+## Nodos distribuidos Senior y Junior
+
+La centralita expone una API autenticada para registrar nodos, asignar trabajos automáticamente y transferir archivos. Redis permanece interno y no se publica el puerto 6379. Consulta [NODE_SETUP.md](./NODE_SETUP.md) para instalar agentes en otros PCs y [CLUSTER_API.md](./CLUSTER_API.md) para la API.
+
+- Junior: texto, revisión y metadatos.
+- Senior: lo anterior más generación de audio y render de vídeo local con FFmpeg.
+- Los archivos se transfieren por HTTP autenticado y se almacenan en `salida/cluster_files`.
+- Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
+
+El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un nodo con IA local, envía la locución a un nodo con motor de audio y encarga el render final a un nodo con FFmpeg. La centralita coordina, transfiere archivos y reúne el MP4 final. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
+
+
+## Inteligencia dual y roles adaptativos
+
+La arquitectura incorpora dos capas:
+
+- **Factory Intelligence:** motor ligero en la centralita que inventaría nodos, analiza perfiles comunicados por los agentes y recomienda el mejor equipo para guion, audio, vídeo o render. El scheduler compara los nodos vivos compatibles por hardware y carga, en lugar de asignar por orden de llegada.
+- **Node Intelligence:** el agente de cada dispositivo detecta CPU, RAM disponible, espacio libre, GPU NVIDIA cuando existe y herramientas instaladas (Ollama, FFmpeg, Edge-TTS). Envía el perfil a la central y ejecuta localmente las tareas que tiene disponibles.
+
+Los roles `junior` y `senior` se mantienen por compatibilidad. Se añade `auto`: el dispositivo anuncia sus capacidades y la fábrica selecciona tareas según los recursos y herramientas. Los departamentos siguen siendo una política de autorización/asignación que se puede configurar desde la consola.
+
+## Aplicación universal de nodo
+
+- Consola central: `http://IP_DEL_SERVIDOR:8080/`
+- Portal de gestión del nodo: `http://IP_DEL_SERVIDOR:8080/node`
+- El portal funciona como interfaz web instalable en equipos y móviles compatibles.
+- Para ejecutar tareas reales en segundo plano, cada equipo de cómputo debe instalar y mantener activo `node_agent.py`, junto con Ollama/FFmpeg/Edge-TTS según su función. Un navegador o WebView no puede ejecutar esos motores ni medir toda la telemetría del hardware.
+- El portal web solo puede estimar recursos limitados del navegador; las métricas fiables llegan desde el agente.
+
+Consulta [INSTALL_KALI.md](./INSTALL_KALI.md) para instalar el servidor en el Packard Bell y crear el icono de acceso directo. El mapa de red se abre en `/network`; el panel muestra conexiones, departamentos y las tareas asignadas a cada nodo.
+
+Consulta [INTELLIGENCE.md](./INTELLIGENCE.md) para endpoints, criterios y limitaciones.
+
+
+### Motores locales de la aplicación Nodo
+
+La app Nodo ofrece instalación y estado de:
+- Ollama (runtime local) y selección de un modelo Qwen3 ajustado a RAM/CPU/VRAM/espacio.
+- Edge TTS para voces.
+- FFmpeg para montaje y render de vídeo.
+Las órdenes `node_setup` se enrutan exclusivamente al dispositivo cuyo `NODE_ID` coincide con el destino. Android/Termux admite FFmpeg mediante `pkg`; Ollama no se instala automáticamente allí porque no tiene un instalador oficial equivalente.

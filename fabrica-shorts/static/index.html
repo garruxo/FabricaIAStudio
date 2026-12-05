@@ -13,11 +13,11 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">M</span><span>MASTER <b>STUDIO AI</b><small>CENTRALITA DE PRODUCCIÓN</small></span></a>
-    <div class="top-actions"><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
+    <div class="top-actions"><a class="button secondary" href="/network">Mapa de nodos</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
   </header>
   <main class="shell">
     <section class="hero">
-      <div><p class="eyebrow">NODO PRINCIPAL · CONTROL LOCAL</p><h1>Centro de mando</h1><p class="sub">Coordina tus departamentos de IA desde el móvil o desde el PC. El procesamiento permanece en el servidor central.</p></div>
+      <div><p class="eyebrow">NODO PRINCIPAL · CONTROL LOCAL</p><h1>Centro de mando</h1><p class="sub">Coordina tus departamentos de IA desde el móvil o desde el PC. La IA central coordina; cada dispositivo conectado ejecuta su parte según sus capacidades.</p></div>
       <div class="hero-chip"><span class="pulse"></span> CONTROL CENTRALIZADO</div>
     </section>
     <section id="login" class="panel login-panel">
@@ -33,9 +33,33 @@
       </section>
       <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
       <section id="modules" class="module-grid"></section>
+      <section class="section-head"><div><p class="eyebrow">ESTUDIO DE PRODUCCIÓN</p><h2>Herramientas de la fábrica</h2><p class="muted-copy">Accesos rápidos a los departamentos. Cada botón prepara una orden para el departamento elegido; los nodos compatibles ejecutan el trabajo y la central reúne los resultados.</p></div></section>
+      <section id="production-tools" class="module-grid">
+        <button type="button" class="module tool-shortcut" data-dept="script"><span class="module-icon">✎</span><h3>Guion y storyboard</h3><p>Ideas, estructura, escenas y locución.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">♫</span><h3>Audio y voces</h3><p>Voz, música y preparación de audio.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▧</span><h3>Recursos de vídeo</h3><p>Búsqueda y preparación de clips.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▶</span><h3>Montaje y render</h3><p>FFmpeg, subtítulos y exportación.</p></button>
+        <button class="module tool-shortcut" data-dept="marketing"><span class="module-icon">◎</span><h3>Marketing y publicación</h3><p>Títulos, descripciones y campañas.</p></button>
+        <button class="module tool-shortcut" data-dept="rnd"><span class="module-icon">✦</span><h3>Laboratorio I + D</h3><p>Pruebas, mejoras y automatización.</p></button>
+      </section>
+      <section class="section-head"><div><p class="eyebrow">FACTORY INTELLIGENCE</p><h2>Inteligencia de distribución</h2><p class="muted-copy">La fábrica compara capacidades, carga y herramientas para recomendar el mejor nodo en cada tarea.</p></div></section><section id="factory-intelligence" class="module-grid"><article class="module"><h3>IA de fábrica</h3><p>Esperando conexión para analizar el ecosistema.</p></article></section>
+      <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
+      <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
+      <section class="section-head"><div><p class="eyebrow">ORDEN DE TRABAJO</p><h2>Crear tarea especializada</h2></div></section>
+      <section class="panel task-panel"><form id="task-form" class="task-form">
+        <label for="department">Departamento</label><select id="department"><option value="script">Guion</option><option value="audio">Audio</option><option value="marketing">Marketing</option><option value="development">Desarrollo</option><option value="rnd">I + D</option><option value="organization">Organización</option></select>
+        <label for="task-title">Nombre de la tarea</label><input id="task-title" maxlength="160" placeholder="Ej.: Crear una campaña para el próximo vídeo" required>
+        <label for="instructions">Instrucciones</label><textarea id="instructions" minlength="3" maxlength="12000" placeholder="Describe qué debe hacer el departamento…" required></textarea>
+        <label for="context">Contexto o material adicional (opcional)</label><textarea id="context" maxlength="12000" placeholder="Público, referencias, requisitos, enlaces…"></textarea>
+        <label for="priority">Prioridad</label><select id="priority"><option value="1">Urgente</option><option value="3">Alta</option><option value="5" selected>Normal</option><option value="8">Baja</option></select>
+        <p class="form-note">La tarea entra en la cola y se asigna automáticamente a un nodo disponible con ese departamento. Guion, marketing, desarrollo, I + D y organización usan Ollama en el nodo trabajador; audio necesita un Senior.</p>
+        <button class="button" type="submit">Crear y enviar tarea</button></form></section>
+      <section class="section-head"><div><p class="eyebrow">COLA DISTRIBUIDA</p><h2>Tareas de los departamentos</h2></div><button id="load-tasks" class="button secondary" type="button">Actualizar tareas</button></section>
+      <section id="department-tasks" class="jobs panel"><p class="empty">Todavía no hay tareas.</p></section>
+
       <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
       <section class="panel create-panel">
-        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor. El PC genera el guion, la voz, los subtítulos y el vídeo.</p></div>
+        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>La central reparte guion, voz, recursos y render entre los nodos compatibles. El Packard Bell coordina y reúne el MP4 final.</p></div>
         <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
       </section>
       <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>

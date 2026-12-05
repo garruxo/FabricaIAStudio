@@ -30,6 +30,9 @@ TTS_VOICE = os.getenv("TTS_VOICE", "es-ES-AlvaroNeural")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+PEXELS_MAX_HEIGHT = int(os.getenv("PEXELS_MAX_HEIGHT", "1080"))
+PEXELS_MAX_WIDTH = int(os.getenv("PEXELS_MAX_WIDTH", "1920"))
+PEXELS_MAX_DOWNLOAD_MB = int(os.getenv("PEXELS_MAX_DOWNLOAD_MB", "180"))
 HTTP = requests.Session()
 
 app = Celery("fabrica_shorts", broker=REDIS_URL, backend=REDIS_URL)
@@ -132,24 +135,30 @@ def generar_audio_y_subs(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_video_url(data: dict[str, Any]) -> str:
+    """Elige primero un archivo vertical que no supere el límite configurado."""
     videos = data.get("videos") or []
     if not videos:
         raise ValueError("Pexels no encontró vídeos para la búsqueda")
-    candidates = videos[0].get("video_files") or []
-    candidates = [v for v in candidates if isinstance(v.get("link"), str)]
+    candidates = [
+        item for video in videos for item in (video.get("video_files") or [])
+        if isinstance(item.get("link"), str) and urlparse(item["link"]).scheme == "https"
+        and isinstance(item.get("height"), int) and isinstance(item.get("width"), int)
+    ]
     if not candidates:
         raise ValueError("Pexels no devolvió archivos de vídeo utilizables")
-    candidates.sort(
-        key=lambda v: (
-            abs((v.get("width") or 9) / max(v.get("height") or 16, 1) - 9 / 16),
-            -(v.get("height") or 0),
-        )
-    )
-    url = candidates[0]["link"]
-    if urlparse(url).scheme != "https":
-        raise ValueError("URL de vídeo no segura")
-    return url
-
+    within_limit = [
+        item for item in candidates
+        if item["height"] <= PEXELS_MAX_HEIGHT and item["width"] <= PEXELS_MAX_WIDTH
+    ]
+    pool = within_limit or candidates
+    # Si no existe un formato dentro del límite, usa el archivo de menor
+    # resolución disponible en vez de seleccionar por defecto el 4K más pesado.
+    pool.sort(key=lambda item: (
+        abs(item["width"] / max(item["height"], 1) - 9 / 16),
+        item["width"] * item["height"],
+        item["height"],
+    ))
+    return pool[0]["link"]
 
 @app.task(
     name="tareas.renderizar_short",
@@ -178,10 +187,26 @@ def renderizar_short(payload: dict[str, Any]) -> dict[str, str]:
     video_url = _find_video_url(search.json())
     download = requests.get(video_url, timeout=(10, 90), stream=True)
     download.raise_for_status()
-    with bg_path.open("wb") as target:
-        for chunk in download.iter_content(chunk_size=1024 * 1024):
-            if chunk:
+    max_bytes = PEXELS_MAX_DOWNLOAD_MB * 1024 * 1024
+    declared_size = int(download.headers.get("Content-Length", "0") or 0)
+    if declared_size > max_bytes:
+        download.close()
+        raise ValueError(f"Vídeo Pexels supera el límite de {PEXELS_MAX_DOWNLOAD_MB} MB")
+    downloaded = 0
+    try:
+        with bg_path.open("wb") as target:
+            for chunk in download.iter_content(chunk_size=1024 * 1024):
+                if not chunk:
+                    continue
+                downloaded += len(chunk)
+                if downloaded > max_bytes:
+                    raise ValueError(f"Vídeo Pexels supera el límite de {PEXELS_MAX_DOWNLOAD_MB} MB")
                 target.write(chunk)
+    except Exception:
+        bg_path.unlink(missing_ok=True)
+        raise
+    finally:
+        download.close()
 
     style = (
         "FontName=Arial,FontSize=18,PrimaryColour=&H00FFFFFF,"
