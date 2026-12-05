@@ -401,12 +401,23 @@ def execute(task: dict) -> dict:
             for item in video_item.get("video_files", []):
                 link = item.get("link")
                 width, height = int(item.get("width") or 0), int(item.get("height") or 0)
-                if link and width and height and width <= max_width and height <= max_height:
-                    candidates.append((height, width, link))
+                if isinstance(link, str) and link.startswith("https://") and width and height:
+                    candidates.append((width, height, link))
         if not candidates:
-            raise RuntimeError("Pexels no devolvió un vídeo dentro del límite de resolución configurado.")
-        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        response = requests.get(candidates[0][2], stream=True, timeout=(10, 90))
+            raise RuntimeError("Pexels no devolvió archivos de vídeo utilizables.")
+        within_limit = [
+            item for item in candidates
+            if (item[0] <= max_width and item[1] <= max_height)
+            or (item[0] <= max_height and item[1] <= max_width)
+        ]
+        pool = within_limit or candidates
+        pool.sort(key=lambda item: (
+            abs(item[0] / max(item[1], 1) - 9 / 16),
+            item[0] * item[1],
+            item[1],
+        ))
+        selected = pool[0]
+        response = requests.get(selected[2], stream=True, timeout=(10, 90))
         response.raise_for_status()
         max_bytes = max_mb * 1024 * 1024
         declared = int(response.headers.get("Content-Length", "0") or 0)
@@ -431,7 +442,7 @@ def execute(task: dict) -> dict:
         finally:
             response.close()
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME,
-                "source": "Pexels", "resolution": [candidates[0][1], candidates[0][0]]}
+                "source": "Pexels", "resolution": [selected[0], selected[1]]}
     if kind in {"video", "render"}:
         if ROLE not in {"senior", "auto"}:
             raise RuntimeError("Renderizado requiere capacidades Senior o Auto.")
