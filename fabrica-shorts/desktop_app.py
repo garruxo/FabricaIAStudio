@@ -145,9 +145,24 @@ class Studio:
   tk.Button(row,text="↻  Comprobar estado",command=self.refresh_server_status,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(side="left")
   tk.Button(box,text="Abrir panel web de nodos  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/network"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
   tk.Button(box,text="Gestionar dispositivos y crear tokens  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
+  tk.Button(box,text="Copiar token maestro de administración",command=self.copy_master_token,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
   tk.Label(self.content,text="Dependencias",bg=BG,fg=TEXT,font=("DejaVu Sans",12,"bold")).pack(anchor="w",pady=(24,8))
   for line in ["Docker y Docker Compose: solo para el modo servidor distribuido.","Ollama: opcional; se instala en los nodos que ejecuten modelos locales.","Sin servidor: puedes abrir el estudio, crear proyectos y guardar tareas localmente.","Android y los nodos LAN necesitan el servidor activo para comunicarse."]:
    tk.Label(self.content,text="•  "+line,bg=BG,fg=MUTED,anchor="w",wraplength=820,justify="left").pack(fill="x",pady=4)
+ def copy_master_token(self):
+  try:
+   result=subprocess.run(
+    ["docker","compose","exec","-T","maestro","sh","-lc",
+     'if [ -f /app/salida/.master_admin_token ]; then cat /app/salida/.master_admin_token; else printf "%s" "$MASTER_API_TOKEN"; fi'],
+    cwd=APP_DIR,text=True,capture_output=True,timeout=15
+   )
+   secret=result.stdout.strip()
+   if result.returncode!=0 or not secret:
+    raise RuntimeError(result.stderr.strip() or "No se encontró el token. Comprueba que el servidor esté iniciado.")
+   self.root.clipboard_clear();self.root.clipboard_append(secret);self.root.update()
+   messagebox.showinfo("Token maestro copiado","El token de administración se ha copiado. Pégalo en el acceso del panel web del PC.")
+  except Exception as exc:
+   messagebox.showerror("No se pudo copiar el token",str(exc))
  def _compose(self,action):
   if not (APP_DIR/"docker-compose.yml").exists():
    self.root.after(0,lambda:messagebox.showerror("No encontrado","No se encuentra docker-compose.yml en "+str(APP_DIR)));return
