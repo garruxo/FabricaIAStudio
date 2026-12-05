@@ -10,8 +10,10 @@ sudo apt install -y git python3 python3-tk
 cd ~
 git clone -b feature/master-studio-desktop-independent https://github.com/garruxo/FabricaIAStudio.git
 cd ~/FabricaIAStudio/fabrica-shorts
-bash scripts/install-desktop-kali.sh
+bash scripts/install-kali.sh
 ```
+
+El instalador antiguo `install-kali.sh` ahora instala el mismo acceso directo del escritorio y ya no lo sustituye por un acceso directo que abre únicamente la web de Shorts. Si ya tenías un icono anterior, vuelve a ejecutar el instalador para actualizarlo.
 
 Después abre **MASTER STUDIO AI** desde el menú de aplicaciones o desde el escritorio. También puedes probarla directamente con:
 
