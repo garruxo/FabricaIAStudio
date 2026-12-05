@@ -47,3 +47,40 @@ def test_pexels_selector_prefers_configured_resolution(monkeypatch):
         ]
     }]}
     assert worker._find_video_url(data) == "https://cdn.example/1080.mp4"
+
+
+
+def test_department_assignment_and_specialized_task_queue(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="multi-role", role="junior",
+        capabilities=["text", "review", "metadata", "script", "marketing", "organization"]
+    ))["node_id"]
+    assigned = cluster.assign_departments(node_id, cluster.DepartmentAssignment(
+        departments=["script", "marketing", "organization"]
+    ))
+    assert set(assigned["departments"]) == {"script", "marketing", "organization"}
+
+    task = cluster.create_department_task(cluster.WorkTaskSubmission(
+        department="marketing", title="Campaña de lanzamiento",
+        instructions="Diseña una campaña para presentar un vídeo educativo.",
+        context="Público general", priority=3
+    ))
+    assert task["status"] == "queued"
+    assert task["kind"] == "marketing"
+    assert cluster.claim_task(node_id)["task"]["task_id"] == task["task_id"]
+
+
+def test_junior_cannot_be_assigned_audio(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="junior-audio", role="junior", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    import pytest
+    with pytest.raises(Exception):
+        cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["audio"]))
