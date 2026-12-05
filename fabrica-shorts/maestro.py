@@ -269,19 +269,19 @@ def _cloud_completion(config: dict, model: str, system: str, prompt: str, contex
     if model != config.get("model"):
         raise HTTPException(422, "El modelo solicitado no coincide con el modelo cloud autorizado en MASTER.")
     base_url = str(config.get("base_url", "")).rstrip("/")
-    response = requests.post(
-        base_url + "/chat/completions",
-        headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
-        json={"model": model, "stream": False,
-              "messages": ([{"role": "system", "content": system}] if system else []) +
-                          [{"role": "user", "content": prompt + ("\n\nContexto:\n" + context if context else "")}]},
-        timeout=(10, 180),
-    )
     try:
+        response = requests.post(
+            base_url + "/chat/completions",
+            headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
+            json={"model": model, "stream": False,
+                  "messages": ([{"role": "system", "content": system}] if system else []) +
+                              [{"role": "user", "content": prompt + ("\\n\\nContexto:\\n" + context if context else "")}]},
+            timeout=(10, 180),
+        )
         response.raise_for_status()
         answer = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
     except (requests.RequestException, ValueError, IndexError, AttributeError) as exc:
-        detail = response.text[:500] if response is not None else str(exc)
+        detail = response.text[:500] if "response" in locals() else str(exc)
         raise HTTPException(502, "El proveedor cloud no respondió correctamente: " + detail) from exc
     if not isinstance(answer, str) or not answer.strip():
         raise HTTPException(502, "El proveedor cloud devolvió una respuesta vacía.")
