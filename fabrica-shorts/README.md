@@ -4,11 +4,11 @@ Este módulo contiene la API de la centralita, la PWA de control móvil y el pri
 
 ## Arquitectura
 
-- **PC Linux:** servidor central y procesamiento de IA.
+- **PC Linux:** centralita ligera, API, Redis privado y panel de control; no necesita Ollama ni render local.
 - **Android:** PWA que se conecta al PC por Wi-Fi/LAN.
 - **API:** FastAPI en el puerto 8080.
 - **Cola:** Redis + Celery.
-- **IA de guion:** Ollama.
+- **IA de guion:** Ollama opcional en los nodos que ejecuten tareas de IA.
 - **Voz:** Edge-TTS.
 - **Subtítulos:** Faster-Whisper.
 - **Montaje:** FFmpeg.
@@ -23,10 +23,9 @@ cp .env.example .env
 openssl rand -hex 32
 ~~~
 
-Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY y revisa OLLAMA_URL y OLLAMA_MODEL.
+Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY si usarás ese catálogo. Ollama es opcional y debe instalarse en los nodos de IA, no en la central.
 
 ~~~bash
-ollama pull qwen2.5:7b
 mkdir -p salida
 docker compose up -d --build
 docker compose ps
@@ -46,10 +45,13 @@ La PWA se sirve desde el propio servidor. Además, el repositorio incluye una ap
 
 ## Funciones de la centralita
 
-- Estado del servidor y conexión a Redis/trabajadores.
+- Estado del servidor, mapa de red y conexión de nodos.
 - Panel de departamentos y módulos previstos.
 - Envío de trabajos a Fábrica Shorts IA.
-- Seguimiento de tareas y descarga de MP4.
+- Seguimiento de tareas, nodos que aportan a cada Short y descarga de MP4.
+- Herramientas de guion, audio, recursos, montaje, marketing e I+D con asignación a nodos.
+- Acceso directo de escritorio para Kali: `bash scripts/install-kali.sh`.
+- Mapa de nodos: `http://IP_DEL_SERVIDOR:8080/network`.
 - Autenticación Bearer mediante token local.
 
 Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
@@ -87,7 +89,7 @@ La centralita expone una API autenticada para registrar nodos, asignar trabajos 
 - Los archivos se transfieren por HTTP autenticado y se almacenan en `salida/cluster_files`.
 - Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
 
-El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un Junior, envía la locución a un Senior para generar audio, descarga el vídeo de Pexels en la centralita y encarga a un Senior el render final con subtítulos. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
+El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un nodo con IA local, envía la locución a un nodo con motor de audio y encarga el render final a un nodo con FFmpeg. La centralita coordina, transfiere archivos y reúne el MP4 final. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
 
 
 ## Inteligencia dual y roles adaptativos
@@ -106,6 +108,8 @@ Los roles `junior` y `senior` se mantienen por compatibilidad. Se añade `auto`:
 - El portal funciona como interfaz web instalable en equipos y móviles compatibles.
 - Para ejecutar tareas reales en segundo plano, cada equipo de cómputo debe instalar y mantener activo `node_agent.py`, junto con Ollama/FFmpeg/Edge-TTS según su función. Un navegador o WebView no puede ejecutar esos motores ni medir toda la telemetría del hardware.
 - El portal web solo puede estimar recursos limitados del navegador; las métricas fiables llegan desde el agente.
+
+Consulta [INSTALL_KALI.md](./INSTALL_KALI.md) para instalar el servidor en el Packard Bell y crear el icono de acceso directo. El mapa de red se abre en `/network`; el panel muestra conexiones, departamentos y las tareas asignadas a cada nodo.
 
 Consulta [INTELLIGENCE.md](./INTELLIGENCE.md) para endpoints, criterios y limitaciones.
 
