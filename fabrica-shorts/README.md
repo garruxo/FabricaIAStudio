@@ -87,4 +87,4 @@ La centralita expone una API autenticada para registrar nodos, asignar trabajos 
 - Los archivos se transfieren por HTTP autenticado y se almacenan en `salida/cluster_files`.
 - Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
 
-La producción existente `/crear-short` sigue funcionando con su cadena Celery original. La API de clúster es una ruta adicional para distribuir tareas especializadas; la cadena completa de Shorts todavía no se ha migrado al scheduler distribuido.
+El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un Junior, envía la locución a un Senior para generar audio, descarga el vídeo de Pexels en la centralita y encarga a un Senior el render final con subtítulos. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
