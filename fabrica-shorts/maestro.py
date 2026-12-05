@@ -6,6 +6,7 @@ import uuid
 import json
 import time
 import hashlib
+import ipaddress
 import shutil
 import requests
 from fastapi import BackgroundTasks
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 from celery import chain
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -41,16 +42,81 @@ class ShortRequest(BaseModel):
     tema: Annotated[str, Field(min_length=3, max_length=500)]
 
 
+class DeviceTokenRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    ip_address: str = Field(min_length=3, max_length=64)
+
+
+@app.get("/api/devices", dependencies=[Depends(require_admin_token)])
+def list_device_tokens():
+    with cluster.connect() as db:
+        rows = db.execute(
+            "SELECT id,name,ip_address,created_at,last_used,revoked_at FROM device_tokens ORDER BY created_at DESC"
+        ).fetchall()
+    return {"devices": [dict(row) for row in rows]}
+
+
+@app.post("/api/devices", status_code=201, dependencies=[Depends(require_admin_token)])
+def create_device_token(body: DeviceTokenRequest, request: Request):
+    try:
+        ip_value = str(ipaddress.ip_address(body.ip_address.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Introduce una dirección IPv4 o IPv6 válida.") from exc
+    device_id = str(uuid.uuid4())
+    raw_token = "MSAI_" + secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = time.time()
+    with cluster.connect() as db:
+        db.execute(
+            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at) VALUES(?,?,?,?,?)",
+            (device_id, body.name.strip(), ip_value, token_hash, now),
+        )
+        db.commit()
+    return {
+        "device_id": device_id,
+        "name": body.name.strip(),
+        "ip_address": ip_value,
+        "token": raw_token,
+        "created_at": now,
+        "message": "Copia este token ahora: solo se muestra durante la creación.",
+    }
+
+
+@app.delete("/api/devices/{device_id}", dependencies=[Depends(require_admin_token)])
+def revoke_device_token(device_id: str):
+    with cluster.connect() as db:
+        cur = db.execute(
+            "UPDATE device_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+            (time.time(), device_id),
+        )
+        db.commit()
+    if not cur.rowcount:
+        raise HTTPException(status_code=404, detail="Dispositivo no encontrado o ya revocado.")
+    return {"device_id": device_id, "revoked": True}
+
+
 def require_master_token(authorization: str | None = Header(default=None)):
-    """Protege operaciones y datos de control con un token configurado por el usuario."""
+    """Acepta el token maestro o un token individual emitido para un dispositivo."""
     if not MASTER_API_TOKEN:
         raise HTTPException(
             status_code=503,
             detail="Centralita sin configurar: define MASTER_API_TOKEN en el archivo .env y reinicia.",
         )
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
+        return True
+    if supplied and cluster.device_token_valid(supplied):
+        return True
+    raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
+
+
+def require_admin_token(authorization: str | None = Header(default=None)):
+    """Solo el token maestro puede crear, consultar o revocar credenciales."""
+    if not MASTER_API_TOKEN:
+        raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
     expected = f"Bearer {MASTER_API_TOKEN}"
     if not authorization or not secrets.compare_digest(authorization, expected):
-        raise HTTPException(status_code=401, detail="Token no válido o ausente.")
+        raise HTTPException(status_code=403, detail="Esta operación requiere el token maestro del PC.")
     return True
 
 
