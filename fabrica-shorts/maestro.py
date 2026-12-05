@@ -425,9 +425,11 @@ def _cloud_completion(config: dict, model: str, system: str, prompt: str, contex
 @app.get("/api/ai/cloud", dependencies=[Depends(require_master_token)])
 def get_cloud_ai_config():
     config = _read_cloud_ai()
-    return {"enabled": bool(config.get("enabled")), "provider": config.get("provider", "openai_compatible"),
+    provider = config.get("provider", "openai_compatible")
+    keys = config.get("api_keys", {}) if isinstance(config.get("api_keys", {}), dict) else {}
+    return {"enabled": bool(config.get("enabled")), "provider": provider,
             "base_url": config.get("base_url", ""), "model": config.get("model", ""),
-            "api_key_configured": bool(config.get("api_key"))}
+            "api_key_configured": bool(config.get("api_key") or keys.get(provider))}
 
 
 @app.put("/api/ai/cloud", dependencies=[Depends(require_master_token)])
@@ -444,11 +446,17 @@ def save_cloud_ai_config(body: CloudAIConfigRequest):
     if provider == "openai_compatible" and not body.base_url.strip():
         raise HTTPException(422, "Introduce la URL base HTTPS del proveedor compatible.")
     previous = _read_cloud_ai()
-    key = body.api_key.strip() or previous.get("api_key", "")
+    keys = previous.get("api_keys", {}) if isinstance(previous.get("api_keys", {}), dict) else {}
+    previous_provider = previous.get("provider", "openai_compatible")
+    if previous.get("api_key"):
+        keys.setdefault(previous_provider, previous["api_key"])
+    key = body.api_key.strip() or keys.get(provider, "")
     if body.enabled and not key:
-        raise HTTPException(422, "Introduce la clave API del proveedor cloud.")
+        raise HTTPException(422, "Introduce la clave API para el proveedor seleccionado.")
+    if key:
+        keys[provider] = key
     config = {"provider": provider, "enabled": body.enabled, "base_url": base_url,
-              "model": body.model.strip(), "api_key": key}
+              "model": body.model.strip(), "api_key": key, "api_keys": keys}
     _save_cloud_ai(config)
     return {"saved": True, "enabled": body.enabled, "provider": provider,
             "base_url": base_url, "model": body.model.strip(), "api_key_configured": bool(key)}
