@@ -119,7 +119,7 @@ def execute(task: dict) -> dict:
     if kind == "audio":
         if ROLE != "senior":
             raise RuntimeError("La generación de audio está reservada a Senior.")
-        text = str(payload.get("text", "")).strip()
+        text = str(payload.get("text") or payload.get("instructions") or "").strip()
         if not text:
             raise ValueError("La tarea audio requiere payload.text")
         voice = str(payload.get("voice", "es-ES-AlvaroNeural"))
