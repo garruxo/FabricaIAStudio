@@ -87,7 +87,8 @@ class SelectModelRequest(BaseModel):
 
 
 class CloudAIConfigRequest(BaseModel):
-    base_url: str = Field(min_length=12, max_length=300)
+    provider: str = Field(default="openai_compatible", pattern="^(openai|anthropic|gemini|openai_compatible)$")
+    base_url: str = Field(default="", max_length=300)
     model: str = Field(min_length=2, max_length=120)
     api_key: str = Field(default="", max_length=500)
     enabled: bool = True
@@ -342,25 +343,76 @@ def _save_cloud_ai(data: dict) -> None:
 
 
 def _cloud_completion(config: dict, model: str, system: str, prompt: str, context: str = "") -> str:
+    """Adaptador seguro para OpenAI, Anthropic, Gemini y endpoints compatibles."""
     if not config.get("enabled") or not config.get("api_key"):
         raise HTTPException(503, "La IA en la nube no está configurada o está desactivada.")
     if model != config.get("model"):
         raise HTTPException(422, "El modelo solicitado no coincide con el modelo cloud autorizado en MASTER.")
-    base_url = str(config.get("base_url", "")).rstrip("/")
+    provider = config.get("provider", "openai_compatible")
+    defaults = {
+        "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    }
+    base_url = str(config.get("base_url") or defaults.get(provider, "")).rstrip("/")
+    if not base_url.startswith("https://"):
+        raise HTTPException(422, "El proveedor cloud debe utilizar HTTPS.")
+    user_prompt = prompt + (("\n\nContexto:\n" + context) if context else "")
+    response = None
     try:
-        response = requests.post(
-            base_url + "/chat/completions",
-            headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
-            json={"model": model, "stream": False,
-                  "messages": ([{"role": "system", "content": system}] if system else []) +
-                              [{"role": "user", "content": prompt + ("\\n\\nContexto:\\n" + context if context else "")}]},
-            timeout=(10, 180),
-        )
-        response.raise_for_status()
-        answer = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
-    except (requests.RequestException, ValueError, IndexError, AttributeError) as exc:
-        detail = response.text[:500] if "response" in locals() else str(exc)
-        raise HTTPException(502, "El proveedor cloud no respondió correctamente: " + detail) from exc
+        if provider in {"openai", "openai_compatible"}:
+            response = requests.post(
+                base_url + "/chat/completions",
+                headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
+                json={"model": model, "stream": False,
+                      "messages": ([{"role": "system", "content": system}] if system else []) +
+                                  [{"role": "user", "content": user_prompt}]},
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            answer = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        elif provider == "anthropic":
+            response = requests.post(
+                base_url + "/v1/messages",
+                headers={"x-api-key": config["api_key"], "anthropic-version": "2023-06-01",
+                         "content-type": "application/json"},
+                json={"model": model, "max_tokens": 2048,
+                      **({"system": system} if system else {}),
+                      "messages": [{"role": "user", "content": user_prompt}]},
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            blocks = response.json().get("content", [])
+            answer = "\n".join(part.get("text", "") for part in blocks
+                               if isinstance(part, dict) and part.get("type") == "text")
+        elif provider == "gemini":
+            from urllib.parse import quote
+            response = requests.post(
+                base_url + "/models/" + quote(model, safe="") + ":generateContent",
+                headers={"x-goog-api-key": config["api_key"], "content-type": "application/json"},
+                json={"systemInstruction": {"parts": [{"text": system}]} if system else None,
+                      "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                      "generationConfig": {"maxOutputTokens": 2048}},
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            candidates = response.json().get("candidates", [])
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            answer = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        else:
+            raise HTTPException(422, "Proveedor cloud no reconocido.")
+    except HTTPException:
+        raise
+    except (requests.RequestException, ValueError, IndexError, AttributeError, KeyError) as exc:
+        status = getattr(response, "status_code", "sin respuesta")
+        detail = " ".join(str(exc).split())[:300]
+        if response is not None and response.status_code >= 400:
+            try:
+                payload = response.json()
+                detail = str(payload.get("error", {}).get("message") or payload.get("message") or detail)[:300]
+            except (ValueError, AttributeError):
+                detail = detail or "Error HTTP del proveedor."
+        raise HTTPException(502, f"El proveedor {provider} falló (HTTP {status}): {detail}") from exc
     if not isinstance(answer, str) or not answer.strip():
         raise HTTPException(502, "El proveedor cloud devolvió una respuesta vacía.")
     return answer.strip()
@@ -369,23 +421,33 @@ def _cloud_completion(config: dict, model: str, system: str, prompt: str, contex
 @app.get("/api/ai/cloud", dependencies=[Depends(require_master_token)])
 def get_cloud_ai_config():
     config = _read_cloud_ai()
-    return {"enabled": bool(config.get("enabled")), "base_url": config.get("base_url", ""),
-            "model": config.get("model", ""), "api_key_configured": bool(config.get("api_key"))}
+    return {"enabled": bool(config.get("enabled")), "provider": config.get("provider", "openai_compatible"),
+            "base_url": config.get("base_url", ""), "model": config.get("model", ""),
+            "api_key_configured": bool(config.get("api_key"))}
 
 
 @app.put("/api/ai/cloud", dependencies=[Depends(require_master_token)])
 def save_cloud_ai_config(body: CloudAIConfigRequest):
-    base_url = body.base_url.strip().rstrip("/")
-    if not base_url.startswith("https://") or any(ch in base_url for ch in "\r\n"):
+    provider = body.provider
+    defaults = {
+        "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    }
+    base_url = body.base_url.strip().rstrip("/") or defaults.get(provider, "")
+    if not base_url.startswith("https://") or any(ch in base_url for ch in "\\r\\n"):
         raise HTTPException(422, "El proveedor cloud debe utilizar una URL HTTPS.")
+    if provider == "openai_compatible" and not body.base_url.strip():
+        raise HTTPException(422, "Introduce la URL base HTTPS del proveedor compatible.")
     previous = _read_cloud_ai()
     key = body.api_key.strip() or previous.get("api_key", "")
     if body.enabled and not key:
         raise HTTPException(422, "Introduce la clave API del proveedor cloud.")
-    config = {"enabled": body.enabled, "base_url": base_url, "model": body.model.strip(), "api_key": key}
+    config = {"provider": provider, "enabled": body.enabled, "base_url": base_url,
+              "model": body.model.strip(), "api_key": key}
     _save_cloud_ai(config)
-    return {"saved": True, "enabled": body.enabled, "base_url": base_url,
-            "model": body.model.strip(), "api_key_configured": bool(key)}
+    return {"saved": True, "enabled": body.enabled, "provider": provider,
+            "base_url": base_url, "model": body.model.strip(), "api_key_configured": bool(key)}
 
 
 @app.post("/api/ai/cloud/test", dependencies=[Depends(require_master_token)])
