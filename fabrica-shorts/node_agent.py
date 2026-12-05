@@ -6,6 +6,8 @@ import hashlib
 import os
 import platform
 import socket
+import shutil
+import importlib.util
 import subprocess
 import threading
 import time
@@ -36,6 +38,55 @@ def api(method: str, path: str, **kwargs):
     return response
 
 
+
+def hardware_benchmark() -> dict:
+    """Recoge métricas reales del sistema donde corre el agente, no del navegador."""
+    cores = os.cpu_count() or 1
+    mem = {}
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            key, value = line.split(":", 1)
+            mem[key] = int(value.strip().split()[0]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    total = mem.get("MemTotal", 2048)
+    available = mem.get("MemAvailable", mem.get("MemFree", total // 2))
+    usage = shutil.disk_usage(WORK_DIR if WORK_DIR.exists() else Path.cwd())
+    tools = [name for name in ("ffmpeg", "ffprobe", "ollama") if shutil.which(name)]
+    if importlib.util.find_spec("edge_tts"):
+        tools.append("edge-tts")
+    gpu_name, vram, gpu = "", 0, False
+    if shutil.which("nvidia-smi"):
+        try:
+            result = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=4, check=True,
+            )
+            parts = result.stdout.strip().split(",", 1)
+            gpu_name = parts[0].strip()
+            vram = int(parts[1].strip()) if len(parts) > 1 else 0
+            gpu = True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    try:
+        load = os.getloadavg()[0] / max(1, cores) * 100
+    except (AttributeError, OSError):
+        load = 0.0
+    return {
+        "cpu_cores": cores, "cpu_score": float(cores * 1000),
+        "ram_total_mb": total, "ram_available_mb": available,
+        "gpu_available": gpu, "gpu_name": gpu_name, "vram_mb": vram,
+        "disk_free_gb": round(usage.free / (1024 ** 3), 2),
+        "network_mbps": 0, "capabilities": CAPABILITIES,
+        "tools": tools, "load_percent": round(min(100.0, load), 1),
+    }
+
+
+def publish_benchmark():
+    profile = hardware_benchmark()
+    api("POST", f"/api/intelligence/nodes/{NODE_ID}/benchmark", json=profile)
+    return profile
+
 def register():
     global NODE_ID
     if not NODE_ID and NODE_ID_FILE.is_file():
@@ -49,13 +100,15 @@ def register():
         except requests.RequestException:
             NODE_ID = ""
     info = {"platform": platform.platform(), "python": platform.python_version(),
-            "processor": platform.processor(), "cpu_count": os.cpu_count()}
+            "processor": platform.processor(), "cpu_count": os.cpu_count(),
+            "tools": hardware_benchmark()["tools"]}
     data = api("POST", "/api/cluster/nodes/register", json={
         "name": NAME, "role": ROLE, "capabilities": CAPABILITIES,
         "capacity": float(os.getenv("NODE_CAPACITY", "1")), "metadata": info
     }).json()
     NODE_ID = data["node_id"]
     NODE_ID_FILE.write_text(NODE_ID, encoding="utf-8")
+    publish_benchmark()
     print(f"[NODE] {NAME} registrado como {ROLE}: {NODE_ID}", flush=True)
 
 
@@ -194,7 +247,8 @@ def heartbeat_loop():
     while True:
         try:
             api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
-                json={"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online"})
+                json={"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online",
+                      "metadata": {"benchmark": hardware_benchmark()}})
         except requests.RequestException:
             pass
         time.sleep(20)
