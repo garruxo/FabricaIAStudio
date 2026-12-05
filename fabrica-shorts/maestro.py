@@ -65,6 +65,7 @@ class ShortRequest(BaseModel):
 class DeviceTokenRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     ip_address: str = Field(min_length=3, max_length=64)
+    role: str = Field(default="worker", pattern="^(master|worker)$")
 
 
 def require_master_token(request: Request, authorization: str | None = Header(default=None)):
@@ -77,7 +78,7 @@ def require_master_token(request: Request, authorization: str | None = Header(de
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
     if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
         return True
-    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None):
+    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
         return True
     raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
 
@@ -87,16 +88,19 @@ def require_admin_token(authorization: str | None = Header(default=None)):
     if not MASTER_API_TOKEN:
         raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
     expected = f"Bearer {MASTER_API_TOKEN}"
-    if not authorization or not secrets.compare_digest(authorization, expected):
-        raise HTTPException(status_code=403, detail="Esta operación requiere el token maestro del PC.")
-    return True
+    if authorization and secrets.compare_digest(authorization, expected):
+        return True
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and cluster.device_token_valid(supplied, required_role="master"):
+        return True
+    raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
 
 @app.get("/api/devices", dependencies=[Depends(require_admin_token)])
 def list_device_tokens():
     with cluster.connect() as db:
         rows = db.execute(
-            "SELECT id,name,ip_address,created_at,last_used,revoked_at FROM device_tokens ORDER BY created_at DESC"
+            "SELECT id,name,ip_address,role,created_at,last_used,revoked_at FROM device_tokens ORDER BY created_at DESC"
         ).fetchall()
     return {"devices": [dict(row) for row in rows]}
 
@@ -113,14 +117,15 @@ def create_device_token(body: DeviceTokenRequest, request: Request):
     now = time.time()
     with cluster.connect() as db:
         db.execute(
-            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at) VALUES(?,?,?,?,?)",
-            (device_id, body.name.strip(), ip_value, token_hash, now),
+            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role) VALUES(?,?,?,?,?,?)",
+            (device_id, body.name.strip(), ip_value, token_hash, now, body.role),
         )
         db.commit()
     return {
         "device_id": device_id,
         "name": body.name.strip(),
         "ip_address": ip_value,
+        "role": body.role,
         "token": raw_token,
         "created_at": now,
         "message": "Copia este token ahora: solo se muestra durante la creación.",
