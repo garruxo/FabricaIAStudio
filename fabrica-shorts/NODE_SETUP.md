@@ -20,6 +20,12 @@ source .venv/bin/activate
 pip install requests
 ~~~
 
+En nodos Senior que generen audio, instala además `edge-tts`:
+
+~~~bash
+pip install edge-tts
+~~~
+
 En Senior instala FFmpeg:
 
 ~~~bash
