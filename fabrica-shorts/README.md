@@ -42,7 +42,7 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 6. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor.
 7. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. Cada móvil o nodo puede tener un token individual, revocable desde el panel del PC. El token se almacena como hash en SQLite y solo se muestra durante su creación. La IP registrada es una referencia de red; la credencial real es el token, por lo que un cambio de IP no sustituye la revocación. El móvil no necesita Ollama ni modelos locales.
+La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. Cada móvil o nodo puede tener un token individual, revocable desde el panel del PC. El token se almacena como hash en SQLite y solo se muestra durante su creación. Cada petición valida también la IP LAN registrada. Reserva una IP fija en el router para el móvil; si cambia, revoca el token anterior y crea uno nuevo para la IP actual. El móvil no necesita Ollama ni modelos locales.
 
 ## Funciones de la centralita
 
