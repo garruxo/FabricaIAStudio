@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
                     "ONLINE".equals(state) ? GREEN : MUTED, true));
                 item.addView(text("Tareas activas: " + n.optString("active_tasks", "0"), 12, MUTED, false));
                 JSONArray deps = n.optJSONArray("departments");
-                if (deps != null) item.addView(text("Capacidades: " + deps.join(" · "), 12, MUTED, false));
+                if (deps != null) item.addView(text("Capacidades: " + deps.toString(), 12, MUTED, false));
                 content.addView(item);
             }
         }
