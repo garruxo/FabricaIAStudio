@@ -132,3 +132,124 @@ def descargar_short(job_id: str):
     if SALIDA_DIR not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="El vídeo todavía no está disponible.")
     return FileResponse(target, media_type="video/mp4", filename=f"short-{job_id}.mp4")
+
+# Distributed mobile jobs: persisted in the existing Redis service.
+import json
+import hashlib
+from fastapi import Request
+from fastapi.responses import Response
+
+class NodeRegistration(BaseModel):
+    nombre: str = Field(min_length=1,max_length=80)
+    rol: str = Field(pattern="^(audio|video|master)$")
+
+class MobileJob(BaseModel):
+    nodo: str
+    tipo: str = Field(pattern="^(audio|video)$")
+    texto: str = Field(min_length=1,max_length=2000)
+
+def mobile_db():
+    return celery_app.backend.client
+
+def node_auth(node_id, authorization):
+    raw = mobile_db().get("studio:node:" + node_id)
+    if not raw:
+        raise HTTPException(401,"Nodo desconocido")
+    node = json.loads(raw)
+    token = (authorization or "").removeprefix("Bearer ")
+    if not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(),node["hash"]):
+        raise HTTPException(401,"Token incorrecto")
+    return node
+
+@app.post("/api/mobile/nodes",dependencies=[Depends(require_master_token)])
+def register_node(body: NodeRegistration):
+    node_id = uuid.uuid4().hex
+    token = secrets.token_urlsafe(32)
+    mobile_db().set("studio:node:"+node_id,json.dumps(dict(nombre=body.nombre,rol=body.rol,hash=hashlib.sha256(token.encode()).hexdigest())))
+    return {"id":node_id,"token":token}
+
+@app.get("/api/mobile/nodes",dependencies=[Depends(require_master_token)])
+def list_mobile_nodes():
+    db=mobile_db()
+    result=[]
+    for key in db.scan_iter(match="studio:node:*"):
+        raw=db.get(key)
+        if raw:
+            node=json.loads(raw)
+            node.pop("hash",None)
+            node["id"]=key.decode().split(":")[-1]
+            node["online"]=bool(db.exists("studio:online:"+node["id"]))
+            result.append(node)
+    return result
+
+@app.post("/api/mobile/jobs",dependencies=[Depends(require_master_token)])
+def create_mobile_job(body: MobileJob):
+    db=mobile_db()
+    raw=db.get("studio:node:"+body.nodo)
+    if not raw or json.loads(raw)["rol"] not in (body.tipo,"master"):
+        raise HTTPException(400,"Nodo incompatible")
+    job=uuid.uuid4().hex
+    data=dict(id=job,nodo=body.nodo,tipo=body.tipo,texto=body.texto,estado="EN_COLA")
+    db.set("studio:job:"+job,json.dumps(data))
+    db.rpush("studio:queue:"+body.nodo,job)
+    return data
+
+@app.get("/api/mobile/nodes/{node_id}/next")
+def next_mobile_job(node_id: str, authorization: str | None=Header(default=None)):
+    node_auth(node_id,authorization)
+    db=mobile_db()
+    db.setex("studio:online:"+node_id,20,"1")
+    job=db.lindex("studio:queue:"+node_id,0)
+    if not job:
+        return Response(status_code=204)
+    data=json.loads(db.get("studio:job:"+job.decode()))
+    data["estado"]="EJECUTANDO"
+    db.set("studio:job:"+data["id"],json.dumps(data))
+    return data
+
+@app.put("/api/mobile/nodes/{node_id}/jobs/{job_id}")
+async def finish_mobile_job(node_id: str,job_id: str,request: Request,authorization: str | None=Header(default=None)):
+    node_auth(node_id,authorization)
+    db=mobile_db()
+    raw=db.get("studio:job:"+job_id)
+    if not raw:
+        raise HTTPException(404)
+    data=json.loads(raw)
+    if data["nodo"]!=node_id or data["estado"]!="EJECUTANDO":
+        raise HTTPException(409)
+    folder=SALIDA_DIR/job_id
+    folder.mkdir(parents=True,exist_ok=True)
+    suffix=".wav" if data["tipo"]=="audio" else ".mp4"
+    temp=folder/"upload.tmp"
+    size=0
+    try:
+        with temp.open("wb") as out:
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>100*1024*1024:
+                    raise HTTPException(413)
+                out.write(chunk)
+        if size<44:
+            raise HTTPException(400,"Archivo vacío")
+        temp.replace(folder/("resultado"+suffix))
+    finally:
+        temp.unlink(missing_ok=True)
+    data["estado"]="COMPLETADO"
+    db.set("studio:job:"+job_id,json.dumps(data))
+    db.lrem("studio:queue:"+node_id,0,job_id)
+    return data
+
+@app.get("/api/mobile/jobs/{job_id}",dependencies=[Depends(require_master_token)])
+def mobile_job_status(job_id: str):
+    raw=mobile_db().get("studio:job:"+job_id)
+    if not raw:
+        raise HTTPException(404)
+    return json.loads(raw)
+
+@app.get("/api/mobile/jobs/{job_id}/file",dependencies=[Depends(require_master_token)])
+def mobile_job_file(job_id: str):
+    data=mobile_job_status(job_id)
+    if data["estado"]!="COMPLETADO":
+        raise HTTPException(409)
+    suffix=".wav" if data["tipo"]=="audio" else ".mp4"
+    return FileResponse(SALIDA_DIR/data["id"]/("resultado"+suffix),filename="resultado"+suffix)

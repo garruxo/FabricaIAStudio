@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS, MODE_PRIVATE).getString(SERVER_KEY, "")
         ));
         bar.addView(serverButton);
+        Button nodes = new Button(this); nodes.setText("Nodos"); nodes.setOnClickListener(v -> startActivity(new android.content.Intent(this, NodeActivity.class))); bar.addView(nodes);
         root.addView(bar);
 
         webView = new WebView(this);
