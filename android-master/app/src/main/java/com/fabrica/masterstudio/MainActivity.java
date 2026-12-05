@@ -69,6 +69,26 @@ public class MainActivity extends Activity {
             getSharedPreferences(PREFS, MODE_PRIVATE).getString(SERVER_KEY, "")
         ));
         bar.addView(serverButton);
+
+        Button centralButton = new Button(this);
+        centralButton.setText("Central");
+        centralButton.setTextSize(10);
+        centralButton.setOnClickListener(v -> {
+            String server = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SERVER_KEY, "");
+            if (!server.isEmpty()) webView.loadUrl(server + "/");
+            else showServerDialog("");
+        });
+        bar.addView(centralButton);
+
+        Button nodeButton = new Button(this);
+        nodeButton.setText("Nodo");
+        nodeButton.setTextSize(10);
+        nodeButton.setOnClickListener(v -> {
+            String server = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SERVER_KEY, "");
+            if (!server.isEmpty()) webView.loadUrl(server + "/node");
+            else showServerDialog("");
+        });
+        bar.addView(nodeButton);
         root.addView(bar);
 
         webView = new WebView(this);
