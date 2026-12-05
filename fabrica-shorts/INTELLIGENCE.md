@@ -13,8 +13,11 @@ MASTER / SENIOR / JUNIOR son niveles orientativos, no compartimentos rígidos. L
 
 - Consola central: `/`
 - Portal de nodo: `/node`
-- El portal de nodo es una interfaz de incorporación y perfilado. La ejecución de trabajos locales requiere el agente de nodo (`node_agent.py`) y los motores correspondientes instalados en el sistema.
-- Un navegador móvil no puede medir de forma fiable la RAM libre, GPU, VRAM ni ejecutar FFmpeg/Ollama en segundo plano. Los datos del portal web son estimaciones; el agente nativo de cada sistema debe enviar las métricas reales.
+- El portal de nodo es una interfaz de incorporación, estudio de motores y perfilado. La ejecución de trabajos locales requiere el agente de nodo (`node_agent.py`) y los motores correspondientes instalados en el sistema.
+- El agente compara CPU, RAM disponible, GPU/VRAM detectada y disco libre para recomendar un modelo Qwen3 de tamaño compatible. El modelo no se preinstala: el usuario confirma la descarga en la app.
+- El motor de audio instala Edge TTS para generar voces (requiere Internet). El motor de vídeo detecta o instala FFmpeg; Android/Termux usa `pkg install ffmpeg`.
+- Ollama puede instalarse desde la app en Linux, macOS con Homebrew y Windows con winget. Android/Termux no recibe un instalador Ollama no compatible: puede ejecutar audio/vídeo local y delegar IA a nodos con runtime compatible.
+- Un navegador móvil no puede medir de forma fiable RAM libre, GPU o VRAM ni ejecutar FFmpeg/Ollama en segundo plano. El agente del sistema operativo envía las métricas reales.
 
 ## Endpoints
 
@@ -23,7 +26,7 @@ MASTER / SENIOR / JUNIOR son niveles orientativos, no compartimentos rígidos. L
 - `GET /api/intelligence/recommend?kind=render`
 - `GET /api/intelligence/task-types`
 
-La recomendación se explica con puntuación, carga y requisitos. La cola distribuida existente sigue siendo responsable de reclamar/ejecutar tareas; la integración del ranking en el scheduler de producción es una fase separada antes de considerarlo plenamente autónomo.
+La recomendación se explica con puntuación, carga y requisitos. La cola distribuye las tareas de producción según capacidades y herramientas; las órdenes de instalación se dirigen exclusivamente al nodo seleccionado.
 
 ## Seguridad
 
