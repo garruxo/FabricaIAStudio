@@ -200,11 +200,13 @@ def claim_task(node_id: str):
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
         online_juniors = db.execute(
-            "SELECT capabilities,active_tasks FROM nodes WHERE role='junior' AND status!='offline' AND last_seen>?",
+            "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
             (now - 90,),
         ).fetchall()
         def can_run(kind: str) -> bool:
-            return not caps or kind in caps or (kind == "render" and "video" in caps)
+            return (not caps or kind in caps or
+                    any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
+                    (kind == "render" and "video" in caps))
         chosen = None
         for candidate in rows:
             kind = candidate["kind"]
@@ -215,8 +217,11 @@ def claim_task(node_id: str):
             if node["role"] == "senior" and kind in JUNIOR_TASKS:
                 junior_available = any(
                     junior["active_tasks"] == 0 and
+                    (not junior["departments"] or
+                     any(kind in DEPARTMENTS[d]["tasks"] for d in junior["departments"].split(",") if d in DEPARTMENTS)) and
                     (not json.loads(junior["capabilities"]) or
-                     kind in json.loads(junior["capabilities"]))
+                     kind in json.loads(junior["capabilities"]) or
+                     any(kind in DEPARTMENTS[d]["tasks"] for d in (junior["departments"] or "").split(",") if d in DEPARTMENTS))
                     for junior in online_juniors
                 )
                 if junior_available:
