@@ -64,3 +64,20 @@ body{overscroll-behavior-y:contain}
 #new-device-token p{margin:0;color:var(--muted);font-size:12px}
 #new-device-token textarea{font-family:monospace;font-size:12px;overflow-wrap:anywhere;resize:vertical}
 @media(max-width:700px){.device-form{grid-template-columns:1fr}.device-row{align-items:flex-start}.device-row .button{white-space:normal}}
+
+/* MASTER AI deployment and cloud configuration */
+.ai-management,.cloud-ai-panel{display:grid;gap:12px}
+.ai-management>label,.cloud-ai-panel label{font-size:12px;color:var(--muted)}
+.ai-model-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.ai-model-option{display:flex;align-items:center;gap:10px;padding:12px;background:#0d1828;border:1px solid var(--line);border-radius:11px;min-width:0}
+.ai-model-option input{width:auto;flex:0 0 auto}
+.ai-model-option span{display:grid;gap:3px;min-width:0}
+.ai-model-option strong{font-size:12px;overflow-wrap:anywhere}
+.ai-model-option small{font-size:10px;color:var(--muted)}
+.ai-model-option em{font-size:9px;font-style:normal;color:var(--green);margin-left:auto;white-space:nowrap}
+.cloud-ai-panel form{display:grid;gap:10px}
+.cloud-actions{display:flex;gap:9px;flex-wrap:wrap}
+.inline-check{display:flex;align-items:center;gap:8px}
+.inline-check input{width:auto}
+#ai-model-feedback,#cloud-ai-feedback{min-height:16px}
+@media(max-width:700px){.ai-model-options{grid-template-columns:1fr}.cloud-actions{display:grid}.cloud-actions .button{width:100%}}
