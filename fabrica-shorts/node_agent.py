@@ -50,12 +50,13 @@ def api(method: str, path: str, **kwargs):
 
 
 def selected_model() -> str:
-    if os.getenv("OLLAMA_MODEL"):
-        return os.environ["OLLAMA_MODEL"]
     try:
-        return json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8")).get("model", "")
+        configured = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8")).get("model", "")
+        if configured:
+            return configured
     except (OSError, ValueError, AttributeError):
-        return ""
+        pass
+    return os.getenv("OLLAMA_MODEL", "").strip()
 
 
 def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int, cpu_cores: int,
