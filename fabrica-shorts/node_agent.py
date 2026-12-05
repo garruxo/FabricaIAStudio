@@ -206,8 +206,10 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
             if not binary:
                 raise RuntimeError("No se encuentra el ejecutable Ollama en PATH.")
             if system == "linux" and shutil.which("systemctl"):
-                subprocess.run(["sudo", "-n", "systemctl", "start", "ollama"],
-                               capture_output=True, text=True, timeout=30, check=False)
+                command = ["systemctl", "start", "ollama"] if os.geteuid() == 0 else (
+                    ["sudo", "-n", "systemctl", "start", "ollama"] if shutil.which("sudo") else [])
+                if command:
+                    subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
             try:
                 requests.get(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/version", timeout=2).raise_for_status()
             except requests.RequestException:
