@@ -76,6 +76,22 @@ class SelectModelRequest(BaseModel):
     model: str = Field(min_length=3, max_length=80)
 
 
+class CloudAIConfigRequest(BaseModel):
+    base_url: str = Field(min_length=12, max_length=300)
+    model: str = Field(min_length=2, max_length=120)
+    api_key: str = Field(default="", max_length=500)
+    enabled: bool = True
+
+
+class CloudAIChatRequest(BaseModel):
+    task_id: str = Field(min_length=8, max_length=80)
+    node_id: str = Field(min_length=8, max_length=80)
+    model: str = Field(min_length=2, max_length=120)
+    system: str = Field(default="", max_length=4000)
+    prompt: str = Field(min_length=1, max_length=12000)
+    context: str = Field(default="", max_length=12000)
+
+
 def require_master_token(request: Request, authorization: str | None = Header(default=None)):
     """Acepta el token maestro o un token individual emitido para un dispositivo."""
     if not MASTER_API_TOKEN:
@@ -224,6 +240,99 @@ def select_node_model(node_id: str, body: SelectModelRequest):
                    (task_id, "node_setup", json.dumps(payload), now, now))
         db.commit()
     return {"task_id": task_id, "node_id": node_id, "model": body.model, "status": "queued"}
+
+
+def _cloud_ai_path() -> Path:
+    return SALIDA_DIR / ".cloud_ai.json"
+
+
+def _read_cloud_ai() -> dict:
+    try:
+        data = json.loads(_cloud_ai_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cloud_ai(data: dict) -> None:
+    target = _cloud_ai_path()
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _cloud_completion(config: dict, model: str, system: str, prompt: str, context: str = "") -> str:
+    if not config.get("enabled") or not config.get("api_key"):
+        raise HTTPException(503, "La IA en la nube no está configurada o está desactivada.")
+    if model != config.get("model"):
+        raise HTTPException(422, "El modelo solicitado no coincide con el modelo cloud autorizado en MASTER.")
+    base_url = str(config.get("base_url", "")).rstrip("/")
+    response = requests.post(
+        base_url + "/chat/completions",
+        headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
+        json={"model": model, "stream": False,
+              "messages": ([{"role": "system", "content": system}] if system else []) +
+                          [{"role": "user", "content": prompt + ("\n\nContexto:\n" + context if context else "")}]},
+        timeout=(10, 180),
+    )
+    try:
+        response.raise_for_status()
+        answer = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+    except (requests.RequestException, ValueError, IndexError, AttributeError) as exc:
+        detail = response.text[:500] if response is not None else str(exc)
+        raise HTTPException(502, "El proveedor cloud no respondió correctamente: " + detail) from exc
+    if not isinstance(answer, str) or not answer.strip():
+        raise HTTPException(502, "El proveedor cloud devolvió una respuesta vacía.")
+    return answer.strip()
+
+
+@app.get("/api/ai/cloud", dependencies=[Depends(require_master_token)])
+def get_cloud_ai_config():
+    config = _read_cloud_ai()
+    return {"enabled": bool(config.get("enabled")), "base_url": config.get("base_url", ""),
+            "model": config.get("model", ""), "api_key_configured": bool(config.get("api_key"))}
+
+
+@app.put("/api/ai/cloud", dependencies=[Depends(require_master_token)])
+def save_cloud_ai_config(body: CloudAIConfigRequest):
+    base_url = body.base_url.strip().rstrip("/")
+    if not base_url.startswith("https://") or any(ch in base_url for ch in "\r\n"):
+        raise HTTPException(422, "El proveedor cloud debe utilizar una URL HTTPS.")
+    previous = _read_cloud_ai()
+    key = body.api_key.strip() or previous.get("api_key", "")
+    if body.enabled and not key:
+        raise HTTPException(422, "Introduce la clave API del proveedor cloud.")
+    config = {"enabled": body.enabled, "base_url": base_url, "model": body.model.strip(), "api_key": key}
+    _save_cloud_ai(config)
+    return {"saved": True, "enabled": body.enabled, "base_url": base_url,
+            "model": body.model.strip(), "api_key_configured": bool(key)}
+
+
+@app.post("/api/ai/cloud/test", dependencies=[Depends(require_master_token)])
+def test_cloud_ai_config():
+    config = _read_cloud_ai()
+    answer = _cloud_completion(config, config.get("model", ""), "Responde de forma breve.",
+                               "Devuelve únicamente: conexión correcta.")
+    return {"ok": True, "model": config.get("model"), "response": answer[:200]}
+
+
+@app.post("/api/ai/chat", dependencies=[Depends(cluster.auth)])
+def cloud_ai_chat(body: CloudAIChatRequest):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM tasks WHERE id=?", (body.task_id,)).fetchone()
+    if not row or row["assigned_node"] != body.node_id or row["status"] != "running":
+        raise HTTPException(403, "La solicitud cloud no corresponde a una tarea activa de este nodo.")
+    payload = json.loads(row["payload"] or "{}")
+    if payload.get("ai_provider") != "cloud":
+        raise HTTPException(403, "Esta tarea no está autorizada para utilizar IA cloud.")
+    config = _read_cloud_ai()
+    requested_model = payload.get("ai_model") or config.get("model", "")
+    if body.model != requested_model:
+        raise HTTPException(403, "El modelo cloud no coincide con la autorización de la tarea.")
+    answer = _cloud_completion(config, body.model, body.system, body.prompt, body.context)
+    return {"output": answer, "model": body.model, "provider": "cloud"}
 
 
 @app.get("/", include_in_schema=False)
