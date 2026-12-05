@@ -199,6 +199,38 @@ def upload_file(path: Path, task_id: str) -> dict:
 def install_setup_action(payload: dict, task_id: str) -> dict:
     action = str(payload.get("action", ""))
     WORK_DIR.mkdir(parents=True, exist_ok=True)
+    if action == "install_ollama":
+        system = platform.system().lower()
+        if system == "linux":
+            response = requests.get("https://ollama.com/install.sh", timeout=30)
+            response.raise_for_status()
+            installer = response.text
+            if "ollama" not in installer.lower() or len(installer) < 1000:
+                raise RuntimeError("El instalador oficial de Ollama no superó la comprobación básica.")
+            runner = ["sh"]
+            if os.geteuid() != 0:
+                if not shutil.which("sudo"):
+                    raise RuntimeError("La instalación de Ollama requiere permisos de administrador.")
+                runner = ["sudo", "-n", "sh"]
+            result = subprocess.run(runner, input=installer, capture_output=True,
+                                    text=True, timeout=1200, check=False)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout)[-1200:])
+        elif system == "darwin" and shutil.which("brew"):
+            result = subprocess.run(["brew", "install", "ollama"], capture_output=True,
+                                    text=True, timeout=1200, check=False)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout)[-1200:])
+        elif system == "windows" and shutil.which("winget"):
+            result = subprocess.run(["winget", "install", "--id", "Ollama.Ollama", "--exact",
+                                     "--accept-package-agreements", "--accept-source-agreements"],
+                                    capture_output=True, text=True, timeout=1200, check=False)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout)[-1200:])
+        else:
+            raise RuntimeError("Este sistema no dispone de un instalador automático de Ollama compatible. En Android se necesita un runtime local compatible diferente.")
+        return {"action": action, "installed": bool(shutil.which("ollama")),
+                "profile": hardware_benchmark(), "processed_by": NAME}
     if action == "install_model":
         model = str(payload.get("model", ""))
         allowed_models = {item["name"] for item in MODEL_CATALOG}
