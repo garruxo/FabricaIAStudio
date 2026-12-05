@@ -33,6 +33,7 @@ class Benchmark(BaseModel):
 
 
 TASK_REQUIREMENTS = {
+    "text": {"ram": 700, "cpu": 1, "gpu": False, "tools": ["ollama"]},
     "script": {"ram": 1200, "cpu": 1, "gpu": False, "tools": ["ollama"]},
     "marketing": {"ram": 800, "cpu": 1, "gpu": False, "tools": ["ollama"]},
     "audio": {"ram": 1200, "cpu": 2, "gpu": False, "tools": ["edge-tts"]},
@@ -64,7 +65,7 @@ def _score(node: dict[str, Any], kind: str) -> tuple[float, list[str]]:
     caps = set(profile["capabilities"])
     tools = set(hw.get("tools", []))
     departments = set(profile["departments"])
-    required_tool = {"script": "ollama", "marketing": "ollama",
+    required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                      "development": "ollama", "rnd": "ollama",
                      "organization": "ollama", "audio": "edge-tts",
                      "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
