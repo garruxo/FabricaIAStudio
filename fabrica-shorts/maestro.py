@@ -162,7 +162,7 @@ DISTRIBUTED_TIMEOUT = int(os.getenv("DISTRIBUTED_WORKFLOW_TIMEOUT", "3600"))
 
 def _workflow_update(workflow_id: str, **fields):
     allowed = {"status", "stage", "script_task_id", "audio_task_id",
-               "render_task_id", "result", "error"}
+               "assets_task_id", "render_task_id", "result", "error"}
     values = {k: v for k, v in fields.items() if k in allowed}
     values["updated_at"] = time.time()
     with cluster.connect() as db:
@@ -266,8 +266,14 @@ def run_distributed_short(workflow_id: str, topic: str):
         audio_file_id = (audio_result.get("artifact") or {}).get("file_id")
         if not audio_file_id:
             raise RuntimeError("El nodo Senior no devolvió el archivo de audio.")
-        _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO")
-        video_file_id = _download_pexels_background(script["busqueda_video"], workflow_id)
+        _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
+        assets_task = cluster.submit_task(TaskSubmission(
+            kind="assets", payload={"query": script["busqueda_video"]}, priority=2))
+        _workflow_update(workflow_id, assets_task_id=assets_task["task_id"])
+        assets_result = _workflow_task(assets_task["task_id"])
+        video_file_id = (assets_result.get("artifact") or {}).get("file_id")
+        if not video_file_id:
+            raise RuntimeError("El nodo Senior no devolvió el recurso de vídeo.")
         _workflow_update(workflow_id, stage="RENDER")
         render_task = cluster.submit_task(TaskSubmission(
             kind="render",
@@ -350,7 +356,7 @@ def estado_short_distribuido(workflow_id: str):
     data = dict(row)
     data["resultado"] = json.loads(data["result"]) if data["result"] else None
     data.pop("result", None)
-    task_ids = [data.get("script_task_id"), data.get("audio_task_id"), data.get("render_task_id")]
+    task_ids = [data.get("script_task_id"), data.get("audio_task_id"), data.get("assets_task_id"), data.get("render_task_id")]
     task_ids = [task_id for task_id in task_ids if task_id]
     contributions = []
     if task_ids:
