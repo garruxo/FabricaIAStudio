@@ -61,12 +61,12 @@ def selected_model() -> str:
 def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int, cpu_cores: int,
                 ollama_models: list[str]) -> dict:
     ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-    ollama_available = bool(shutil.which("ollama"))
-    if not ollama_available:
-        try:
-            ollama_available = requests.get(ollama_url + "/api/version", timeout=2).ok
-        except requests.RequestException:
-            pass
+    ollama_binary = bool(shutil.which("ollama"))
+    ollama_available = False
+    try:
+        ollama_available = requests.get(ollama_url + "/api/version", timeout=2).ok
+    except requests.RequestException:
+        pass
     installed = list(ollama_models)
     if ollama_available:
         try:
@@ -82,7 +82,7 @@ def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int, cpu_co
                if item["ram_mb"] <= usable_ram and item["disk_gb"] * 1.25 <= disk_free_gb and item["min_cores"] <= cpu_cores]
     recommended = fitting[-1]["name"] if fitting else MODEL_CATALOG[0]["name"]
     return {
-        "ollama_available": ollama_available, "installed_models": installed,
+        "ollama_available": ollama_available, "ollama_binary": ollama_binary, "installed_models": installed,
         "recommended_model": recommended, "model_options": fitting,
         "model_catalog": MODEL_CATALOG, "selected_model": selected_model(),
         "selection_reason": f"RAM útil estimada {usable_ram} MB; espacio libre {disk_free_gb:.1f} GB; VRAM {vram_mb} MB",
@@ -199,8 +199,29 @@ def upload_file(path: Path, task_id: str) -> dict:
 def install_setup_action(payload: dict, task_id: str) -> dict:
     action = str(payload.get("action", ""))
     WORK_DIR.mkdir(parents=True, exist_ok=True)
-    if action == "install_ollama":
+    if action in {"install_ollama", "start_ollama"}:
         system = platform.system().lower()
+        binary = shutil.which("ollama")
+        if action == "start_ollama" or binary:
+            if not binary:
+                raise RuntimeError("No se encuentra el ejecutable Ollama en PATH.")
+            if system == "linux" and shutil.which("systemctl"):
+                subprocess.run(["sudo", "-n", "systemctl", "start", "ollama"],
+                               capture_output=True, text=True, timeout=30, check=False)
+            try:
+                requests.get(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/version", timeout=2).raise_for_status()
+            except requests.RequestException:
+                subprocess.Popen([binary, "serve"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            for _ in range(30):
+                time.sleep(1)
+                try:
+                    requests.get(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/version", timeout=2).raise_for_status()
+                    return {"action": "start_ollama", "running": True,
+                            "profile": hardware_benchmark(), "processed_by": NAME}
+                except requests.RequestException:
+                    continue
+            raise RuntimeError("Ollama está instalado, pero no se pudo iniciar el servicio local.")
         if system == "linux":
             response = requests.get("https://ollama.com/install.sh", timeout=30)
             response.raise_for_status()
