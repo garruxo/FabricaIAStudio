@@ -18,3 +18,30 @@
 .form-note{margin:4px 0;padding:11px 13px;background:#0b1422;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-size:12px}
 @media(max-width:700px){.role-checks{grid-template-columns:repeat(2,minmax(0,1fr))}.task-form{grid-template-columns:1fr}.task-form textarea,.task-form .form-note,.task-form button{grid-column:1}.node-head{align-items:flex-start}.section-head{gap:10px}}
 @media(max-width:390px){.role-checks{grid-template-columns:1fr}.node-head{flex-direction:column}.task-form{grid-template-columns:minmax(0,1fr)}}
+
+
+/* MASTER STUDIO AI · Expert console visual system */
+:root{--accent:#8ab7ff;--accent-2:#b5a4ff;--surface:#101b2c;--surface-raised:#17263a;--focus:0 0 0 3px #79aaff35}
+body{background:radial-gradient(ellipse at 12% 0%,#263d63 0,transparent 35%),radial-gradient(ellipse at 90% 15%,#26305a 0,transparent 32%),#080f1c;letter-spacing:.005em}
+.topbar{border-bottom-color:#b4c9ef1c;background:#091322e8;box-shadow:0 10px 40px #02071145}
+.brand-mark{background:linear-gradient(145deg,#24446c,#17263b);box-shadow:inset 0 1px #ffffff28,0 8px 24px #0005}
+.hero{margin-top:22px}
+.hero h1{font-weight:780;letter-spacing:-.055em}
+.hero-chip{background:#101d30cc;border-color:#7899c53d}
+.panel,.module{box-shadow:0 16px 42px #0003,inset 0 1px #ffffff08;backdrop-filter:blur(10px)}
+.panel{border-color:#9bb7df25;background:linear-gradient(145deg,#17263bdc,#101a2beF)}
+.module{border-color:#9bb7df22;background:linear-gradient(145deg,#17263b,#101a2b);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.module:hover{transform:translateY(-2px);border-color:#7eafff66;box-shadow:0 18px 38px #0005}
+.module-icon{background:linear-gradient(145deg,#29466c,#1b2c43);border:1px solid #8ab7ff25}
+.button{background:linear-gradient(135deg,#a4c7ff,#6e9ff0);box-shadow:0 6px 18px #3e78d333;transition:filter .15s ease,transform .15s ease}
+.button:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.button.secondary{background:linear-gradient(145deg,#20334e,#17263a);box-shadow:none}
+input:focus,textarea:focus,select:focus{outline:none;border-color:#8ab7ff;box-shadow:var(--focus)}
+.stat strong{font-size:clamp(22px,3vw,30px);letter-spacing:-.04em}
+.section-head{align-items:center}
+.section-head h2{letter-spacing:-.025em}
+.node-card{background:linear-gradient(145deg,#111f32,#0d1726);border-color:#a6c1e522;box-shadow:inset 0 1px #ffffff08}
+.role-check:has(input:checked){border-color:#79aaff75;background:#1a3150}
+.form-note{line-height:1.65}
+.pill.online{background:#57d6a00c}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
