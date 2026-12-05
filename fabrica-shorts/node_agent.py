@@ -19,7 +19,9 @@ NODE_ID = os.getenv("NODE_ID", "")
 NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
 ROLE = os.getenv("NODE_ROLE", "junior").lower()
 NAME = os.getenv("NODE_NAME", socket.gethostname())
-DEFAULT_CAPS = "text,review,metadata" if ROLE == "junior" else "text,review,metadata,audio,video,render"
+DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organization"
+                if ROLE == "junior" else
+                "text,review,metadata,script,marketing,development,rnd,organization,audio,video,render")
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
@@ -80,11 +82,32 @@ def upload_file(path: Path, task_id: str) -> dict:
 
 def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
-    if kind == "text":
-        text = str(payload.get("text", ""))
-        if not text:
-            raise ValueError("La tarea text requiere payload.text")
-        return {"text": text, "characters": len(text), "processed_by": NAME}
+    if kind in {"text", "script", "marketing", "development", "rnd", "organization"}:
+        prompt = str(payload.get("instructions") or payload.get("text") or "").strip()
+        if not prompt:
+            raise ValueError(f"La tarea {kind} requiere instrucciones.")
+        context = str(payload.get("context", "")).strip()
+        ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+        system = {
+            "script": "Eres guionista profesional. Crea guiones originales, claros y estructurados.",
+            "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
+            "development": "Eres ingeniero de software. Propón soluciones mantenibles, seguras y comprobables.",
+            "rnd": "Eres investigador de I+D. Formula hipótesis, experimentos seguros y criterios verificables.",
+            "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
+            "text": "Resuelve la tarea con claridad y estructura.",
+        }.get(kind, "Resuelve la tarea con claridad.")
+        response = requests.post(ollama + "/api/chat", json={
+            "model": model, "stream": False,
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": prompt + "\\n\\nContexto:\\n" + context}],
+            "options": {"temperature": 0.4},
+        }, timeout=600)
+        response.raise_for_status()
+        answer = response.json().get("message", {}).get("content", "").strip()
+        if not answer:
+            raise RuntimeError("Ollama devolvió una respuesta vacía.")
+        return {"output": answer, "department": kind, "model": model, "processed_by": NAME}
     if kind == "review":
         text = str(payload.get("text", ""))
         checks = {"has_content": bool(text.strip()), "length": len(text),
