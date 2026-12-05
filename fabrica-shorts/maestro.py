@@ -192,6 +192,7 @@ def list_node_ai():
             "node_id": node["id"], "name": node["name"], "role": node["role"],
             "status": node["status"], "last_seen": node["last_seen"],
             "ollama_available": benchmark.get("ollama_available", False),
+            "ollama_binary": benchmark.get("ollama_binary", False),
             "installed_models": benchmark.get("installed_models", []),
             "selected_model": benchmark.get("selected_model", ""),
             "model_options": benchmark.get("model_options", []),
