@@ -433,25 +433,38 @@ public class MainActivity extends Activity {
     private void showCloudDialog(JSONObject config) {
         LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(18), dp(6), dp(18), dp(4));
-        EditText base = new EditText(this); base.setSingleLine(true); base.setText(config.optString("base_url", "https://api.openai.com/v1"));
-        base.setHint("https://api.openai.com/v1"); base.setTextColor(TEXT); base.setHintTextColor(MUTED);
+        Spinner provider = new Spinner(this);
+        String[] providers = {"OpenAI · GPT", "Anthropic · Claude", "Google · Gemini", "Otro compatible con OpenAI"};
+        String[] providerIds = {"openai", "anthropic", "gemini", "openai_compatible"};
+        provider.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, providers));
+        String currentProvider = config.optString("provider", "openai_compatible");
+        for (int i=0; i<providerIds.length; i++) if (providerIds[i].equals(currentProvider)) provider.setSelection(i);
+        EditText base = new EditText(this); base.setSingleLine(true);
+        base.setText(config.optString("base_url", "https://api.openai.com/v1"));
+        base.setHint("URL HTTPS del proveedor compatible"); base.setTextColor(TEXT); base.setHintTextColor(MUTED);
         EditText model = new EditText(this); model.setSingleLine(true); model.setText(config.optString("model", ""));
-        model.setHint("Nombre exacto del modelo"); model.setTextColor(TEXT); model.setHintTextColor(MUTED);
+        model.setHint("Identificador exacto del modelo"); model.setTextColor(TEXT); model.setHintTextColor(MUTED);
         EditText key = new EditText(this); key.setSingleLine(true); key.setHint(config.optBoolean("api_key_configured") ? "Clave guardada; vacío conserva la actual" : "Clave API");
         key.setTextColor(TEXT); key.setHintTextColor(MUTED); key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         Switch enabled = new Switch(this); enabled.setText("Activar proveedor cloud"); enabled.setTextColor(TEXT); enabled.setChecked(config.optBoolean("enabled"));
-        form.addView(text("URL base HTTPS", 12, MUTED, true)); form.addView(base);
-        form.addView(text("Modelo", 12, MUTED, true)); form.addView(model);
+        form.addView(text("Proveedor", 12, MUTED, true)); form.addView(provider);
+        form.addView(text("URL base HTTPS (automática en los proveedores principales)", 12, MUTED, true)); form.addView(base);
+        form.addView(text("Modelo exacto", 12, MUTED, true)); form.addView(model);
         form.addView(text("Clave API", 12, MUTED, true)); form.addView(key); form.addView(enabled);
         new AlertDialog.Builder(this).setTitle("Configurar IA cloud").setView(form)
             .setPositiveButton("Guardar", (dialog, which) -> {
                 JSONObject body = new JSONObject();
-                try { body.put("base_url", base.getText().toString().trim()); body.put("model", model.getText().toString().trim());
+                String selected = providerIds[provider.getSelectedItemPosition()];
+                String url = base.getText().toString().trim();
+                if ("openai".equals(selected)) url = "https://api.openai.com/v1";
+                else if ("anthropic".equals(selected)) url = "https://api.anthropic.com";
+                else if ("gemini".equals(selected)) url = "https://generativelanguage.googleapis.com/v1beta";
+                try { body.put("provider", selected); body.put("base_url", url); body.put("model", model.getText().toString().trim());
                       body.put("api_key", key.getText().toString()); body.put("enabled", enabled.isChecked()); }
                 catch (Exception ignored) {}
                 request("PUT", "/api/ai/cloud", body.toString(), result -> {
                     cloudModel = result.optBoolean("enabled") ? result.optString("model", "") : "";
-                    message("Configuración cloud guardada en el servidor MASTER.");
+                    message("Configuración de " + selected + " guardada en el servidor MASTER.");
                     if (currentPage.equals("IA")) renderPage();
                 }, error -> message("No se pudo guardar: " + error));
             }).setNegativeButton("Cancelar", null).show();
