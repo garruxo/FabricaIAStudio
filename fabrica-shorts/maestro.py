@@ -303,6 +303,38 @@ def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks)
             "estado": "EN_COLA", "modo": "distribuido"}
 
 
+@app.get("/api/network", dependencies=[Depends(require_master_token)])
+def network_overview():
+    """Topología LAN y contribución real de cada nodo a las tareas activas."""
+    now = time.time()
+    with cluster.connect() as db:
+        nodes = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+        assignments = db.execute("SELECT node_id,department FROM node_departments").fetchall()
+        tasks = db.execute("""SELECT t.id,t.kind,t.status,t.assigned_node,t.created_at,t.updated_at,
+                              t.payload,n.name AS node_name
+                              FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node
+                              ORDER BY t.created_at DESC LIMIT 100""").fetchall()
+    departments = {}
+    for item in assignments:
+        departments.setdefault(item["node_id"], []).append(item["department"])
+    return {
+        "server": {"name": os.uname().nodename if hasattr(os, "uname") else "MASTER SERVER", "status": "online"},
+        "factory": {"name": "Fábrica Shorts IA", "status": "online"},
+        "nodes": [{
+            "id": n["id"], "name": n["name"], "role": n["role"],
+            "status": "online" if now - n["last_seen"] < 90 else "offline",
+            "last_seen": n["last_seen"], "active_tasks": n["active_tasks"],
+            "departments": departments.get(n["id"], []),
+            "metadata": json.loads(n["metadata"] or "{}")
+        } for n in nodes],
+        "tasks": [{
+            "id": t["id"], "kind": t["kind"], "status": t["status"],
+            "node_id": t["assigned_node"], "node_name": t["node_name"],
+            "created_at": t["created_at"], "payload": json.loads(t["payload"] or "{}")
+        } for t in tasks]
+    }
+
+
 @app.get("/trabajos-distribuidos/{workflow_id}",
          dependencies=[Depends(require_master_token)])
 def estado_short_distribuido(workflow_id: str):
@@ -313,6 +345,24 @@ def estado_short_distribuido(workflow_id: str):
     data = dict(row)
     data["resultado"] = json.loads(data["result"]) if data["result"] else None
     data.pop("result", None)
+    task_ids = [data.get("script_task_id"), data.get("audio_task_id"), data.get("render_task_id")]
+    task_ids = [task_id for task_id in task_ids if task_id]
+    contributions = []
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        with cluster.connect() as db:
+            rows = db.execute(
+                """SELECT t.id,t.kind,t.status,t.assigned_node,n.name AS node_name
+                   FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node
+                   WHERE t.id IN (""" + placeholders + ")""", task_ids
+            ).fetchall()
+        for row in rows:
+            contributions.append({
+                "task_id": row["id"], "kind": row["kind"], "status": row["status"],
+                "node_id": row["assigned_node"], "node_name": row["node_name"] or "Nodo pendiente"
+            })
+    data["contributions"] = contributions
+    data["contributing_nodes"] = sorted({item["node_name"] for item in contributions if item["node_id"]})
     return data
 
 
