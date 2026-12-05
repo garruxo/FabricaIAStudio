@@ -74,6 +74,12 @@ def connect() -> sqlite3.Connection:
         size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at REAL NOT NULL,
         task_id TEXT
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS shorts_workflows (
+        id TEXT PRIMARY KEY, topic TEXT NOT NULL, status TEXT NOT NULL,
+        stage TEXT NOT NULL, script_task_id TEXT, audio_task_id TEXT,
+        render_task_id TEXT, result TEXT, error TEXT,
+        created_at REAL NOT NULL, updated_at REAL NOT NULL
+    )""")
     db.commit()
     return db
 
