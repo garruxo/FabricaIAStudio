@@ -442,7 +442,7 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
 def create_department_task(body: WorkTaskSubmission):
     if body.department not in DEPARTMENTS:
         raise HTTPException(422, "Departamento no reconocido.")
-    kind = next(iter(DEPARTMENTS[body.department]["tasks"]))
+    kind = "audio" if body.department == "audio" else next(iter(DEPARTMENTS[body.department]["tasks"]))
     task_id, now = str(uuid.uuid4()), time.time()
     payload = {"title": body.title, "instructions": body.instructions,
                "context": body.context, "_priority": body.priority,
