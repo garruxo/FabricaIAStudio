@@ -592,7 +592,7 @@ public class MainActivity extends Activity {
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
             if (currentPage.equals("Inicio")) renderPage();
-            if (error.contains("401") || error.contains("503")) message("La centralita rechazó la conexión. Comprueba MASTER_API_TOKEN en el .env y en Ajustes.\n\n" + error);
+            if (error.contains("401") || error.contains("403") || error.contains("503")) message("La centralita rechazó la conexión. Comprueba que este móvil tenga un token individual con rol MASTER, que la IP coincida y que el token siga autorizado.\n\n" + error);
             else message("No se pudo conectar con el PC. Comprueba IP, puerto 8080 y Wi-Fi.\n\n" + error);
         });
     }
