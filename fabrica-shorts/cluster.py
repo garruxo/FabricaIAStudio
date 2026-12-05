@@ -147,10 +147,15 @@ def register_node(body: NodeRegistration):
 @router.post("/nodes/{node_id}/heartbeat", dependencies=[Depends(auth)])
 def heartbeat(node_id: str, body: Heartbeat):
     with connect() as db:
-        cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?,metadata=?
-                            WHERE id=?""",
-                         (time.time(), body.status, body.active_tasks,
-                          json.dumps(body.metadata), node_id))
+        if body.metadata:
+            cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?,metadata=?
+                                WHERE id=?""",
+                             (time.time(), body.status, body.active_tasks,
+                              json.dumps(body.metadata), node_id))
+        else:
+            cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?
+                                WHERE id=?""",
+                             (time.time(), body.status, body.active_tasks, node_id))
         db.commit()
         if not cur.rowcount:
             raise HTTPException(404, "Nodo desconocido.")
