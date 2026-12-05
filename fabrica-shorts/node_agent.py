@@ -24,6 +24,7 @@ DEFAULT_CAPS = "text,review,metadata" if ROLE == "junior" else "text,review,meta
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
+ACTIVE_TASKS = 0
 SESSION = requests.Session()
 SESSION.headers.update({"Authorization": f"Bearer {TOKEN}"})
 
@@ -130,13 +131,14 @@ def heartbeat_loop():
     while True:
         try:
             api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
-                json={"active_tasks": 1, "status": "busy"})
+                json={"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online"})
         except requests.RequestException:
             pass
         time.sleep(20)
 
 
 def main():
+    global ACTIVE_TASKS
     if not TOKEN:
         raise SystemExit("Falta MASTER_API_TOKEN.")
     if ROLE not in {"senior", "junior"}:
@@ -153,6 +155,7 @@ def main():
                     json={"active_tasks": 0, "status": "online"})
                 time.sleep(POLL_SECONDS)
                 continue
+            ACTIVE_TASKS = 1
             try:
                 result = execute(task)
                 api("POST", f"/api/cluster/tasks/{task['task_id']}/complete",
@@ -161,6 +164,8 @@ def main():
                 api("POST", f"/api/cluster/tasks/{task['task_id']}/fail",
                     headers={"X-Node-ID": NODE_ID}, params={"error": str(exc)[:900]})
                 print(f"[TASK ERROR] {exc}", flush=True)
+            finally:
+                ACTIVE_TASKS = 0
         except requests.RequestException as exc:
             print(f"[API] Sin conexión: {exc}", flush=True)
             time.sleep(5)
