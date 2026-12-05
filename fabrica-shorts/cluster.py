@@ -27,7 +27,7 @@ DB = ROOT / "cluster.sqlite3"
 FILES = ROOT / "cluster_files"
 MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
 LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
-ALLOWED_ROLES = {"senior", "junior"}
+ALLOWED_ROLES = {"senior", "junior", "auto"}
 DEPARTMENTS = {
     "audio": {"label": "Audio", "tasks": {"audio", "video", "render"}, "tier": "senior"},
     "script": {"label": "Guion", "tasks": {"script"}, "tier": "junior"},
@@ -129,7 +129,7 @@ def register_node(body: NodeRegistration):
     if role not in ALLOWED_ROLES:
         raise HTTPException(422, "El rol debe ser senior o junior.")
     caps = sorted(set(c.lower() for c in body.capabilities))
-    allowed = SENIOR_TASKS if role == "senior" else JUNIOR_TASKS
+    allowed = SENIOR_TASKS if role in {"senior", "auto"} else JUNIOR_TASKS
     if not set(caps).issubset(allowed):
         raise HTTPException(422, f"Capacidades no permitidas para {role}.")
     node_id = str(uuid.uuid4())
@@ -198,7 +198,7 @@ def claim_task(node_id: str):
         assigned = {r["department"] for r in db.execute(
             "SELECT department FROM node_departments WHERE node_id=?", (node_id,)
         ).fetchall()}
-        allowed = SENIOR_TASKS if node["role"] == "senior" else JUNIOR_TASKS
+        allowed = SENIOR_TASKS if node["role"] in {"senior", "auto"} else JUNIOR_TASKS
         department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
         allowed = (allowed & {"text", "review", "metadata"}) | department_tasks
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
