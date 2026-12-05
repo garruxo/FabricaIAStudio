@@ -168,3 +168,22 @@ def test_ai_model_recommendation_scales_to_local_hardware(monkeypatch):
     assert small["recommended_model"] == "qwen3:1.7b"
     assert large["recommended_model"] == "qwen3:8b"
     assert not small["ollama_available"]
+
+
+def test_voice_preview_job_is_routed_to_selected_audio_node(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    voice_node = cluster.register_node(cluster.NodeRegistration(
+        name="voice-node", role="auto", capabilities=["text", "review", "metadata", "audio"]
+    ))["node_id"]
+    other_node = cluster.register_node(cluster.NodeRegistration(
+        name="other-node", role="auto", capabilities=["text", "review", "metadata", "audio"]
+    ))["node_id"]
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="audio", payload={"target_node_id": voice_node, "text": "Prueba de voz"}
+    ))["task_id"]
+    assert cluster.claim_task(other_node)["task"] is None
+    claimed = cluster.claim_task(voice_node)["task"]
+    assert claimed["task_id"] == task_id
+    assert claimed["kind"] == "audio"
