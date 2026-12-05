@@ -214,8 +214,11 @@ def claim_task(node_id: str):
             (now - 90,),
         ).fetchall()
         def can_run(kind: str, payload: dict[str, Any]) -> bool:
+            target = payload.get("target_node_id")
+            if target:
+                return target == node_id and kind in caps
             if kind == "node_setup":
-                return payload.get("target_node_id") == node_id
+                return False
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
                     (kind == "render" and "video" in caps))
@@ -262,9 +265,10 @@ def claim_task(node_id: str):
         for candidate in rows:
             kind = candidate["kind"]
             task_payload = json.loads(candidate["payload"])
-            if kind not in allowed or not can_run(kind, task_payload):
+            targeted = task_payload.get("target_node_id") == node_id
+            if (kind not in allowed and not (targeted and kind in caps)) or not can_run(kind, task_payload):
                 continue
-            if kind == "node_setup":
+            if task_payload.get("target_node_id"):
                 ranked = [(1000.0 if other["id"] == task_payload.get("target_node_id") else -1,
                            other["id"]) for other in live_nodes]
             else:
