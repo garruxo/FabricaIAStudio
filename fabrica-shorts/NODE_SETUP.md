@@ -41,6 +41,10 @@ export NODE_NAME="senior-edicion-01"
 export NODE_ROLE="auto"
 export NODE_CAPABILITIES="text,review,metadata,audio,video,render,script,marketing,development,rnd,organization"
 export NODE_CAPACITY="4"
+export PEXELS_API_KEY="TU_CLAVE_PEXELS"  # necesario para búsqueda/descarga de recursos
+export PEXELS_MAX_HEIGHT="1080"
+export PEXELS_MAX_WIDTH="1920"
+export PEXELS_MAX_DOWNLOAD_MB="180"
 python node_agent.py
 ~~~
 
@@ -59,6 +63,7 @@ python node_agent.py
 ## Tipos de tarea
 
 - `text`, `review`, `metadata`: Senior o Junior.
+- `assets`: Senior/Auto con `PEXELS_API_KEY`, busca y descarga el clip en el propio nodo.
 - `video` y `render`: Senior; requiere los identificadores de un vídeo MP4 y un audio.
 - Los archivos se transfieren por PUT/GET HTTP a la API; no se comparte Redis ni un volumen de disco entre dispositivos.
 
