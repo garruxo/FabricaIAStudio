@@ -489,8 +489,17 @@ def create_department_task(body: WorkTaskSubmission):
         raise HTTPException(422, "Departamento no reconocido.")
     if body.ai_provider == "cloud" and body.department not in {"script", "marketing", "development", "rnd", "organization"}:
         raise HTTPException(422, "La selección de IA cloud solo se aplica a departamentos de texto; audio y render usan sus motores específicos.")
-    if body.ai_provider == "cloud" and not body.ai_model.strip():
-        raise HTTPException(422, "Selecciona un modelo cloud configurado en MASTER.")
+    if body.ai_provider == "cloud":
+        if not body.ai_model.strip():
+            raise HTTPException(422, "Selecciona un modelo cloud configurado en MASTER.")
+        try:
+            cloud_config = json.loads((ROOT / ".cloud_ai.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cloud_config = {}
+        if not cloud_config.get("enabled") or not cloud_config.get("api_key"):
+            raise HTTPException(409, "La IA cloud no está configurada o activada en MASTER.")
+        if body.ai_model != cloud_config.get("model"):
+            raise HTTPException(422, "El modelo solicitado no coincide con la configuración cloud de MASTER.")
     kind = "audio" if body.department == "audio" else next(iter(DEPARTMENTS[body.department]["tasks"]))
     task_id, now = str(uuid.uuid4()), time.time()
     payload = {"title": body.title, "instructions": body.instructions,
