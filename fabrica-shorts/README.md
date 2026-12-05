@@ -5,7 +5,7 @@ Este módulo contiene la API de la centralita, la PWA de control móvil y el pri
 ## Arquitectura
 
 - **PC Linux:** centralita ligera, API, Redis privado y panel de control; no necesita Ollama ni render local.
-- **Android:** PWA que se conecta al PC por Wi-Fi/LAN.
+- **Android:** aplicación nativa MASTER STUDIO AI que se conecta al PC por Wi-Fi/LAN; la PWA web también está disponible.
 - **API:** FastAPI en el puerto 8080.
 - **Cola:** Redis + Celery.
 - **IA de guion:** Ollama opcional en los nodos que ejecuten tareas de IA.
@@ -14,7 +14,7 @@ Este módulo contiene la API de la centralita, la PWA de control móvil y el pri
 - **Montaje:** FFmpeg.
 - **Vídeo de fondo:** Pexels.
 
-El teléfono solo envía órdenes, consulta estados y descarga los resultados. El trabajo pesado se realiza en el PC.
+El teléfono con credencial de rol MASTER puede emitir órdenes, consultar la actividad, gestionar nodos y modelos de IA, pausar o reanudar la cola y administrar autorizaciones. Los nodos colaboradores ejecutan las tareas asignadas; el trabajo pesado se realiza en los equipos de la red.
 
 ## Instalar en el PC
 
@@ -38,11 +38,12 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 2. Conecta el móvil a la misma Wi-Fi.
 3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
 4. Entra inicialmente en el panel con el token maestro que copias desde **Centro de control** en el programa de escritorio.
-5. En **Dispositivos y autorizaciones**, introduce un nombre y la IP local del móvil y pulsa **Crear token para este dispositivo**.
-6. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor.
-7. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
+5. En **Dispositivos y autorizaciones**, introduce un nombre, la IP local del móvil y selecciona su rol.
+6. Para el móvil principal, elige **MASTER · Control total**. Para un equipo colaborador, elige **Colaborador / Worker**.
+7. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor. La app móvil de control requiere un token MASTER; un token Worker no puede administrar la producción ni las credenciales.
+8. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La PWA se sirve desde el propio servidor. Además, el APK Android incluye una interfaz nativa propia (sin WebView): panel de inicio, envío de órdenes, estado de conexión, vista de nodos y ajustes del servidor. Cada móvil o nodo puede tener un token individual, revocable desde el panel del PC. El token se almacena como hash en SQLite y solo se muestra durante su creación. Cada petición valida también la IP LAN registrada. Reserva una IP fija en el router para el móvil; si cambia, revoca el token anterior y crea uno nuevo para la IP actual. El móvil no necesita Ollama ni modelos locales.
+La PWA se sirve desde el propio servidor. El APK Android incluye una interfaz nativa (sin WebView) con inicio, órdenes, producción, nodos, gestión de IA y ajustes. Cada dispositivo tiene un token individual y un rol MASTER o Worker. Los tokens se almacenan como hash en SQLite y solo se muestran al crearlos; cada petición valida también la IP LAN registrada. Reserva una IP fija en el router. Si el Xiaomi ya tenía un token Worker, revócalo y crea uno nuevo con rol MASTER para habilitar el control completo.
 
 ## Funciones de la centralita
 
@@ -54,9 +55,22 @@ La PWA se sirve desde el propio servidor. Además, el APK Android incluye una in
 - Acceso directo de escritorio para Kali: `bash scripts/install-kali.sh`.
 - Mapa de nodos: `http://IP_DEL_SERVIDOR:8080/network`.
 - Autenticación Bearer mediante token local.
-- Gestión de dispositivos: crear credenciales individuales por IP/nombre y revocarlas desde **Dispositivos y autorizaciones**. Solo el token maestro puede administrar credenciales.
+- Gestión de dispositivos: crear credenciales individuales por IP/nombre con rol MASTER o Worker y revocarlas desde **Dispositivos y autorizaciones**. Solo el token maestro o un dispositivo con rol MASTER puede administrar credenciales.
 
 Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
+
+
+## Control MASTER de producción
+
+El dispositivo con rol **MASTER** tiene autoridad para administrar la producción: consultar nodos y tareas, asignar departamentos, crear órdenes, pausar o reanudar la cola, cancelar tareas que aún están en cola y reintentar tareas fallidas. Una tarea que ya está ejecutándose no se interrumpe a la fuerza. Los dispositivos Worker conservan permisos de comunicación y ejecución de tareas, pero no pueden administrar la centralita ni crear o revocar credenciales.
+
+## Gestión de IA local y cloud
+
+- Desde el panel web o la pestaña **IA** de la app Android MASTER se puede instalar/iniciar Ollama en nodos compatibles, descargar varios modelos locales en una sola orden y seleccionar el modelo activo de cada nodo.
+- La fábrica comprueba RAM, CPU y espacio disponible antes de enviar una descarga. Los modelos se instalan en el nodo elegido, no en el servidor central por defecto.
+- Para IA cloud se configura un endpoint HTTPS compatible con la API OpenAI (por ejemplo OpenAI, OpenRouter, Groq o DeepSeek), el nombre exacto del modelo y la clave API. La clave se guarda en salida/.cloud_ai.json con permisos restrictivos y nunca se envía al agente Worker.
+- Las órdenes de guion y texto pueden elegir IA local o cloud. El nodo ejecutor solicita la respuesta cloud a través de la centralita; la clave permanece en MASTER.
+- El uso cloud puede generar costes y enviar el contenido de la tarea al proveedor externo. Actívalo solo cuando quieras usar ese servicio y revisa sus condiciones y precios.
 
 ## Crear un Short
 
