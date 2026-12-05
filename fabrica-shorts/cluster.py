@@ -29,7 +29,7 @@ MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
 LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
 ALLOWED_ROLES = {"senior", "junior"}
 DEPARTMENTS = {
-    "audio": {"label": "Audio", "tasks": {"audio"}, "tier": "senior"},
+    "audio": {"label": "Audio", "tasks": {"audio", "video", "render"}, "tier": "senior"},
     "script": {"label": "Guion", "tasks": {"script"}, "tier": "junior"},
     "marketing": {"label": "Marketing", "tasks": {"marketing"}, "tier": "junior"},
     "development": {"label": "Desarrollo", "tasks": {"development"}, "tier": "junior"},
