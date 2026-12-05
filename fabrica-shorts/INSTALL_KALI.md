@@ -43,7 +43,7 @@ cp .env.example .env
 openssl rand -hex 32
 ```
 
-Copia el token generado y colócalo en `MASTER_API_TOKEN=` dentro de `.env`. Añade tu clave Pexels a `PEXELS_API_KEY=` si vas a usar vídeos de Pexels. Ollama y los modelos no son necesarios en el servidor central.
+Copia el token generado y colócalo en `MASTER_API_TOKEN=` dentro de `.env`. Deja `PEXELS_API_KEY=` vacío en el servidor central si quieres: la clave se configura en el nodo Senior que descargará los clips. Ollama y los modelos no son necesarios en el Packard Bell.
 
 ## 4. Crear el icono de acceso directo
 
