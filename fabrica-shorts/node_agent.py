@@ -6,6 +6,8 @@ import hashlib
 import os
 import platform
 import socket
+import sys
+import json
 import shutil
 import importlib.util
 import subprocess
@@ -26,6 +28,14 @@ DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organizat
                 "text,review,metadata,script,marketing,development,rnd,organization,audio,video,render")
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
+AI_CONFIG_FILE = WORK_DIR / "node_ai.json"
+MODEL_CATALOG = [
+    {"name": "qwen3:0.6b", "ram_mb": 1100, "disk_gb": 0.7, "level": "ultraligero"},
+    {"name": "qwen3:1.7b", "ram_mb": 2300, "disk_gb": 1.4, "level": "ligero"},
+    {"name": "qwen3:4b", "ram_mb": 4600, "disk_gb": 2.8, "level": "equilibrado"},
+    {"name": "qwen3:8b", "ram_mb": 8500, "disk_gb": 5.2, "level": "avanzado"},
+    {"name": "qwen3:14b", "ram_mb": 14500, "disk_gb": 9.5, "level": "potente"},
+]
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
 ACTIVE_TASKS = 0
 SESSION = requests.Session()
@@ -37,6 +47,46 @@ def api(method: str, path: str, **kwargs):
     response.raise_for_status()
     return response
 
+
+
+def selected_model() -> str:
+    if os.getenv("OLLAMA_MODEL"):
+        return os.environ["OLLAMA_MODEL"]
+    try:
+        return json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8")).get("model", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int,
+                ollama_models: list[str]) -> dict:
+    ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    ollama_available = bool(shutil.which("ollama"))
+    if not ollama_available:
+        try:
+            ollama_available = requests.get(ollama_url + "/api/version", timeout=2).ok
+        except requests.RequestException:
+            pass
+    installed = list(ollama_models)
+    if ollama_available:
+        try:
+            response = requests.get(ollama_url + "/api/tags", timeout=5)
+            response.raise_for_status()
+            installed = [item.get("name", "") for item in response.json().get("models", [])]
+        except (requests.RequestException, ValueError):
+            pass
+    usable_ram = max(512, int(ram_available_mb * 0.68))
+    if vram_mb:
+        usable_ram += int(vram_mb * 0.65)
+    fitting = [item for item in MODEL_CATALOG
+               if item["ram_mb"] <= usable_ram and item["disk_gb"] * 1.25 <= disk_free_gb]
+    recommended = fitting[-1]["name"] if fitting else MODEL_CATALOG[0]["name"]
+    return {
+        "ollama_available": ollama_available, "installed_models": installed,
+        "recommended_model": recommended, "model_options": fitting,
+        "model_catalog": MODEL_CATALOG, "selected_model": selected_model(),
+        "selection_reason": f"RAM útil estimada {usable_ram} MB; espacio libre {disk_free_gb:.1f} GB; VRAM {vram_mb} MB",
+    }
 
 
 def hardware_benchmark() -> dict:
@@ -72,13 +122,25 @@ def hardware_benchmark() -> dict:
         load = os.getloadavg()[0] / max(1, cores) * 100
     except (AttributeError, OSError):
         load = 0.0
+    disk_free_gb = round(usage.free / (1024 ** 3), 2)
+    ai = discover_ai(available, disk_free_gb, vram, [])
+    audio_engines = []
+    if importlib.util.find_spec("edge_tts"):
+        audio_engines.append("edge-tts")
+    if importlib.util.find_spec("piper"):
+        audio_engines.append("piper")
     return {
         "cpu_cores": cores, "cpu_score": float(cores * 1000),
         "ram_total_mb": total, "ram_available_mb": available,
         "gpu_available": gpu, "gpu_name": gpu_name, "vram_mb": vram,
-        "disk_free_gb": round(usage.free / (1024 ** 3), 2),
+        "disk_free_gb": disk_free_gb,
         "network_mbps": 0, "capabilities": CAPABILITIES,
         "tools": tools, "load_percent": round(min(100.0, load), 1),
+        "os": platform.system(), "architecture": platform.machine(),
+        "ollama_available": ai["ollama_available"], "installed_models": ai["installed_models"],
+        "recommended_model": ai["recommended_model"], "model_options": ai["model_options"],
+        "selected_model": ai["selected_model"], "selection_reason": ai["selection_reason"],
+        "audio_engines": audio_engines, "video_engine": "ffmpeg" if shutil.which("ffmpeg") else "",
     }
 
 
@@ -134,15 +196,75 @@ def upload_file(path: Path, task_id: str) -> dict:
     return response.json()
 
 
+def install_setup_action(payload: dict, task_id: str) -> dict:
+    action = str(payload.get("action", ""))
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    if action == "install_model":
+        model = str(payload.get("model", ""))
+        allowed_models = {item["name"] for item in MODEL_CATALOG}
+        if model not in allowed_models:
+            raise ValueError("Modelo fuera del catálogo permitido.")
+        profile = hardware_benchmark()
+        if model not in {item["name"] for item in profile["model_options"]}:
+            raise RuntimeError("Este modelo supera la memoria o el espacio libre detectado en el dispositivo.")
+        if not profile["ollama_available"]:
+            raise RuntimeError("Ollama no está instalado o no está iniciado. Instala el motor Ollama para este sistema y vuelve a analizar.")
+        result = subprocess.run(["ollama", "pull", model], capture_output=True,
+                                text=True, timeout=3600, check=False)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "No se pudo descargar el modelo")[-1200:])
+        AI_CONFIG_FILE.write_text(json.dumps({"model": model}, ensure_ascii=False), encoding="utf-8")
+        return {"action": action, "model": model, "installed": True,
+                "profile": hardware_benchmark(), "processed_by": NAME}
+    if action == "install_audio":
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "edge-tts"],
+                                capture_output=True, text=True, timeout=900, check=False)
+        if result.returncode != 0:
+            result = subprocess.run([sys.executable, "-m", "pip", "install", "edge-tts"],
+                                    capture_output=True, text=True, timeout=900, check=False)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout)[-1200:])
+        return {"action": action, "installed": True, "profile": hardware_benchmark()}
+    if action == "install_video":
+        system = platform.system().lower()
+        if system == "linux":
+            if os.geteuid() == 0:
+                command = ["apt-get", "install", "-y", "ffmpeg"]
+            elif shutil.which("sudo"):
+                command = ["sudo", "-n", "apt-get", "install", "-y", "ffmpeg"]
+            else:
+                raise RuntimeError("FFmpeg requiere permisos de administrador. En Debian/Kali ejecuta: sudo apt install ffmpeg")
+            if not shutil.which("apt-get"):
+                raise RuntimeError("No se detectó apt. Instala FFmpeg con el gestor de paquetes de tu sistema.")
+        elif system == "darwin" and shutil.which("brew"):
+            command = ["brew", "install", "ffmpeg"]
+        elif system == "windows" and shutil.which("winget"):
+            command = ["winget", "install", "--id", "Gyan.FFmpeg", "--exact", "--accept-package-agreements", "--accept-source-agreements"]
+        else:
+            raise RuntimeError("No hay instalador automático compatible. Instala FFmpeg desde el gestor oficial de este sistema.")
+        result = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout)[-1200:])
+        return {"action": action, "installed": bool(shutil.which("ffmpeg")),
+                "profile": hardware_benchmark()}
+    if action == "refresh_profile":
+        return {"action": action, "profile": hardware_benchmark()}
+    raise ValueError("Acción de configuración desconocida.")
+
+
 def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
+    if kind == "node_setup":
+        if payload.get("target_node_id") != NODE_ID:
+            raise PermissionError("La orden no está dirigida a este nodo.")
+        return install_setup_action(payload, task["task_id"])
     if kind in {"text", "script", "marketing", "development", "rnd", "organization"}:
         prompt = str(payload.get("instructions") or payload.get("text") or "").strip()
         if not prompt:
             raise ValueError(f"La tarea {kind} requiere instrucciones.")
         context = str(payload.get("context", "")).strip()
         ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-        model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+        model = selected_model() or discover_ai(hardware_benchmark()["ram_available_mb"], hardware_benchmark()["disk_free_gb"], hardware_benchmark()["vram_mb"], [])["recommended_model"]
         system = {
             "script": "Eres guionista profesional. Devuelve SOLO un objeto JSON válido con las claves titulo, locucion y busqueda_video. Sin markdown ni texto adicional. Crea guiones originales y breves para Shorts verticales de unos 45 segundos.",
             "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
