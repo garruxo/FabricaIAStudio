@@ -110,3 +110,29 @@ El scheduler asigna tareas de render solo a Senior. El resultado contiene el ide
 - El límite de subida por defecto es 512 MB; configura CLUSTER_MAX_UPLOAD_MB.
 - Los nodos usan el token compartido de la centralita. Trátalo como una credencial privada.
 - El scheduler recupera tareas con lease expirado y reintenta fallos hasta tres intentos.
+
+
+
+## Departamentos y asignación desde la app
+
+Después de registrar un nodo, abre MASTER STUDIO AI y entra en **Asignación de departamentos**. Puedes asignar varios departamentos al mismo dispositivo y repartir un departamento entre varios dispositivos:
+
+- **Audio**: requiere nodo Senior; genera voz y permite renderizar audio/vídeo.
+- **Guion**, **Marketing**, **Desarrollo**, **I + D** y **Organización**: tareas de texto con Ollama en el propio nodo.
+- Las tareas se crean desde **Crear tarea especializada**. El coordinador las deja en cola y selecciona automáticamente un nodo que tenga el departamento asignado y esté disponible.
+- Para un mismo departamento, conecta dos o más nodos y asigna ese departamento a cada uno. El scheduler reparte la cola entre los disponibles.
+
+Ejemplo de configuración de un nodo trabajador:
+
+    export MASTER_API_URL="http://IP_DEL_PC_CENTRAL:8080"
+    export MASTER_API_TOKEN="EL_MISMO_TOKEN_CONFIGURADO_EN_EL_SERVIDOR"
+    export NODE_ROLE="junior"
+    export NODE_NAME="Nodo-Marketing"
+    export NODE_CAPABILITIES="text,review,metadata,marketing,script"
+    export OLLAMA_URL="http://127.0.0.1:11434"
+    export OLLAMA_MODEL="qwen2.5:3b"
+    python node_agent.py
+
+Usa NODE_ROLE=senior para audio y render. El modelo Ollama debe estar descargado y el servicio accesible desde ese nodo. Si el trabajador no tiene Ollama instalado o accesible, las tareas de texto fallarán y volverán a la cola hasta alcanzar el límite de intentos.
+
+**Red local:** el servidor debe publicar la API en la LAN. Usa API_BIND=0.0.0.0 en el archivo .env del servidor y conecta desde los dispositivos con la IP privada del PC y el puerto configurado. No publiques el servicio directamente en Internet.
