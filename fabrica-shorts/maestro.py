@@ -83,7 +83,7 @@ def require_master_token(request: Request, authorization: str | None = Header(de
     raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
 
 
-def require_admin_token(authorization: str | None = Header(default=None)):
+def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
     """Solo el token maestro puede crear, consultar o revocar credenciales."""
     if not MASTER_API_TOKEN:
         raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
@@ -91,7 +91,7 @@ def require_admin_token(authorization: str | None = Header(default=None)):
     if authorization and secrets.compare_digest(authorization, expected):
         return True
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
-    if supplied and cluster.device_token_valid(supplied, required_role="master"):
+    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
         return True
     raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
