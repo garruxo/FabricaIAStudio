@@ -19,7 +19,13 @@ Categories=AudioVideo;Video;
 StartupNotify=true
 EOF
 chmod 644 "$DESKTOP_DIR/master-studio-ai.desktop"
+mkdir -p "$HOME/Desktop"
+cp "$DESKTOP_DIR/master-studio-ai.desktop" "$HOME/Desktop/MASTER-STUDIO-AI.desktop"
+chmod +x "$HOME/Desktop/MASTER-STUDIO-AI.desktop"
+if command -v gio >/dev/null 2>&1; then
+  gio set "$HOME/Desktop/MASTER-STUDIO-AI.desktop" metadata::trusted true 2>/dev/null || true
+fi
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$DESKTOP_DIR" || true; fi
 echo "Acceso directo instalado en el menú de aplicaciones."
-echo "Puedes fijarlo al escritorio o a favoritos desde el menú de Kali."
+echo "También se ha creado un icono en ~/Desktop/MASTER-STUDIO-AI.desktop."
 echo "Al abrirlo se iniciará Docker Compose y se abrirá http://127.0.0.1:8080/"
