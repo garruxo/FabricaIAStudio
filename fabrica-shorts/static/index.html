@@ -33,9 +33,9 @@
       </section>
       <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
       <section id="modules" class="module-grid"></section>
-      <section class="section-head"><div><p class="eyebrow">ESTUDIO DE PRODUCCIÓN</p><h2>Herramientas de la fábrica</h2><p class="muted-copy">Accesos rápidos a los equipos de trabajo. Las tareas se ejecutan en los nodos compatibles; la central solo coordina y reúne resultados.</p></div></section>
+      <section class="section-head"><div><p class="eyebrow">ESTUDIO DE PRODUCCIÓN</p><h2>Herramientas de la fábrica</h2><p class="muted-copy">Accesos rápidos a los departamentos. Cada botón prepara una orden para el departamento elegido; los nodos compatibles ejecutan el trabajo y la central reúne los resultados.</p></div></section>
       <section id="production-tools" class="module-grid">
-        <button class="module tool-shortcut" data-dept="script"><span class="module-icon">✎</span><h3>Guion y storyboard</h3><p>Ideas, estructura, escenas y locución.</p></button>
+        <button type="button" class="module tool-shortcut" data-dept="script"><span class="module-icon">✎</span><h3>Guion y storyboard</h3><p>Ideas, estructura, escenas y locución.</p></button>
         <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">♫</span><h3>Audio y voces</h3><p>Voz, música y preparación de audio.</p></button>
         <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▧</span><h3>Recursos de vídeo</h3><p>Búsqueda y preparación de clips.</p></button>
         <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▶</span><h3>Montaje y render</h3><p>FFmpeg, subtítulos y exportación.</p></button>
@@ -59,7 +59,7 @@
 
       <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
       <section class="panel create-panel">
-        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor. El PC genera el guion, la voz, los subtítulos y el vídeo.</p></div>
+        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>La central reparte guion, voz, recursos y render entre los nodos compatibles. El Packard Bell coordina y reúne el MP4 final.</p></div>
         <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
       </section>
       <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
