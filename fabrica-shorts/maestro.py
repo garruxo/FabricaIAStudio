@@ -60,6 +60,8 @@ app.include_router(intelligence_router)
 
 class ShortRequest(BaseModel):
     tema: Annotated[str, Field(min_length=3, max_length=500)]
+    ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
+    ai_model: str = Field(default="", max_length=120)
 
 
 class DeviceTokenRequest(BaseModel):
@@ -520,7 +522,7 @@ def _download_pexels_background(query: str, workflow_id: str) -> str:
     return _store_master_file(target, workflow_id)
 
 
-def run_distributed_short(workflow_id: str, topic: str):
+def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = ""):
     try:
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
         script_task = cluster.create_department_task(WorkTaskSubmission(
@@ -529,7 +531,7 @@ def run_distributed_short(workflow_id: str, topic: str):
                           f"sobre: {topic}. Devuelve SOLO un JSON válido con las claves "
                           "titulo, locucion y busqueda_video. Sin markdown."),
             context="La locución debe ser breve, natural y apta para público general.",
-            priority=2))
+            priority=2, ai_provider=ai_provider, ai_model=ai_model))
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
         script_result = _workflow_task(script_task["task_id"])
         from utils import parse_script
@@ -580,13 +582,19 @@ def run_distributed_short(workflow_id: str, topic: str):
 @app.post("/crear-short-distribuido", status_code=202,
           dependencies=[Depends(require_master_token)])
 def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks):
+    if request.ai_provider == "cloud":
+        cloud = _read_cloud_ai()
+        if not cloud.get("enabled") or not cloud.get("api_key"):
+            raise HTTPException(409, "Configura y activa primero la IA cloud en MASTER.")
+        if request.ai_model != cloud.get("model"):
+            raise HTTPException(422, "El modelo cloud no coincide con la configuración de MASTER.")
     workflow_id, now = str(uuid.uuid4()), time.time()
     with cluster.connect() as db:
         db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at)
                       VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
                    (workflow_id, request.tema.strip(), now, now))
         db.commit()
-    background.add_task(run_distributed_short, workflow_id, request.tema.strip())
+    background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model)
     return {"job_id": workflow_id, "workflow_id": workflow_id,
             "estado": "EN_COLA", "modo": "distribuido"}
 
