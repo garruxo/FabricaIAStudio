@@ -45,6 +45,17 @@
       <section class="section-head"><div><p class="eyebrow">FACTORY INTELLIGENCE</p><h2>Inteligencia de distribución</h2><p class="muted-copy">La fábrica compara capacidades, carga y herramientas para recomendar el mejor nodo en cada tarea.</p></div></section><section id="factory-intelligence" class="module-grid"><article class="module"><h3>IA de fábrica</h3><p>Esperando conexión para analizar el ecosistema.</p></article></section>
       <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
       <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
+      <section class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
+      <section class="panel device-panel">
+        <form id="device-form" class="device-form">
+          <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
+          <label for="device-ip">IP local del dispositivo</label><input id="device-ip" maxlength="64" placeholder="Ej. 192.168.1.35" required>
+          <button class="button" type="submit">＋ Crear token para este dispositivo</button>
+        </form>
+        <p class="form-note">En el móvil puedes consultar la IP en los detalles de la red Wi-Fi. El token es la credencial real; la IP queda registrada como referencia y puede cambiar si el router reasigna direcciones.</p>
+        <div id="new-device-token" class="hidden"></div>
+        <div id="device-list" class="device-list"><p class="empty">No se han cargado los dispositivos.</p></div>
+      </section>
       <section class="section-head"><div><p class="eyebrow">ORDEN DE TRABAJO</p><h2>Crear tarea especializada</h2></div></section>
       <section class="panel task-panel"><form id="task-form" class="task-form">
         <label for="department">Departamento</label><select id="department"><option value="script">Guion</option><option value="audio">Audio</option><option value="marketing">Marketing</option><option value="development">Desarrollo</option><option value="rnd">I + D</option><option value="organization">Organización</option></select>
