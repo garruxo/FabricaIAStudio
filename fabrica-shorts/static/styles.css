@@ -81,3 +81,9 @@ body{overscroll-behavior-y:contain}
 .inline-check input{width:auto}
 #ai-model-feedback,#cloud-ai-feedback{min-height:16px}
 @media(max-width:700px){.ai-model-options{grid-template-columns:1fr}.cloud-actions{display:grid}.cloud-actions .button{width:100%}}
+
+.queue-control{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0}
+.queue-control strong{font-size:15px}
+.queue-control .form-note{margin:4px 0 0}
+.job-actions .button{font-size:10px;padding:8px 10px}
+@media(max-width:700px){.queue-control{display:grid}.queue-control .cloud-actions{display:grid}.queue-control .button{width:100%}}
