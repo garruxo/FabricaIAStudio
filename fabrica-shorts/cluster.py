@@ -77,9 +77,12 @@ def connect() -> sqlite3.Connection:
     db.execute("""CREATE TABLE IF NOT EXISTS shorts_workflows (
         id TEXT PRIMARY KEY, topic TEXT NOT NULL, status TEXT NOT NULL,
         stage TEXT NOT NULL, script_task_id TEXT, audio_task_id TEXT,
-        render_task_id TEXT, result TEXT, error TEXT,
+        assets_task_id TEXT, render_task_id TEXT, result TEXT, error TEXT,
         created_at REAL NOT NULL, updated_at REAL NOT NULL
     )""")
+    workflow_columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)").fetchall()}
+    if "assets_task_id" not in workflow_columns:
+        db.execute("ALTER TABLE shorts_workflows ADD COLUMN assets_task_id TEXT")
     db.commit()
     return db
 
