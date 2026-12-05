@@ -257,7 +257,7 @@ def claim_task(node_id: str):
             tools = set(hw.get("tools", []))
             required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                              "development": "ollama", "rnd": "ollama",
-                             "organization": "ollama", "audio": "edge-tts",
+                             "organization": "ollama", "audio": "edge-tts", "assets": "pexels",
                              "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
             if hw and required_tool and required_tool not in tools:
                 return -1
