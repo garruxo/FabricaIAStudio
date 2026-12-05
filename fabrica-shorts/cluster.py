@@ -29,7 +29,7 @@ MAX_UPLOAD = int(os.getenv("CLUSTER_MAX_UPLOAD_MB", "512")) * 1024 * 1024
 LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
 ALLOWED_ROLES = {"senior", "junior"}
 JUNIOR_TASKS = {"text", "review", "metadata"}
-SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render", "short_pipeline"}
+SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render"}
 
 
 def auth(authorization: str | None = Header(default=None)):
@@ -172,9 +172,30 @@ def claim_task(node_id: str):
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
-        chosen = next((r for r in rows if r["kind"] in allowed and
-                       (not caps or r["kind"] in caps or
-                        (r["kind"] == "render" and "video" in caps))), None)
+        online_juniors = db.execute(
+            "SELECT capabilities,active_tasks FROM nodes WHERE role='junior' AND status!='offline' AND last_seen>?",
+            (now - 90,),
+        ).fetchall()
+        def can_run(kind: str) -> bool:
+            return not caps or kind in caps or (kind == "render" and "video" in caps)
+        chosen = None
+        for candidate in rows:
+            kind = candidate["kind"]
+            if kind not in allowed or not can_run(kind):
+                continue
+            # Los trabajos ligeros se reservan primero a Juniors disponibles;
+            # Senior los absorbe cuando no hay un Junior elegible.
+            if node["role"] == "senior" and kind in JUNIOR_TASKS:
+                junior_available = any(
+                    junior["active_tasks"] == 0 and
+                    (not json.loads(junior["capabilities"]) or
+                     kind in json.loads(junior["capabilities"]))
+                    for junior in online_juniors
+                )
+                if junior_available:
+                    continue
+            chosen = candidate
+            break
         if not chosen:
             return {"task": None}
         lease = now + LEASE_SECONDS
