@@ -156,6 +156,13 @@ def heartbeat(node_id: str, body: Heartbeat):
             cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?
                                 WHERE id=?""",
                              (time.time(), body.status, body.active_tasks, node_id))
+        if cur.rowcount:
+            # Heartbeats también renuevan el lease de las tareas largas
+            # (descarga de modelos, síntesis de voz y render).
+            now = time.time()
+            db.execute("""UPDATE tasks SET lease_until=?,updated_at=?
+                          WHERE assigned_node=? AND status='running'""",
+                       (now + LEASE_SECONDS, now, node_id))
         db.commit()
         if not cur.rowcount:
             raise HTTPException(404, "Nodo desconocido.")
