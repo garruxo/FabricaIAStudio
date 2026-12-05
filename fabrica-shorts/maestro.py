@@ -78,6 +78,10 @@ class OllamaSetupRequest(BaseModel):
     action: str = Field(pattern="^(install_ollama|start_ollama)$")
 
 
+class QueueControlRequest(BaseModel):
+    paused: bool
+
+
 class SelectModelRequest(BaseModel):
     model: str = Field(min_length=3, max_length=80)
 
@@ -178,6 +182,51 @@ def revoke_device_token(device_id: str):
 @app.get("/api/session", dependencies=[Depends(require_master_token)])
 def current_session():
     return {"role": "master", "permissions": ["production:read", "production:write", "nodes:manage", "devices:manage", "ai:manage", "marketing:approve"]}
+
+
+@app.get("/api/production/queue", dependencies=[Depends(require_master_token)])
+def production_queue_state():
+    with cluster.connect() as db:
+        row = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
+    return {"paused": bool(row and row["value"] == "true")}
+
+
+@app.put("/api/production/queue", dependencies=[Depends(require_master_token)])
+def control_production_queue(body: QueueControlRequest):
+    with cluster.connect() as db:
+        db.execute("UPDATE system_settings SET value=?,updated_at=? WHERE key='queue_paused'",
+                   ("true" if body.paused else "false", time.time()))
+        db.commit()
+    return {"paused": body.paused, "message": "Cola pausada." if body.paused else "Cola reanudada."}
+
+
+@app.post("/api/production/tasks/{task_id}/cancel", dependencies=[Depends(require_master_token)])
+def cancel_production_task(task_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if row["status"] != "queued":
+            raise HTTPException(409, "Solo se pueden cancelar tareas que todavía están en cola. Una tarea en ejecución no se interrumpe a la fuerza.")
+        db.execute("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=?",
+                   (time.time(), task_id))
+        db.commit()
+    return {"task_id": task_id, "status": "cancelled"}
+
+
+@app.post("/api/production/tasks/{task_id}/retry", dependencies=[Depends(require_master_token)])
+def retry_production_task(task_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if row["status"] != "failed":
+            raise HTTPException(409, "Solo se pueden reintentar tareas fallidas.")
+        db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
+                      attempts=0,result=NULL,error=NULL,updated_at=? WHERE id=?""",
+                   (time.time(), task_id))
+        db.commit()
+    return {"task_id": task_id, "status": "queued"}
 
 
 @app.get("/api/ai/nodes", dependencies=[Depends(require_master_token)])
