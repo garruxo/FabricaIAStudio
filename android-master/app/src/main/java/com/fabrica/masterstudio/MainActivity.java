@@ -280,6 +280,7 @@ public class MainActivity extends Activity {
         test.setOnClickListener(v -> request("POST", "/api/ai/cloud/test", "{}", data ->
             message("Conexión correcta con " + data.optString("model") + "."), error -> message(error)));
         cloud.addView(test);
+        content.addView(cloud);
     }
 
     private void loadCloudModel() {
