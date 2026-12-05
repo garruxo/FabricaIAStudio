@@ -187,3 +187,25 @@ def test_voice_preview_job_is_routed_to_selected_audio_node(tmp_path, monkeypatc
     claimed = cluster.claim_task(voice_node)["task"]
     assert claimed["task_id"] == task_id
     assert claimed["kind"] == "audio"
+
+
+def test_heartbeat_renews_long_running_task_lease(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="setup-worker", role="auto", capabilities=["text", "review", "metadata"]
+    ))["node_id"]
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="node_setup", payload={"target_node_id": node_id, "action": "install_model"}
+    ))["task_id"]
+    cluster.claim_task(node_id)
+    with cluster.connect() as db:
+        db.execute("UPDATE tasks SET lease_until=? WHERE id=?", (time.time() + 1, task_id))
+        db.commit()
+    cluster.heartbeat(node_id, cluster.Heartbeat(active_tasks=1, status="busy"))
+    with cluster.connect() as db:
+        lease = db.execute("SELECT lease_until FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+    assert lease > time.time() + cluster.LEASE_SECONDS - 2
