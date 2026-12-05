@@ -33,6 +33,20 @@
       </section>
       <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
       <section id="modules" class="module-grid"></section>
+      <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
+      <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
+      <section class="section-head"><div><p class="eyebrow">ORDEN DE TRABAJO</p><h2>Crear tarea especializada</h2></div></section>
+      <section class="panel task-panel"><form id="task-form" class="task-form">
+        <label for="department">Departamento</label><select id="department"><option value="script">Guion</option><option value="audio">Audio</option><option value="marketing">Marketing</option><option value="development">Desarrollo</option><option value="rnd">I + D</option><option value="organization">Organización</option></select>
+        <label for="task-title">Nombre de la tarea</label><input id="task-title" maxlength="160" placeholder="Ej.: Crear una campaña para el próximo vídeo" required>
+        <label for="instructions">Instrucciones</label><textarea id="instructions" minlength="3" maxlength="12000" placeholder="Describe qué debe hacer el departamento…" required></textarea>
+        <label for="context">Contexto o material adicional (opcional)</label><textarea id="context" maxlength="12000" placeholder="Público, referencias, requisitos, enlaces…"></textarea>
+        <label for="priority">Prioridad</label><select id="priority"><option value="1">Urgente</option><option value="3">Alta</option><option value="5" selected>Normal</option><option value="8">Baja</option></select>
+        <p class="form-note">La tarea entra en la cola y se asigna automáticamente a un nodo disponible con ese departamento. Guion, marketing, desarrollo, I + D y organización usan Ollama en el nodo trabajador; audio necesita un Senior.</p>
+        <button class="button" type="submit">Crear y enviar tarea</button></form></section>
+      <section class="section-head"><div><p class="eyebrow">COLA DISTRIBUIDA</p><h2>Tareas de los departamentos</h2></div><button id="load-tasks" class="button secondary" type="button">Actualizar tareas</button></section>
+      <section id="department-tasks" class="jobs panel"><p class="empty">Todavía no hay tareas.</p></section>
+
       <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
       <section class="panel create-panel">
         <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor. El PC genera el guion, la voz, los subtítulos y el vídeo.</p></div>
