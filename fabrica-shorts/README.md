@@ -108,3 +108,12 @@ Los roles `junior` y `senior` se mantienen por compatibilidad. Se añade `auto`:
 - El portal web solo puede estimar recursos limitados del navegador; las métricas fiables llegan desde el agente.
 
 Consulta [INTELLIGENCE.md](./INTELLIGENCE.md) para endpoints, criterios y limitaciones.
+
+
+### Motores locales de la aplicación Nodo
+
+La app Nodo ofrece instalación y estado de:
+- Ollama (runtime local) y selección de un modelo Qwen3 ajustado a RAM/CPU/VRAM/espacio.
+- Edge TTS para voces.
+- FFmpeg para montaje y render de vídeo.
+Las órdenes `node_setup` se enrutan exclusivamente al dispositivo cuyo `NODE_ID` coincide con el destino. Android/Termux admite FFmpeg mediante `pkg`; Ollama no se instala automáticamente allí porque no tiene un instalador oficial equivalente.
