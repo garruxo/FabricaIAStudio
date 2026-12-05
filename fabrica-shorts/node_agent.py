@@ -378,6 +378,58 @@ def execute(task: dict) -> dict:
             await edge_tts.Communicate(text, voice).save(str(output))
         asyncio.run(make_audio())
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
+    if kind == "assets":
+        if ROLE not in {"senior", "auto"}:
+            raise RuntimeError("La descarga de recursos requiere un nodo Senior o Auto.")
+        api_key = os.getenv("PEXELS_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError("Configura PEXELS_API_KEY en este nodo Senior para descargar recursos.")
+        query = str(payload.get("query", "")).strip()
+        if not query:
+            raise ValueError("La tarea de recursos requiere payload.query")
+        max_mb = int(os.getenv("PEXELS_MAX_DOWNLOAD_MB", "180"))
+        max_height = int(os.getenv("PEXELS_MAX_HEIGHT", "1080"))
+        max_width = int(os.getenv("PEXELS_MAX_WIDTH", "1920"))
+        search = requests.get("https://api.pexels.com/videos/search",
+            params={"query": query, "orientation": "portrait", "per_page": 8},
+            headers={"Authorization": api_key}, timeout=(10, 30))
+        search.raise_for_status()
+        candidates = []
+        for video_item in search.json().get("videos", []):
+            for item in video_item.get("video_files", []):
+                link = item.get("link")
+                width, height = int(item.get("width") or 0), int(item.get("height") or 0)
+                if link and width and height and width <= max_width and height <= max_height:
+                    candidates.append((height, width, link))
+        if not candidates:
+            raise RuntimeError("Pexels no devolvió un vídeo dentro del límite de resolución configurado.")
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        response = requests.get(candidates[0][2], stream=True, timeout=(10, 90))
+        response.raise_for_status()
+        max_bytes = max_mb * 1024 * 1024
+        declared = int(response.headers.get("Content-Length", "0") or 0)
+        if declared > max_bytes:
+            response.close()
+            raise ValueError(f"El vídeo supera el límite de {max_mb} MB.")
+        WORK_DIR.mkdir(parents=True, exist_ok=True)
+        output = WORK_DIR / f"{task['task_id']}-source.mp4"
+        total = 0
+        try:
+            with output.open("wb") as target:
+                for chunk in response.iter_content(1024 * 1024):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"El vídeo supera el límite de {max_mb} MB.")
+                    target.write(chunk)
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
+        finally:
+            response.close()
+        return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME,
+                "source": "Pexels", "resolution": [candidates[0][1], candidates[0][0]]}
     if kind in {"video", "render"}:
         if ROLE not in {"senior", "auto"}:
             raise RuntimeError("Renderizado requiere capacidades Senior o Auto.")
