@@ -96,6 +96,8 @@ function renderNodeAI(){
   active.innerHTML=models.length?models.map(m=>'<option value="'+escapeHtml(m)+'" '+(m===node.selected_model?"selected":"")+'>'+escapeHtml(m)+'</option>').join(""):'<option value="">No hay modelos instalados</option>';
   $("#download-ai-models").disabled=!online||!node.ollama_available;
   $("#activate-ai-model").disabled=!models.length||!online;
+  $("#setup-ollama").disabled=!online;
+  $("#setup-ollama").textContent=node.ollama_binary?"Iniciar Ollama en este nodo":"Instalar Ollama en este nodo";
 }
 async function loadAIManagement(){
   const data=await api("/api/ai/nodes");aiNodes=data.nodes||[];
@@ -105,6 +107,13 @@ async function loadAIManagement(){
   renderNodeAI();
 }
 $("#ai-node")?.addEventListener("change",renderNodeAI);
+$("#setup-ollama")?.addEventListener("click",async()=>{
+  const node=selectedAiNode();if(!node)return;
+  const action=node.ollama_binary?"start_ollama":"install_ollama";
+  const button=$("#setup-ollama");button.disabled=true;
+  try{const result=await api("/api/ai/nodes/"+encodeURIComponent(node.node_id)+"/ollama",{method:"POST",body:JSON.stringify({action})});$("#ai-model-feedback").textContent="Preparación de Ollama enviada. Tarea: "+result.task_id;}
+  catch(e){alert(e.message)}finally{button.disabled=false;}
+});
 $("#refresh-ai")?.addEventListener("click",()=>loadAIManagement().catch(e=>alert(e.message)));
 $("#download-ai-models")?.addEventListener("click",async()=>{
   const node=selectedAiNode(),models=[...$("#ai-model-options").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);
