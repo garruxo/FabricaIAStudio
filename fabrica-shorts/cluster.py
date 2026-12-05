@@ -351,11 +351,15 @@ def claim_task(node_id: str):
                            other["id"]) for other in live_nodes]
             else:
                 ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in live_nodes]
-            ranked = [(score, node_id) for score, node_id in ranked if score >= 0]
-            if ranked:
-                ranked.sort(key=lambda item: (-item[0], item[1]))
-                if ranked[0][1] != node_id:
-                    continue
+            ranked = [(score, candidate_id) for score, candidate_id in ranked if score >= 0]
+            # Si ningún nodo vivo cumple los requisitos (por ejemplo, Ollama
+            # no está respondiendo), la tarea debe quedarse en cola. Antes,
+            # una lista vacía saltaba la comprobación y permitía reclamarla.
+            if not ranked:
+                continue
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+            if ranked[0][1] != node_id:
+                continue
             chosen = candidate
             break
         if not chosen:
