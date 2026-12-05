@@ -64,7 +64,7 @@ def device_token_valid(raw_token: str, client_ip: str | None = None) -> bool:
     return False
 
 
-def auth(authorization: str | None = Header(default=None), request: Request = None):
+def auth(request: Request, authorization: str | None = Header(default=None)):
     if not TOKEN:
         raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
