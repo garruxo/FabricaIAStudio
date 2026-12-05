@@ -90,6 +90,7 @@
         <p class="form-note">La tarea entra en la cola y se asigna automáticamente a un nodo disponible con ese departamento. Guion, marketing, desarrollo, I + D y organización usan Ollama en el nodo trabajador; audio necesita un Senior.</p>
         <button class="button" type="submit">Crear y enviar tarea</button></form></section>
       <section class="section-head"><div><p class="eyebrow">COLA DISTRIBUIDA</p><h2>Tareas de los departamentos</h2></div><button id="load-tasks" class="button secondary" type="button">Actualizar tareas</button></section>
+      <section class="panel queue-control"><div><strong>Control de la fábrica</strong><p id="queue-state" class="form-note">Consultando estado de la cola…</p></div><div class="cloud-actions"><button id="pause-queue" class="button secondary" type="button">Pausar nuevas tareas</button><button id="resume-queue" class="button" type="button">Reanudar producción</button></div></section>
       <section id="department-tasks" class="jobs panel"><p class="empty">Todavía no hay tareas.</p></section>
 
       <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
