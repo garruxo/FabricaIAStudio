@@ -212,11 +212,47 @@ def claim_task(node_id: str):
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
                     (kind == "render" and "video" in caps))
+        # El nodo que consulta no gana por llegar primero: se compara con todos
+        # los nodos vivos compatibles y se reserva el trabajo para el mejor perfil.
+        live_nodes = db.execute(
+            "SELECT * FROM nodes WHERE status!='offline' AND last_seen>?",
+            (now - 90,),
+        ).fetchall()
+        def routing_score(candidate_node, kind: str) -> float:
+            role = candidate_node["role"]
+            node_caps = set(json.loads(candidate_node["capabilities"]))
+            if role == "junior" and kind not in JUNIOR_TASKS:
+                return -1
+            if node_caps and kind not in node_caps and not (kind == "render" and "video" in node_caps):
+                return -1
+            deps = {r["department"] for r in db.execute(
+                "SELECT department FROM node_departments WHERE node_id=?",
+                (candidate_node["id"],),
+            ).fetchall()}
+            dep_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in deps if d in DEPARTMENTS)) if deps else set()
+            if kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
+                return -1
+            meta = json.loads(candidate_node["metadata"] or "{}")
+            hw = meta.get("benchmark") or {}
+            score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
+            score += min(20.0, int(hw.get("cpu_cores", 1)) * 2)
+            if kind == "render" and hw.get("gpu_available"):
+                score += 15
+            score -= float(hw.get("load_percent", 0)) * 0.6
+            score -= int(candidate_node["active_tasks"]) * 20
+            score += min(10.0, float(candidate_node["capacity"]) * 2)
+            return score
         chosen = None
         for candidate in rows:
             kind = candidate["kind"]
             if kind not in allowed or not can_run(kind):
                 continue
+            ranked = [(routing_score(other, kind), other["id"]) for other in live_nodes]
+            ranked = [(score, node_id) for score, node_id in ranked if score >= 0]
+            if ranked:
+                ranked.sort(key=lambda item: (-item[0], item[1]))
+                if ranked[0][1] != node_id:
+                    continue
             # Los trabajos ligeros se reservan primero a Juniors disponibles;
             # Senior los absorbe cuando no hay un Junior elegible.
             if node["role"] == "senior" and kind in JUNIOR_TASKS:
