@@ -36,7 +36,7 @@ DEPARTMENTS = {
     "rnd": {"label": "I + D", "tasks": {"rnd"}, "tier": "junior"},
     "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
 }
-JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization"}
+JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "node_setup"}
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "video", "render"}
 
 
@@ -205,7 +205,7 @@ def claim_task(node_id: str):
         ).fetchall()}
         allowed = SENIOR_TASKS if node["role"] in {"senior", "auto"} else JUNIOR_TASKS
         department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
-        allowed = (allowed & {"text", "review", "metadata"}) | department_tasks
+        allowed = (allowed & {"text", "review", "metadata", "node_setup"}) | department_tasks
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
@@ -213,7 +213,9 @@ def claim_task(node_id: str):
             "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
             (now - 90,),
         ).fetchall()
-        def can_run(kind: str) -> bool:
+        def can_run(kind: str, payload: dict[str, Any]) -> bool:
+            if kind == "node_setup":
+                return payload.get("target_node_id") == node_id
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
                     (kind == "render" and "video" in caps))
@@ -259,9 +261,14 @@ def claim_task(node_id: str):
         chosen = None
         for candidate in rows:
             kind = candidate["kind"]
-            if kind not in allowed or not can_run(kind):
+            task_payload = json.loads(candidate["payload"])
+            if kind not in allowed or not can_run(kind, task_payload):
                 continue
-            ranked = [(routing_score(other, kind), other["id"]) for other in live_nodes]
+            if kind == "node_setup":
+                ranked = [(1000.0 if other["id"] == task_payload.get("target_node_id") else -1,
+                           other["id"]) for other in live_nodes]
+            else:
+                ranked = [(routing_score(other, kind), other["id"]) for other in live_nodes]
             ranked = [(score, node_id) for score, node_id in ranked if score >= 0]
             if ranked:
                 ranked.sort(key=lambda item: (-item[0], item[1]))
