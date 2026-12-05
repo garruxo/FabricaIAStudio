@@ -93,14 +93,21 @@ def hardware_benchmark() -> dict:
     """Recoge métricas reales del sistema donde corre el agente, no del navegador."""
     cores = os.cpu_count() or 1
     mem = {}
+    total = available = 0
     try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            key, value = line.split(":", 1)
-            mem[key] = int(value.strip().split()[0]) // 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    total = mem.get("MemTotal", 2048)
-    available = mem.get("MemAvailable", mem.get("MemFree", total // 2))
+        import psutil
+        memory = psutil.virtual_memory()
+        total = int(memory.total // (1024 ** 2))
+        available = int(memory.available // (1024 ** 2))
+    except ImportError:
+        try:
+            for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                key, value = line.split(":", 1)
+                mem[key] = int(value.strip().split()[0]) // 1024
+        except (OSError, ValueError, IndexError):
+            pass
+        total = mem.get("MemTotal", 2048)
+        available = mem.get("MemAvailable", mem.get("MemFree", total // 2))
     usage = shutil.disk_usage(WORK_DIR if WORK_DIR.exists() else Path.cwd())
     tools = [name for name in ("ffmpeg", "ffprobe", "ollama") if shutil.which(name)]
     if importlib.util.find_spec("edge_tts"):
