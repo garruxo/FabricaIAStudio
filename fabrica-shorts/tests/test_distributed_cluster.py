@@ -241,3 +241,72 @@ def test_workflow_schema_tracks_asset_worker_contribution(tmp_path, monkeypatch)
     with cluster.connect() as db:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)")}
     assert "assets_task_id" in columns
+
+
+def test_device_credentials_enforce_master_role_and_registered_ip(tmp_path, monkeypatch):
+    import hashlib
+    import time
+
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    cluster.connect().close()
+    master_token = "master-secret-test"
+    worker_token = "worker-secret-test"
+    with cluster.connect() as db:
+        db.execute(
+            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role) VALUES(?,?,?,?,?,?)",
+            ("master-id", "Master phone", "192.168.1.20", hashlib.sha256(master_token.encode()).hexdigest(), time.time(), "master"),
+        )
+        db.execute(
+            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role) VALUES(?,?,?,?,?,?)",
+            ("worker-id", "Worker node", "192.168.1.21", hashlib.sha256(worker_token.encode()).hexdigest(), time.time(), "worker"),
+        )
+        db.commit()
+    assert cluster.device_token_valid(master_token, "192.168.1.20", required_role="master")
+    assert not cluster.device_token_valid(worker_token, "192.168.1.21", required_role="master")
+    assert not cluster.device_token_valid(master_token, "192.168.1.99", required_role="master")
+    assert cluster.device_token_valid(worker_token, "192.168.1.21")
+
+
+def test_paused_production_queue_does_not_assign_new_tasks(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="pause-worker", role="auto", capabilities=["text", "review", "metadata", "script"]
+    ))["node_id"]
+    cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["script"]))
+    task_id = cluster.submit_task(cluster.TaskSubmission(
+        kind="text", payload={"text": "test"}, priority=1
+    ))["task_id"]
+    with cluster.connect() as db:
+        db.execute("UPDATE system_settings SET value='true' WHERE key='queue_paused'")
+        db.commit()
+    assert cluster.claim_task(node_id).get("paused") is True
+    with cluster.connect() as db:
+        db.execute("UPDATE system_settings SET value='false' WHERE key='queue_paused'")
+        db.commit()
+    assert cluster.claim_task(node_id)["task"]["task_id"] == task_id
+
+
+def test_cloud_task_can_route_to_node_without_local_ollama(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+    (tmp_path / ".cloud_ai.json").write_text(json.dumps({
+        "enabled": True, "api_key": "test-key", "model": "demo-cloud"
+    }), encoding="utf-8")
+    node_id = cluster.register_node(cluster.NodeRegistration(
+        name="cloud-worker", role="junior",
+        capabilities=["text", "review", "metadata", "script"],
+        metadata={"benchmark": {"tools": [], "ram_available_mb": 4096, "cpu_cores": 4}},
+    ))["node_id"]
+    cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["script"]))
+    task = cluster.create_department_task(cluster.WorkTaskSubmission(
+        department="script", title="Guion cloud", instructions="Escribe un guion breve.",
+        ai_provider="cloud", ai_model="demo-cloud"
+    ))
+    claimed = cluster.claim_task(node_id)["task"]
+    assert claimed["task_id"] == task["task_id"]
+    assert claimed["payload"]["ai_provider"] == "cloud"
