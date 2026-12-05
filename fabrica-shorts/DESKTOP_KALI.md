@@ -13,8 +13,10 @@ Desde la carpeta `fabrica-shorts`:
 ```bash
 sudo apt update
 sudo apt install -y python3 python3-tk
-bash scripts/install-desktop-kali.sh
+bash scripts/install-kali.sh
 ```
+
+El instalador de compatibilidad `install-kali.sh` ya no sustituye el icono por un acceso directo que abre solo la web de Shorts. Ambos instaladores dejan el acceso directo principal apuntando a la aplicación Tkinter. Si conservas un icono anterior, vuelve a ejecutar el instalador.
 
 Abre **MASTER STUDIO AI** desde el menú de aplicaciones o desde el escritorio.
 
