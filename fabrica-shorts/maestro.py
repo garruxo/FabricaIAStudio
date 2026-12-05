@@ -78,16 +78,16 @@ def health():
 @app.get("/api/estado", dependencies=[Depends(require_master_token)])
 def estado_centralita():
     try:
-        inspector = celery_app.control.inspect(timeout=2)
-        ping = inspector.ping() or {}
-        active = inspector.active_queues() or {}
-        nodos = sorted(set(ping) | set(active))
+        with cluster.connect() as db:
+            rows = db.execute("SELECT name,last_seen FROM nodes ORDER BY name").fetchall()
+        now = time.time()
+        connected = [row["name"] for row in rows if now - row["last_seen"] < 90]
         redis_ok = bool(celery_app.backend.client.ping())
         return {
             "centralita": "ONLINE",
             "redis": "ONLINE" if redis_ok else "OFFLINE",
-            "nodos_conectados": len(nodos),
-            "nodos": nodos,
+            "nodos_conectados": len(connected),
+            "nodos": connected,
             "departamentos": [
                 {"id": "shorts", "nombre": "Fábrica Shorts IA", "estado": "DISPONIBLE", "tipo": "produccion"},
                 {"id": "cine", "nombre": "Estudio de cine", "estado": "PREPARADO", "tipo": "modulo"},
@@ -98,15 +98,11 @@ def estado_centralita():
         }
     except Exception:
         return {
-            "centralita": "ONLINE",
-            "redis": "SIN_CONEXION",
-            "nodos_conectados": 0,
-            "nodos": [],
-            "departamentos": [
-                {"id": "shorts", "nombre": "Fábrica Shorts IA", "estado": "SIN_CONEXION", "tipo": "produccion"},
-            ],
+            "centralita": "ONLINE", "redis": "SIN_CONEXION",
+            "nodos_conectados": 0, "nodos": [],
+            "departamentos": [{"id": "shorts", "nombre": "Fábrica Shorts IA",
+                               "estado": "SIN_CONEXION", "tipo": "produccion"}],
         }
-
 
 @app.post("/crear-short", status_code=202, dependencies=[Depends(require_master_token)])
 def lanzar_produccion(request: ShortRequest):
