@@ -537,6 +537,31 @@ public class MainActivity extends Activity {
         EditText title = new EditText(this); title.setHint("Título"); title.setTextColor(TEXT); title.setHintTextColor(MUTED); form.addView(title);
         EditText description = new EditText(this); description.setHint("Descripción y hashtags"); description.setTextColor(TEXT); description.setHintTextColor(MUTED); description.setMinLines(3); form.addView(description);
         EditText date = new EditText(this); date.setHint("Fecha editorial (AAAA-MM-DD)"); date.setTextColor(TEXT); date.setHintTextColor(MUTED); form.addView(date);
+
+        EditText brief = new EditText(this); brief.setHint("Tema y contenido real del vídeo"); brief.setTextColor(TEXT); brief.setHintTextColor(MUTED); brief.setMinLines(2); form.addView(brief);
+        Spinner agent = new Spinner(this);
+        String[] agentIds={"titles","description","hashtags","strategy"};
+        agent.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"SEO · Títulos","Copywriter · Descripciones","Etiquetas · Hashtags","Director · Estrategia"}));
+        form.addView(agent);
+        Button generate=secondaryButton("GENERAR CON IA LOCAL");
+        generate.setOnClickListener(v->{
+            String topic=brief.getText().toString().trim();
+            if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
+            JSONObject body=new JSONObject();
+            try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);}catch(Exception e){return;}
+            generate.setEnabled(false);generate.setText("GENERANDO…");
+            request("POST","/api/impact/generate",body.toString(),result->{
+                generate.setEnabled(true);generate.setText("GENERAR CON IA LOCAL");
+                if(!"IMPACT".equals(currentPage)||!form.isAttachedToWindow())return;
+                String draft=result.optString("draft");
+                new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Propuesta IA · Revisar").setMessage(draft)
+                    .setNegativeButton("Cerrar",null)
+                    .setPositiveButton("Añadir a descripción",(d,w)->description.append((description.length()>0?"\n\n":"")+draft)).show();
+            },error->{generate.setEnabled(true);generate.setText("GENERAR CON IA LOCAL");message(error);});
+        });
+        form.addView(generate);
+
         Button save = actionButton("GUARDAR BORRADOR");
         save.setOnClickListener(v -> {
             String name=title.getText().toString().trim();
@@ -576,7 +601,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){message("No se pudieron leer los borradores.");}
         LinearLayout status=card();
         status.addView(text("Conexiones sociales",18,TEXT,true));
-        status.addView(text("OAuth, publicación directa, estadísticas y agentes sociales: pendientes de integración. No hay cuentas conectadas.",13,MUTED,false));
+        status.addView(text("Agentes editoriales locales disponibles con servidor actualizado. OAuth, publicación directa y estadísticas pendientes. No hay cuentas conectadas.",13,MUTED,false));
         content.addView(status);
     }
 
@@ -679,7 +704,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.contains("/cloud/test") ? 180000 : 20000);
+                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout((path.contains("/cloud/test") || path.equals("/api/impact/generate")) ? 180000 : 20000);
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
