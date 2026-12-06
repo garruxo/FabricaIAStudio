@@ -6,6 +6,7 @@ import uuid
 import json
 import time
 import hashlib
+import ipaddress
 import shutil
 import requests
 from fastapi import BackgroundTasks
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 from celery import chain
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -25,7 +26,27 @@ from intelligence import router as intelligence_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
+SALIDA_DIR.mkdir(parents=True, exist_ok=True)
 MASTER_API_TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
+
+# Bootstrap seguro: si no se ha definido un secreto real, la centralita crea
+# uno persistente en el volumen de salida. No se imprime en los registros.
+if not MASTER_API_TOKEN or MASTER_API_TOKEN.upper().startswith("CAMBIA"):
+    master_token_file = SALIDA_DIR / ".master_admin_token"
+    try:
+        MASTER_API_TOKEN = master_token_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        MASTER_API_TOKEN = ""
+    if not MASTER_API_TOKEN:
+        MASTER_API_TOKEN = secrets.token_urlsafe(48)
+        master_token_file.write_text(MASTER_API_TOKEN + "\n", encoding="utf-8")
+        try:
+            master_token_file.chmod(0o600)
+        except OSError:
+            pass
+    os.environ["MASTER_API_TOKEN"] = MASTER_API_TOKEN
+# cluster.py se importa antes de este bootstrap; sincronizamos el secreto.
+cluster.TOKEN = MASTER_API_TOKEN
 
 app = FastAPI(
     title="MASTER STUDIO AI",
@@ -39,19 +60,431 @@ app.include_router(intelligence_router)
 
 class ShortRequest(BaseModel):
     tema: Annotated[str, Field(min_length=3, max_length=500)]
+    ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
+    ai_model: str = Field(default="", max_length=120)
 
 
-def require_master_token(authorization: str | None = Header(default=None)):
-    """Protege operaciones y datos de control con un token configurado por el usuario."""
+class DeviceTokenRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    ip_address: str = Field(min_length=3, max_length=64)
+    role: str = Field(default="worker", pattern="^(master|worker)$")
+
+
+class InstallModelsRequest(BaseModel):
+    models: list[str] = Field(min_length=1, max_length=10)
+
+
+class OllamaSetupRequest(BaseModel):
+    action: str = Field(pattern="^(install_ollama|start_ollama)$")
+
+
+class QueueControlRequest(BaseModel):
+    paused: bool
+
+
+class SelectModelRequest(BaseModel):
+    model: str = Field(min_length=3, max_length=80)
+
+
+class CloudAIConfigRequest(BaseModel):
+    provider: str = Field(default="openai_compatible", pattern="^(openai|anthropic|gemini|openai_compatible)$")
+    base_url: str = Field(default="", max_length=300)
+    model: str = Field(min_length=2, max_length=120)
+    api_key: str = Field(default="", max_length=500)
+    enabled: bool = True
+
+
+class CloudAIChatRequest(BaseModel):
+    task_id: str = Field(min_length=8, max_length=80)
+    node_id: str = Field(min_length=8, max_length=80)
+    model: str = Field(min_length=2, max_length=120)
+    system: str = Field(default="", max_length=4000)
+    prompt: str = Field(min_length=1, max_length=12000)
+    context: str = Field(default="", max_length=12000)
+
+
+def require_master_token(request: Request, authorization: str | None = Header(default=None)):
+    """Acepta el token maestro o un token individual emitido para un dispositivo."""
     if not MASTER_API_TOKEN:
         raise HTTPException(
             status_code=503,
             detail="Centralita sin configurar: define MASTER_API_TOKEN en el archivo .env y reinicia.",
         )
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, MASTER_API_TOKEN):
+        return True
+    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
+        return True
+    raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
+
+
+def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
+    """Solo el token maestro puede crear, consultar o revocar credenciales."""
+    if not MASTER_API_TOKEN:
+        raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
     expected = f"Bearer {MASTER_API_TOKEN}"
-    if not authorization or not secrets.compare_digest(authorization, expected):
-        raise HTTPException(status_code=401, detail="Token no válido o ausente.")
-    return True
+    if authorization and secrets.compare_digest(authorization, expected):
+        return True
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
+        return True
+    raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
+
+
+@app.get("/api/devices", dependencies=[Depends(require_admin_token)])
+def list_device_tokens():
+    with cluster.connect() as db:
+        rows = db.execute(
+            "SELECT id,name,ip_address,role,created_at,last_used,revoked_at FROM device_tokens ORDER BY created_at DESC"
+        ).fetchall()
+    return {"devices": [dict(row) for row in rows]}
+
+
+@app.post("/api/devices", status_code=201, dependencies=[Depends(require_admin_token)])
+def create_device_token(body: DeviceTokenRequest, request: Request):
+    try:
+        ip_value = str(ipaddress.ip_address(body.ip_address.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Introduce una dirección IPv4 o IPv6 válida.") from exc
+    device_id = str(uuid.uuid4())
+    raw_token = "MSAI_" + secrets.token_urlsafe(36)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now = time.time()
+    with cluster.connect() as db:
+        db.execute(
+            "INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role) VALUES(?,?,?,?,?,?)",
+            (device_id, body.name.strip(), ip_value, token_hash, now, body.role),
+        )
+        db.commit()
+    return {
+        "device_id": device_id,
+        "name": body.name.strip(),
+        "ip_address": ip_value,
+        "role": body.role,
+        "token": raw_token,
+        "created_at": now,
+        "message": "Copia este token ahora: solo se muestra durante la creación.",
+    }
+
+
+@app.delete("/api/devices/{device_id}", dependencies=[Depends(require_admin_token)])
+def revoke_device_token(device_id: str):
+    with cluster.connect() as db:
+        cur = db.execute(
+            "UPDATE device_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+            (time.time(), device_id),
+        )
+        db.commit()
+    if not cur.rowcount:
+        raise HTTPException(status_code=404, detail="Dispositivo no encontrado o ya revocado.")
+    return {"device_id": device_id, "revoked": True}
+
+
+@app.get("/api/session", dependencies=[Depends(require_master_token)])
+def current_session():
+    return {"role": "master", "permissions": ["production:read", "production:write", "nodes:manage", "devices:manage", "ai:manage", "marketing:approve"]}
+
+
+@app.get("/api/production/queue", dependencies=[Depends(require_master_token)])
+def production_queue_state():
+    with cluster.connect() as db:
+        row = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
+    return {"paused": bool(row and row["value"] == "true")}
+
+
+@app.put("/api/production/queue", dependencies=[Depends(require_master_token)])
+def control_production_queue(body: QueueControlRequest):
+    with cluster.connect() as db:
+        db.execute("UPDATE system_settings SET value=?,updated_at=? WHERE key='queue_paused'",
+                   ("true" if body.paused else "false", time.time()))
+        db.commit()
+    return {"paused": body.paused, "message": "Cola pausada." if body.paused else "Cola reanudada."}
+
+
+@app.post("/api/production/tasks/{task_id}/cancel", dependencies=[Depends(require_master_token)])
+def cancel_production_task(task_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if row["status"] != "queued":
+            raise HTTPException(409, "Solo se pueden cancelar tareas que todavía están en cola. Una tarea en ejecución no se interrumpe a la fuerza.")
+        db.execute("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=?",
+                   (time.time(), task_id))
+        db.commit()
+    return {"task_id": task_id, "status": "cancelled"}
+
+
+@app.post("/api/production/tasks/{task_id}/retry", dependencies=[Depends(require_master_token)])
+def retry_production_task(task_id: str):
+    with cluster.connect() as db:
+        row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if row["status"] != "failed":
+            raise HTTPException(409, "Solo se pueden reintentar tareas fallidas.")
+        db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
+                      attempts=0,result=NULL,error=NULL,updated_at=? WHERE id=?""",
+                   (time.time(), task_id))
+        db.commit()
+    return {"task_id": task_id, "status": "queued"}
+
+
+@app.get("/api/ai/nodes", dependencies=[Depends(require_master_token)])
+def list_node_ai():
+    with cluster.connect() as db:
+        rows = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
+    result = []
+    for row in rows:
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        result.append({
+            "node_id": node["id"], "name": node["name"], "role": node["role"],
+            "status": node["status"], "last_seen": node["last_seen"],
+            "ollama_available": benchmark.get("ollama_available", False),
+            "ollama_binary": benchmark.get("ollama_binary", False),
+            "installed_models": benchmark.get("installed_models", []),
+            "selected_model": benchmark.get("selected_model", ""),
+            "model_options": benchmark.get("model_options", []),
+            "recommended_model": benchmark.get("recommended_model", ""),
+            "disk_free_gb": benchmark.get("disk_free_gb", 0),
+        })
+    return {"nodes": result}
+
+
+@app.post("/api/ai/nodes/{node_id}/ollama", status_code=202, dependencies=[Depends(require_master_token)])
+def setup_node_ollama(node_id: str, body: OllamaSetupRequest):
+    with cluster.connect() as db:
+        node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not node:
+            raise HTTPException(404, "Nodo desconocido.")
+        if time.time() - node["last_seen"] > 90:
+            raise HTTPException(409, "El nodo está desconectado.")
+        metadata = json.loads(node["metadata"] or "{}")
+        benchmark = metadata.get("benchmark") or {}
+        if str(benchmark.get("os", "")).lower() in {"android", "termux"}:
+            raise HTTPException(422, "Este nodo Android no admite el instalador oficial de Ollama.")
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": body.action, "target_node_id": node_id, "_priority": 1,
+                   "title": "Preparar motor Ollama"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "action": body.action, "status": "queued"}
+
+
+@app.post("/api/ai/nodes/{node_id}/models", status_code=202, dependencies=[Depends(require_master_token)])
+def install_node_models(node_id: str, body: InstallModelsRequest):
+    selected = list(dict.fromkeys(body.models))
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Nodo desconocido.")
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        if time.time() - node["last_seen"] > 90:
+            raise HTTPException(409, "El nodo está desconectado.")
+        if not benchmark.get("ollama_available"):
+            raise HTTPException(409, "Ollama no está instalado o iniciado en este nodo.")
+        options = {item.get("name"): item for item in benchmark.get("model_options", [])}
+        unsupported = [model for model in selected if model not in options]
+        if unsupported:
+            raise HTTPException(422, "El hardware no admite: " + ", ".join(unsupported))
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": "install_models", "models": selected, "target_node_id": node_id,
+                   "_priority": 1, "title": "Descargar modelos de IA"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "models": selected, "status": "queued"}
+
+
+@app.post("/api/ai/nodes/{node_id}/select-model", status_code=202, dependencies=[Depends(require_master_token)])
+def select_node_model(node_id: str, body: SelectModelRequest):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Nodo desconocido.")
+        node = cluster._node(row)
+        benchmark = (node.get("metadata") or {}).get("benchmark") or {}
+        if body.model not in benchmark.get("installed_models", []):
+            raise HTTPException(422, "El modelo seleccionado no está instalado en ese nodo.")
+        task_id, now = str(uuid.uuid4()), time.time()
+        payload = {"action": "select_model", "model": body.model, "target_node_id": node_id,
+                   "_priority": 1, "title": "Seleccionar modelo IA"}
+        db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                      VALUES(?,?,?,'queued',?,?)""",
+                   (task_id, "node_setup", json.dumps(payload), now, now))
+        db.commit()
+    return {"task_id": task_id, "node_id": node_id, "model": body.model, "status": "queued"}
+
+
+def _cloud_ai_path() -> Path:
+    return SALIDA_DIR / ".cloud_ai.json"
+
+
+def _read_cloud_ai() -> dict:
+    try:
+        data = json.loads(_cloud_ai_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cloud_ai(data: dict) -> None:
+    target = _cloud_ai_path()
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _cloud_completion(config: dict, model: str, system: str, prompt: str, context: str = "") -> str:
+    """Adaptador seguro para OpenAI, Anthropic, Gemini y endpoints compatibles."""
+    if not config.get("enabled") or not config.get("api_key"):
+        raise HTTPException(503, "La IA en la nube no está configurada o está desactivada.")
+    if model != config.get("model"):
+        raise HTTPException(422, "El modelo solicitado no coincide con el modelo cloud autorizado en MASTER.")
+    provider = config.get("provider", "openai_compatible")
+    defaults = {
+        "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    }
+    base_url = str(config.get("base_url") or defaults.get(provider, "")).rstrip("/")
+    if not base_url.startswith("https://"):
+        raise HTTPException(422, "El proveedor cloud debe utilizar HTTPS.")
+    user_prompt = prompt + (("\n\nContexto:\n" + context) if context else "")
+    response = None
+    try:
+        if provider in {"openai", "openai_compatible"}:
+            response = requests.post(
+                base_url + "/chat/completions",
+                headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
+                json={"model": model, "stream": False,
+                      "messages": ([{"role": "system", "content": system}] if system else []) +
+                                  [{"role": "user", "content": user_prompt}]},
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            answer = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
+        elif provider == "anthropic":
+            response = requests.post(
+                base_url + "/v1/messages",
+                headers={"x-api-key": config["api_key"], "anthropic-version": "2023-06-01",
+                         "content-type": "application/json"},
+                json={"model": model, "max_tokens": 2048,
+                      **({"system": system} if system else {}),
+                      "messages": [{"role": "user", "content": user_prompt}]},
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            blocks = response.json().get("content", [])
+            answer = "\n".join(part.get("text", "") for part in blocks
+                               if isinstance(part, dict) and part.get("type") == "text")
+        elif provider == "gemini":
+            from urllib.parse import quote
+            gemini_body = {
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {"maxOutputTokens": 2048},
+            }
+            if system:
+                gemini_body["systemInstruction"] = {"parts": [{"text": system}]}
+            response = requests.post(
+                base_url + "/models/" + quote(model, safe="") + ":generateContent",
+                headers={"x-goog-api-key": config["api_key"], "content-type": "application/json"},
+                json=gemini_body,
+                timeout=(10, 180),
+            )
+            response.raise_for_status()
+            candidates = response.json().get("candidates", [])
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            answer = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        else:
+            raise HTTPException(422, "Proveedor cloud no reconocido.")
+    except HTTPException:
+        raise
+    except (requests.RequestException, ValueError, IndexError, AttributeError, KeyError) as exc:
+        status = getattr(response, "status_code", "sin respuesta")
+        detail = " ".join(str(exc).split())[:300]
+        if response is not None and response.status_code >= 400:
+            try:
+                payload = response.json()
+                detail = str(payload.get("error", {}).get("message") or payload.get("message") or detail)[:300]
+            except (ValueError, AttributeError):
+                detail = detail or "Error HTTP del proveedor."
+        raise HTTPException(502, f"El proveedor {provider} falló (HTTP {status}): {detail}") from exc
+    if not isinstance(answer, str) or not answer.strip():
+        raise HTTPException(502, "El proveedor cloud devolvió una respuesta vacía.")
+    return answer.strip()
+
+
+@app.get("/api/ai/cloud", dependencies=[Depends(require_master_token)])
+def get_cloud_ai_config():
+    config = _read_cloud_ai()
+    provider = config.get("provider", "openai_compatible")
+    keys = config.get("api_keys", {}) if isinstance(config.get("api_keys", {}), dict) else {}
+    return {"enabled": bool(config.get("enabled")), "provider": provider,
+            "base_url": config.get("base_url", ""), "model": config.get("model", ""),
+            "api_key_configured": bool(config.get("api_key") or keys.get(provider))}
+
+
+@app.put("/api/ai/cloud", dependencies=[Depends(require_master_token)])
+def save_cloud_ai_config(body: CloudAIConfigRequest):
+    provider = body.provider
+    defaults = {
+        "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    }
+    base_url = body.base_url.strip().rstrip("/") or defaults.get(provider, "")
+    if not base_url.startswith("https://") or any(ch in base_url for ch in "\\r\\n"):
+        raise HTTPException(422, "El proveedor cloud debe utilizar una URL HTTPS.")
+    if provider == "openai_compatible" and not body.base_url.strip():
+        raise HTTPException(422, "Introduce la URL base HTTPS del proveedor compatible.")
+    previous = _read_cloud_ai()
+    keys = previous.get("api_keys", {}) if isinstance(previous.get("api_keys", {}), dict) else {}
+    previous_provider = previous.get("provider", "openai_compatible")
+    if previous.get("api_key"):
+        keys.setdefault(previous_provider, previous["api_key"])
+    key = body.api_key.strip() or keys.get(provider, "")
+    if body.enabled and not key:
+        raise HTTPException(422, "Introduce la clave API para el proveedor seleccionado.")
+    if key:
+        keys[provider] = key
+    config = {"provider": provider, "enabled": body.enabled, "base_url": base_url,
+              "model": body.model.strip(), "api_key": key, "api_keys": keys}
+    _save_cloud_ai(config)
+    return {"saved": True, "enabled": body.enabled, "provider": provider,
+            "base_url": base_url, "model": body.model.strip(), "api_key_configured": bool(key)}
+
+
+@app.post("/api/ai/cloud/test", dependencies=[Depends(require_master_token)])
+def test_cloud_ai_config():
+    config = _read_cloud_ai()
+    answer = _cloud_completion(config, config.get("model", ""), "Responde de forma breve.",
+                               "Devuelve únicamente: conexión correcta.")
+    return {"ok": True, "model": config.get("model"), "response": answer[:200]}
+
+
+@app.post("/api/ai/chat", dependencies=[Depends(cluster.auth)])
+def cloud_ai_chat(body: CloudAIChatRequest):
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM tasks WHERE id=?", (body.task_id,)).fetchone()
+    if not row or row["assigned_node"] != body.node_id or row["status"] != "running":
+        raise HTTPException(403, "La solicitud cloud no corresponde a una tarea activa de este nodo.")
+    payload = json.loads(row["payload"] or "{}")
+    if payload.get("ai_provider") != "cloud":
+        raise HTTPException(403, "Esta tarea no está autorizada para utilizar IA cloud.")
+    config = _read_cloud_ai()
+    requested_model = payload.get("ai_model") or config.get("model", "")
+    if body.model != requested_model:
+        raise HTTPException(403, "El modelo cloud no coincide con la autorización de la tarea.")
+    answer = _cloud_completion(config, body.model, body.system, body.prompt, body.context)
+    return {"output": answer, "model": body.model, "provider": "cloud"}
 
 
 @app.get("/", include_in_schema=False)
@@ -239,7 +672,7 @@ def _download_pexels_background(query: str, workflow_id: str) -> str:
     return _store_master_file(target, workflow_id)
 
 
-def run_distributed_short(workflow_id: str, topic: str):
+def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = ""):
     try:
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
         script_task = cluster.create_department_task(WorkTaskSubmission(
@@ -248,7 +681,7 @@ def run_distributed_short(workflow_id: str, topic: str):
                           f"sobre: {topic}. Devuelve SOLO un JSON válido con las claves "
                           "titulo, locucion y busqueda_video. Sin markdown."),
             context="La locución debe ser breve, natural y apta para público general.",
-            priority=2))
+            priority=2, ai_provider=ai_provider, ai_model=ai_model))
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
         script_result = _workflow_task(script_task["task_id"])
         from utils import parse_script
@@ -299,13 +732,19 @@ def run_distributed_short(workflow_id: str, topic: str):
 @app.post("/crear-short-distribuido", status_code=202,
           dependencies=[Depends(require_master_token)])
 def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks):
+    if request.ai_provider == "cloud":
+        cloud = _read_cloud_ai()
+        if not cloud.get("enabled") or not cloud.get("api_key"):
+            raise HTTPException(409, "Configura y activa primero la IA cloud en MASTER.")
+        if request.ai_model != cloud.get("model"):
+            raise HTTPException(422, "El modelo cloud no coincide con la configuración de MASTER.")
     workflow_id, now = str(uuid.uuid4()), time.time()
     with cluster.connect() as db:
         db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at)
                       VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
                    (workflow_id, request.tema.strip(), now, now))
         db.commit()
-    background.add_task(run_distributed_short, workflow_id, request.tema.strip())
+    background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model)
     return {"job_id": workflow_id, "workflow_id": workflow_id,
             "estado": "EN_COLA", "modo": "distribuido"}
 

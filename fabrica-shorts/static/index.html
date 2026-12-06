@@ -13,7 +13,7 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">M</span><span>MASTER <b>STUDIO AI</b><small>CENTRALITA DE PRODUCCIÓN</small></span></a>
-    <div class="top-actions"><a class="button secondary" href="/network">Mapa de nodos</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
+    <div class="top-actions"><a class="button secondary" href="#device-management">Dispositivos y tokens</a><a class="button secondary" href="/network">Mapa de nodos</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
   </header>
   <main class="shell">
     <section class="hero">
@@ -43,24 +43,61 @@
         <button class="module tool-shortcut" data-dept="rnd"><span class="module-icon">✦</span><h3>Laboratorio I + D</h3><p>Pruebas, mejoras y automatización.</p></button>
       </section>
       <section class="section-head"><div><p class="eyebrow">FACTORY INTELLIGENCE</p><h2>Inteligencia de distribución</h2><p class="muted-copy">La fábrica compara capacidades, carga y herramientas para recomendar el mejor nodo en cada tarea.</p></div></section><section id="factory-intelligence" class="module-grid"><article class="module"><h3>IA de fábrica</h3><p>Esperando conexión para analizar el ecosistema.</p></article></section>
-      <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
+      <section class="section-head"><div><p class="eyebrow">AI CONTROL CENTER</p><h2>Modelos de inteligencia artificial</h2><p class="muted-copy">Instala uno o varios modelos locales en los nodos compatibles y elige cuál utilizará cada equipo. Las descargas se ejecutan en el nodo seleccionado, no en el servidor central.</p></div><button id="refresh-ai" class="button secondary" type="button">Actualizar IA</button></section>
+       <section class="panel ai-management">
+         <label for="ai-node">Equipo donde gestionar modelos locales</label><select id="ai-node"><option value="">Cargando nodos…</option></select>
+         <div id="ai-node-status" class="form-note">Selecciona un nodo conectado que tenga Ollama instalado.</div>
+         <div id="ai-model-options" class="ai-model-options"><p class="empty">Esperando información de los nodos.</p></div>
+         <button id="setup-ollama" class="button secondary" type="button">Instalar / iniciar Ollama en este nodo</button>
+         <button id="download-ai-models" class="button" type="button">Descargar modelos seleccionados</button>
+         <label for="ai-active-model">Modelo activo en el nodo</label><select id="ai-active-model"><option value="">No hay modelos instalados</option></select>
+         <button id="activate-ai-model" class="button secondary" type="button">Establecer modelo activo</button>
+         <div id="ai-model-feedback" class="form-note" role="status"></div>
+       </section>
+       <section class="section-head"><div><p class="eyebrow">CLOUD AI GATEWAY</p><h2>Inteligencia artificial en la nube</h2><p class="muted-copy">Conecta directamente OpenAI, Anthropic Claude o Google Gemini; también admite servicios compatibles con OpenAI. La clave se guarda únicamente en MASTER y nunca se envía a los nodos.</p></div></section>
+       <section class="panel cloud-ai-panel">
+         <form id="cloud-ai-form">
+           <label for="cloud-provider">Proveedor de IA</label><select id="cloud-provider"><option value="openai">OpenAI · GPT</option><option value="anthropic">Anthropic · Claude</option><option value="gemini">Google · Gemini</option><option value="openai_compatible">Otro proveedor compatible con OpenAI</option></select>
+           <label for="cloud-base-url">URL base HTTPS <span class="muted-copy">(automática salvo proveedor compatible)</span></label><input id="cloud-base-url" type="url" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1" required>
+           <label for="cloud-model">Identificador exacto del modelo</label><input id="cloud-model" maxlength="120" placeholder="Ej. gpt-4.1-mini / claude-sonnet / gemini-2.5-flash" required>
+           <label for="cloud-api-key">Clave API del proveedor</label><input id="cloud-api-key" type="password" autocomplete="new-password" placeholder="Pega la clave API (se conserva si lo dejas vacío)">
+           <label class="inline-check"><input id="cloud-enabled" type="checkbox"> Activar IA cloud para tareas autorizadas</label>
+           <div class="cloud-actions"><button class="button" type="submit">Guardar configuración cloud</button><button id="cloud-test" class="button secondary" type="button">Probar conexión</button></div>
+           <p id="cloud-ai-feedback" class="form-note" role="status"></p>
+         </form>
+       </section>
+       <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
       <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
+      <section id="device-management" class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
+      <section class="panel device-panel">
+        <form id="device-form" class="device-form">
+          <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
+          <label for="device-ip">IP local del dispositivo</label><input id="device-ip" maxlength="64" placeholder="Ej. 192.168.1.35" required>
+          <label for="device-role">Rol del dispositivo</label><select id="device-role"><option value="worker">Colaborador / Worker</option><option value="master">MASTER · Control total</option></select>
+          <button class="button" type="submit">＋ Crear token para este dispositivo</button>
+        </form>
+        <p class="form-note">En el móvil puedes consultar la IP en los detalles de la red Wi-Fi. El token es la credencial real; la IP queda registrada como referencia y puede cambiar si el router reasigna direcciones.</p>
+        <div id="new-device-token" class="hidden"></div>
+        <div id="device-list" class="device-list"><p class="empty">No se han cargado los dispositivos.</p></div>
+      </section>
       <section class="section-head"><div><p class="eyebrow">ORDEN DE TRABAJO</p><h2>Crear tarea especializada</h2></div></section>
       <section class="panel task-panel"><form id="task-form" class="task-form">
         <label for="department">Departamento</label><select id="department"><option value="script">Guion</option><option value="audio">Audio</option><option value="marketing">Marketing</option><option value="development">Desarrollo</option><option value="rnd">I + D</option><option value="organization">Organización</option></select>
         <label for="task-title">Nombre de la tarea</label><input id="task-title" maxlength="160" placeholder="Ej.: Crear una campaña para el próximo vídeo" required>
         <label for="instructions">Instrucciones</label><textarea id="instructions" minlength="3" maxlength="12000" placeholder="Describe qué debe hacer el departamento…" required></textarea>
         <label for="context">Contexto o material adicional (opcional)</label><textarea id="context" maxlength="12000" placeholder="Público, referencias, requisitos, enlaces…"></textarea>
-        <label for="priority">Prioridad</label><select id="priority"><option value="1">Urgente</option><option value="3">Alta</option><option value="5" selected>Normal</option><option value="8">Baja</option></select>
+        <label for="task-ai-provider">Motor de IA para esta tarea</label><select id="task-ai-provider"><option value="local">IA local (Ollama en el nodo)</option><option value="cloud">IA cloud (proveedor configurado en MASTER)</option></select>
+         <label for="priority">Prioridad</label><select id="priority"><option value="1">Urgente</option><option value="3">Alta</option><option value="5" selected>Normal</option><option value="8">Baja</option></select>
         <p class="form-note">La tarea entra en la cola y se asigna automáticamente a un nodo disponible con ese departamento. Guion, marketing, desarrollo, I + D y organización usan Ollama en el nodo trabajador; audio necesita un Senior.</p>
         <button class="button" type="submit">Crear y enviar tarea</button></form></section>
       <section class="section-head"><div><p class="eyebrow">COLA DISTRIBUIDA</p><h2>Tareas de los departamentos</h2></div><button id="load-tasks" class="button secondary" type="button">Actualizar tareas</button></section>
+      <section class="panel queue-control"><div><strong>Control de la fábrica</strong><p id="queue-state" class="form-note">Consultando estado de la cola…</p></div><div class="cloud-actions"><button id="pause-queue" class="button secondary" type="button">Pausar nuevas tareas</button><button id="resume-queue" class="button" type="button">Reanudar producción</button></div></section>
       <section id="department-tasks" class="jobs panel"><p class="empty">Todavía no hay tareas.</p></section>
 
       <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
       <section class="panel create-panel">
         <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>La central reparte guion, voz, recursos y render entre los nodos compatibles. El Packard Bell coordina y reúne el MP4 final.</p></div>
-        <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
+        <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><label for="short-ai-provider">IA para el guion</label><select id="short-ai-provider"><option value="local">IA local en un nodo</option><option value="cloud">IA cloud configurada en MASTER</option></select><button class="button" type="submit">Enviar a producción</button></form>
       </section>
       <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
       <section id="jobs" class="jobs panel"><p class="empty">Todavía no hay trabajos en esta sesión.</p></section>

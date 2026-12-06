@@ -6,6 +6,7 @@ central autenticada. SQLite conserva el estado de coordinación en SALIDA_DIR.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -40,12 +41,53 @@ JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "developmen
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
-def auth(authorization: str | None = Header(default=None)):
+def device_token_valid(raw_token: str, client_ip: str | None = None, required_role: str | None = None) -> bool:
+    if not raw_token:
+        return False
+    digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id,ip_address,token_hash,role FROM device_tokens WHERE revoked_at IS NULL"
+        ).fetchall()
+    for row in rows:
+        if not secrets.compare_digest(digest, row["token_hash"]):
+            continue
+        if required_role and row["role"] != required_role:
+            return False
+        if client_ip:
+            try:
+                presented_ip = ipaddress.ip_address(client_ip)
+                saved_ip = ipaddress.ip_address(row["ip_address"])
+                if presented_ip != saved_ip:
+                    return False
+            except ValueError:
+                return False
+        return True
+    return False
+
+
+def auth(request: Request, authorization: str | None = Header(default=None)):
     if not TOKEN:
         raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
-    if not authorization or not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
-        raise HTTPException(401, "Token de nodo no válido.")
-    return True
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, TOKEN):
+        return True
+    if supplied and device_token_valid(supplied, request.client.host if request and request.client else None):
+        return True
+    raise HTTPException(401, "Token de dispositivo no válido o revocado.")
+
+
+def auth_master(request: Request, authorization: str | None = Header(default=None)):
+    if not TOKEN:
+        raise HTTPException(503, "Configura el token maestro en el servidor.")
+    supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+    if supplied and secrets.compare_digest(supplied, TOKEN):
+        return True
+    if supplied and device_token_valid(
+        supplied, request.client.host if request and request.client else None, required_role="master"
+    ):
+        return True
+    raise HTTPException(403, "Esta operación requiere un dispositivo con rol MASTER.")
 
 
 def connect() -> sqlite3.Connection:
@@ -53,6 +95,14 @@ def connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB, timeout=15)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, ip_address TEXT NOT NULL,
+        token_hash TEXT NOT NULL, created_at REAL NOT NULL,
+        last_used REAL, revoked_at REAL, role TEXT NOT NULL DEFAULT 'worker'
+    )""")
+    token_columns = {row["name"] for row in db.execute("PRAGMA table_info(device_tokens)").fetchall()}
+    if "role" not in token_columns:
+        db.execute("ALTER TABLE device_tokens ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
     db.execute("""CREATE TABLE IF NOT EXISTS nodes (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
         capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
@@ -69,6 +119,11 @@ def connect() -> sqlite3.Connection:
         updated_at REAL NOT NULL, lease_until REAL, attempts INTEGER NOT NULL DEFAULT 0,
         result TEXT, error TEXT
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL
+    )""")
+    db.execute("INSERT OR IGNORE INTO system_settings(key,value,updated_at) VALUES('queue_paused','false',?)",
+               (time.time(),))
     db.execute("""CREATE TABLE IF NOT EXISTS files (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
         size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at REAL NOT NULL,
@@ -116,7 +171,7 @@ def _node(row: sqlite3.Row) -> dict[str, Any]:
             "metadata": json.loads(row["metadata"])}
 
 
-@router.get("/status", dependencies=[Depends(auth)])
+@router.get("/status", dependencies=[Depends(auth_master)])
 def cluster_status():
     with connect() as db:
         nodes = db.execute("SELECT * FROM nodes ORDER BY role,name").fetchall()
@@ -172,7 +227,7 @@ def heartbeat(node_id: str, body: Heartbeat):
     return {"ok": True}
 
 
-@router.post("/tasks", status_code=202, dependencies=[Depends(auth)])
+@router.post("/tasks", status_code=202, dependencies=[Depends(auth_master)])
 def submit_task(body: TaskSubmission):
     kind = body.kind.lower()
     if kind not in SENIOR_TASKS:
@@ -197,6 +252,9 @@ def claim_task(node_id: str):
             raise HTTPException(404, "Nodo desconocido.")
         if now - node["last_seen"] > 90:
             raise HTTPException(409, "Nodo sin heartbeat reciente.")
+        queue_state = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
+        if queue_state and queue_state["value"] == "true":
+            return {"task": None, "paused": True}
         # Recupera tareas cuyo lease expiró tras una desconexión y libera
         # los contadores de carga de los nodos que las habían reclamado.
         expired = db.execute(
@@ -238,7 +296,9 @@ def claim_task(node_id: str):
             "SELECT * FROM nodes WHERE status!='offline' AND last_seen>?",
             (now - 90,),
         ).fetchall()
-        def routing_score(candidate_node, kind: str) -> float:
+        def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:
+            if kind == "node_setup":
+                return 1000.0 if task_payload and task_payload.get("target_node_id") == candidate_node["id"] else -1
             role = candidate_node["role"]
             node_caps = set(json.loads(candidate_node["capabilities"]))
             if role == "junior" and kind not in JUNIOR_TASKS:
@@ -259,6 +319,14 @@ def claim_task(node_id: str):
                              "development": "ollama", "rnd": "ollama",
                              "organization": "ollama", "audio": "edge-tts", "assets": "pexels",
                              "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
+            if task_payload and task_payload.get("ai_provider") == "cloud" and kind in {
+                "text", "script", "marketing", "development", "rnd", "organization"
+            }:
+                required_tool = None
+            if required_tool == "ollama" and not hw.get("ollama_available", False):
+                # No asignar IA local a un nodo que solo tenga el binario instalado
+                # pero cuyo servicio Ollama no esté respondiendo.
+                return -1
             if hw and required_tool and required_tool not in tools:
                 return -1
             score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
@@ -282,12 +350,16 @@ def claim_task(node_id: str):
                 ranked = [(1000.0 if other["id"] == task_payload.get("target_node_id") else -1,
                            other["id"]) for other in live_nodes]
             else:
-                ranked = [(routing_score(other, kind), other["id"]) for other in live_nodes]
-            ranked = [(score, node_id) for score, node_id in ranked if score >= 0]
-            if ranked:
-                ranked.sort(key=lambda item: (-item[0], item[1]))
-                if ranked[0][1] != node_id:
-                    continue
+                ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in live_nodes]
+            ranked = [(score, candidate_id) for score, candidate_id in ranked if score >= 0]
+            # Si ningún nodo vivo cumple los requisitos (por ejemplo, Ollama
+            # no está respondiendo), la tarea debe quedarse en cola. Antes,
+            # una lista vacía saltaba la comprobación y permitía reclamarla.
+            if not ranked:
+                continue
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+            if ranked[0][1] != node_id:
+                continue
             chosen = candidate
             break
         if not chosen:
@@ -403,9 +475,11 @@ class WorkTaskSubmission(BaseModel):
     instructions: str = Field(min_length=3, max_length=12000)
     context: str = Field(default="", max_length=12000)
     priority: int = Field(default=5, ge=1, le=10)
+    ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
+    ai_model: str = Field(default="", max_length=120)
 
 
-@router.get("/departments", dependencies=[Depends(auth)])
+@router.get("/departments", dependencies=[Depends(auth_master)])
 def list_departments():
     with connect() as db:
         nodes = db.execute("SELECT * FROM nodes ORDER BY name").fetchall()
@@ -419,7 +493,7 @@ def list_departments():
     }
 
 
-@router.put("/nodes/{node_id}/departments", dependencies=[Depends(auth)])
+@router.put("/nodes/{node_id}/departments", dependencies=[Depends(auth_master)])
 def assign_departments(node_id: str, body: DepartmentAssignment):
     selected = sorted(set(body.departments))
     unknown = set(selected) - set(DEPARTMENTS)
@@ -438,15 +512,29 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
     return {"node_id": node_id, "departments": selected, "assigned": True}
 
 
-@router.post("/work/tasks", status_code=202, dependencies=[Depends(auth)])
+@router.post("/work/tasks", status_code=202, dependencies=[Depends(auth_master)])
 def create_department_task(body: WorkTaskSubmission):
     if body.department not in DEPARTMENTS:
         raise HTTPException(422, "Departamento no reconocido.")
+    if body.ai_provider == "cloud" and body.department not in {"script", "marketing", "development", "rnd", "organization"}:
+        raise HTTPException(422, "La selección de IA cloud solo se aplica a departamentos de texto; audio y render usan sus motores específicos.")
+    if body.ai_provider == "cloud":
+        if not body.ai_model.strip():
+            raise HTTPException(422, "Selecciona un modelo cloud configurado en MASTER.")
+        try:
+            cloud_config = json.loads((ROOT / ".cloud_ai.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cloud_config = {}
+        if not cloud_config.get("enabled") or not cloud_config.get("api_key"):
+            raise HTTPException(409, "La IA cloud no está configurada o activada en MASTER.")
+        if body.ai_model != cloud_config.get("model"):
+            raise HTTPException(422, "El modelo solicitado no coincide con la configuración cloud de MASTER.")
     kind = "audio" if body.department == "audio" else next(iter(DEPARTMENTS[body.department]["tasks"]))
     task_id, now = str(uuid.uuid4()), time.time()
     payload = {"title": body.title, "instructions": body.instructions,
                "context": body.context, "_priority": body.priority,
-               "department": body.department}
+               "department": body.department, "ai_provider": body.ai_provider,
+               "ai_model": body.ai_model}
     with connect() as db:
         db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
                       VALUES(?,?,?,'queued',?,?)""",
@@ -455,7 +543,7 @@ def create_department_task(body: WorkTaskSubmission):
     return {"task_id": task_id, "status": "queued", "department": body.department, "kind": kind}
 
 
-@router.get("/work/tasks", dependencies=[Depends(auth)])
+@router.get("/work/tasks", dependencies=[Depends(auth_master)])
 def list_department_tasks(limit: int = 50):
     limit = max(1, min(limit, 100))
     with connect() as db:

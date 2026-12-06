@@ -1,111 +1,60 @@
-# Instalación en Packard Bell con Kali Linux
+# Instalación de MASTER STUDIO AI en Kali Linux
 
-Esta instalación usa el portátil como **servidor central ligero**: API, panel web, Redis privado y coordinación. Los nodos conectados realizan las tareas de IA, audio, descarga de recursos, montaje y render. No hace falta instalar Ollama en el Packard Bell.
+## 1. Aplicación principal (no necesita Docker)
 
-## 1. Requisitos
-
-- Kali Linux actualizado.
-- Docker Engine y el complemento Docker Compose.
-- Conexión Wi-Fi/LAN.
-- Al menos 8 GB de RAM y espacio libre para el proyecto y los vídeos recibidos.
-
-## 2. Instalar Docker si aún no está instalado
-
-En una terminal:
+La aplicación de escritorio se inicia de forma independiente. Para instalarla:
 
 ```bash
 sudo apt update
-sudo apt install -y docker.io docker-compose-plugin git curl openssl
-sudo systemctl enable --now docker
-sudo usermod -aG docker "$USER"
-```
-
-Cierra la sesión de Kali y vuelve a entrar para aplicar el grupo Docker. Comprueba:
-
-```bash
-docker --version
-docker compose version
-docker info
-```
-
-Si ya tienes el repositorio descargado, actualízalo y cambia a la rama del PR (los cambios aún no están en `main`):
-
-```bash
-cd ~/FabricaIAStudio
-git fetch origin
-git checkout feature/distributed-factory-nodes
-git pull origin feature/distributed-factory-nodes
-cd fabrica-shorts
-```
-
-Si todavía no tienes el repositorio:
-
-```bash
+sudo apt install -y git python3 python3-tk
 cd ~
-git clone https://github.com/garruxo/FabricaIAStudio.git
-cd FabricaIAStudio
-git checkout feature/distributed-factory-nodes
-cd fabrica-shorts
-```
-
-## 3. Preparar el servidor
-
-```bash
-cp .env.example .env
-openssl rand -hex 32
-```
-
-Copia el token generado y colócalo en `MASTER_API_TOKEN=` dentro de `.env`. Deja `PEXELS_API_KEY=` vacío en el servidor central si quieres: la clave se configura en el nodo Senior que descargará los clips. Ollama y los modelos no son necesarios en el Packard Bell.
-
-## 4. Crear el icono de acceso directo
-
-```bash
+git clone -b feature/master-studio-desktop-independent https://github.com/garruxo/FabricaIAStudio.git
+cd ~/FabricaIAStudio/fabrica-shorts
 bash scripts/install-kali.sh
 ```
 
-El acceso se llamará **MASTER STUDIO AI** en el menú de aplicaciones de Kali. Puedes añadirlo al escritorio o a favoritos. Al abrirlo:
-- Arranca Docker y los servicios de la centralita.
-- Espera a que responda la API.
-- Abre automáticamente el panel de la fábrica en el navegador.
+El instalador antiguo `install-kali.sh` ahora instala el mismo acceso directo del escritorio y ya no lo sustituye por un acceso directo que abre únicamente la web de Shorts. Si ya tenías un icono anterior, vuelve a ejecutar el instalador para actualizarlo.
 
-Para apagar el servidor:
+Después abre **MASTER STUDIO AI** desde el menú de aplicaciones o desde el escritorio. También puedes probarla directamente con:
 
 ```bash
-bash scripts/stop-factory.sh
+python3 desktop_app.py
 ```
 
-## 5. Primera entrada
+No instala ni inicia Docker, Redis, Ollama o el servidor al abrir la aplicación. Proyectos y tareas preparadas se guardan en `~/.local/share/master-studio-ai/studio.db`.
 
-En el navegador local abre `http://127.0.0.1:8080/` e introduce el mismo `MASTER_API_TOKEN` guardado en `.env`. Desde otro equipo de la misma Wi-Fi utiliza la IP LAN del Packard Bell:
+## 2. Activar el servidor cuando lo necesites
 
-```bash
-hostname -I
-```
+El servidor solo es necesario para conectar móviles y nodos por Wi-Fi y para usar la cola de producción distribuida.
 
-Ejemplo de dirección: `http://192.168.1.50:8080/` (usa la IP real que muestre tu Kali).
+1. Instala Docker Engine y Docker Compose si todavía no están instalados.
+2. En la carpeta `fabrica-shorts`, prepara el archivo `.env` siguiendo `INSTALL_KALI.md` o las variables de `.env.example`. Si no existe, la aplicación genera un token privado al pulsar Iniciar servidor.
+3. Abre MASTER STUDIO AI.
+4. Entra en **Centro de control** y pulsa **Iniciar servidor**.
 
-- Fábrica: `http://IP_DEL_PACKARD_BELL:8080/`
-- Mapa de nodos: `http://IP_DEL_PACKARD_BELL:8080/network`
-- Aplicación para registrar/preparar un nodo: `http://IP_DEL_PACKARD_BELL:8080/node`
+Para detenerlo, pulsa **Detener servidor**. La aplicación de escritorio seguirá abierta.
 
-No abras Redis 6379 al Wi-Fi ni al router. Solo la API 8080 debe estar accesible dentro de tu LAN privada. No publiques el servidor directamente en Internet.
+## 3. Ollama
 
-## 6. Ollama es opcional
+Ollama es opcional y no se instala en el Packard Bell como requisito de la centralita. Instálalo en los nodos que tengan recursos suficientes y que vayan a ejecutar modelos locales.
 
-No instales Ollama en el Packard Bell para esta arquitectura. Instálalo en los nodos que tengan RAM/CPU suficientes y solo cuando quieras usar IA local. La app Nodo puede detectar el equipo y ofrecer instalar Ollama y un modelo compatible, con confirmación. Un nodo sin Ollama puede encargarse de funciones que no dependan de un modelo local si dispone de las herramientas correspondientes.
+## 4. Funciones sin servidor
 
-## 7. Comprobaciones y diagnóstico
+- Abrir y utilizar la interfaz principal.
+- Consultar los departamentos disponibles.
+- Crear proyectos locales.
+- Preparar y guardar tareas localmente.
+- Consultar las tareas guardadas.
 
-```bash
-docker compose ps
-docker compose logs -f maestro
-curl http://127.0.0.1:8080/health
-```
+Las tareas locales no se envían automáticamente a los nodos. Para la producción distribuida hay que activar el backend.
 
-Si el icono no abre el panel, arranca manualmente desde la carpeta `fabrica-shorts`:
+## 5. Funciones con servidor
 
-```bash
-docker compose up -d --build
-```
+- Conexión con nodos de la LAN.
+- Panel web de red en `http://127.0.0.1:8080/network`.
+- API y cola distribuida.
+- Comunicación con la aplicación móvil.
 
-La instalación crea el acceso directo; no configura por sí sola el agente de los otros dispositivos. Cada nodo debe tener su propio `node_agent.py` y un `NODE_ID` registrado en la central.
+Mantén el servidor dentro de una LAN privada. No publiques los puertos de la API o Redis directamente en Internet.
+
+Consulta también [DESKTOP_KALI.md](./DESKTOP_KALI.md).

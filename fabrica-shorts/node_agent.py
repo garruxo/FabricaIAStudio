@@ -50,12 +50,13 @@ def api(method: str, path: str, **kwargs):
 
 
 def selected_model() -> str:
-    if os.getenv("OLLAMA_MODEL"):
-        return os.environ["OLLAMA_MODEL"]
     try:
-        return json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8")).get("model", "")
+        configured = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8")).get("model", "")
+        if configured:
+            return configured
     except (OSError, ValueError, AttributeError):
-        return ""
+        pass
+    return os.getenv("OLLAMA_MODEL", "").strip()
 
 
 def discover_ai(ram_available_mb: int, disk_free_gb: float, vram_mb: int, cpu_cores: int,
@@ -264,26 +265,62 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
             raise RuntimeError("Este sistema no dispone de un instalador automático de Ollama compatible. En Android se necesita un runtime local compatible diferente.")
         return {"action": action, "installed": bool(shutil.which("ollama")),
                 "profile": hardware_benchmark(), "processed_by": NAME}
-    if action == "install_model":
-        model = str(payload.get("model", ""))
+    if action in {"install_model", "install_models"}:
+        requested = ([str(payload.get("model", ""))] if action == "install_model"
+                     else [str(value) for value in payload.get("models", [])])
+        requested = list(dict.fromkeys(value for value in requested if value))
+        if not requested or len(requested) > 10:
+            raise ValueError("Selecciona entre 1 y 10 modelos.")
         allowed_models = {item["name"] for item in MODEL_CATALOG}
-        if model not in allowed_models:
-            raise ValueError("Modelo fuera del catálogo permitido.")
+        if not set(requested).issubset(allowed_models):
+            raise ValueError("Uno o varios modelos están fuera del catálogo permitido.")
         profile = hardware_benchmark()
-        if model not in {item["name"] for item in profile["model_options"]}:
-            raise RuntimeError("Este modelo supera la memoria o el espacio libre detectado en el dispositivo.")
+        options = {item["name"]: item for item in profile["model_options"]}
+        unsuitable = [model for model in requested if model not in options]
+        if unsuitable:
+            raise RuntimeError("El hardware no admite estos modelos: " + ", ".join(unsuitable))
         if not profile["ollama_available"]:
-            raise RuntimeError("Ollama no está instalado o no está iniciado. Instala el motor Ollama para este sistema y vuelve a analizar.")
+            raise RuntimeError("Ollama no está instalado o no está iniciado. Instala el motor Ollama para este nodo y vuelve a analizar.")
+        installed = set(profile["installed_models"])
+        additional_gb = sum(options[model]["disk_gb"] * 1.25 for model in requested if model not in installed)
+        if additional_gb > max(0, profile["disk_free_gb"] - 1.0):
+            raise RuntimeError(f"Espacio insuficiente para descargar todos los modelos. Necesitas aproximadamente {additional_gb:.1f} GB y debes conservar 1 GB libre.")
         ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        downloaded = []
+        for model in requested:
+            if model in installed:
+                downloaded.append(model)
+                continue
+            try:
+                response = requests.post(ollama_url + "/api/pull",
+                                         json={"name": model, "stream": False}, timeout=3600)
+                response.raise_for_status()
+            except requests.RequestException as exc:
+                raise RuntimeError(f"Falló la descarga de {model}: {exc}") from exc
+            downloaded.append(model)
         try:
-            response = requests.post(ollama_url + "/api/pull",
-                                     json={"name": model, "stream": False}, timeout=3600)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise RuntimeError(f"No se pudo descargar el modelo desde Ollama: {exc}") from exc
-        AI_CONFIG_FILE.write_text(json.dumps({"model": model}, ensure_ascii=False), encoding="utf-8")
-        return {"action": action, "model": model, "installed": True,
-                "profile": hardware_benchmark(), "processed_by": NAME}
+            config = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            config = {}
+        config["models"] = sorted(installed.union(downloaded))
+        if not config.get("model") or config["model"] not in config["models"]:
+            config["model"] = downloaded[0]
+        AI_CONFIG_FILE.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"action": action, "models": downloaded, "installed_models": config["models"],
+                "selected_model": config["model"], "profile": hardware_benchmark(), "processed_by": NAME}
+    if action == "select_model":
+        model = str(payload.get("model", ""))
+        installed = set(hardware_benchmark()["installed_models"])
+        if model not in installed:
+            raise ValueError("Solo puedes seleccionar un modelo que ya esté instalado.")
+        try:
+            config = json.loads(AI_CONFIG_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            config = {}
+        config["model"] = model
+        config["models"] = sorted(installed)
+        AI_CONFIG_FILE.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"action": action, "model": model, "selected": True, "processed_by": NAME}
     if action == "install_audio":
         result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "edge-tts"],
                                 capture_output=True, text=True, timeout=900, check=False)
@@ -344,6 +381,22 @@ def execute(task: dict) -> dict:
             "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
+        provider = payload.get("ai_provider", "local")
+        if provider == "cloud":
+            cloud_model = str(payload.get("ai_model", "")).strip()
+            if not cloud_model:
+                raise ValueError("La tarea cloud no tiene un modelo autorizado por MASTER.")
+            cloud_result = api("POST", "/api/ai/chat", json={
+                "task_id": task["task_id"], "node_id": NODE_ID, "model": cloud_model,
+                "system": system, "prompt": prompt, "context": context,
+            }).json()
+            answer = str(cloud_result.get("output", "")).strip()
+            if not answer:
+                raise RuntimeError("La IA cloud devolvió una respuesta vacía.")
+            return {"output": answer, "department": kind, "model": cloud_model,
+                    "provider": "cloud", "processed_by": NAME}
+        if provider != "local":
+            raise ValueError("Proveedor IA no reconocido.")
         request_body = {
             "model": model, "stream": False,
             "messages": [{"role": "system", "content": system},

@@ -2,9 +2,9 @@ name: CI y artefacto Fábrica IA
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/distributed-factory-nodes, feature/master-studio-desktop-independent]
   pull_request:
-    branches: [main]
+    branches: [main, feature/distributed-factory-nodes]
   workflow_dispatch:
 
 permissions:
