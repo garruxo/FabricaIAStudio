@@ -1,7 +1,7 @@
-name: Neural Director APK
+name: Genesis IMPACT APK
 on:
   push:
-    branches: [feature/neural-director]
+    branches: [feature/autolink]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,6 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: neural-director-apk
+          name: genesis-impact-apk
           path: android-master/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
