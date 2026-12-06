@@ -133,6 +133,7 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
 
 
 class ImpactRequest(BaseModel):
+    engine: str = Field(default="ollama", pattern="^(ollama|gemini|anthropic)$")
     topic: str = Field(min_length=3, max_length=1000)
     platform: str = Field(pattern="^(YouTube|TikTok|Instagram|Facebook)$")
     agent: str = Field(pattern="^(titles|description|hashtags|strategy)$")
@@ -146,6 +147,20 @@ def impact_generate(body: ImpactRequest):
         "hashtags": "Propón hasta diez hashtags relevantes, sin afirmar que son tendencia.",
         "strategy": "Propón un calendario editorial de siete días, ideas y métricas de evaluación."
     }
+    if body.engine != "ollama":
+        prefix = "IMPACT_GEMINI" if body.engine == "gemini" else "IMPACT_CLAUDE"
+        config = {"provider": body.engine, "enabled": True,
+                  "api_key": os.getenv(prefix + "_API_KEY", "").strip(),
+                  "model": os.getenv(prefix + "_MODEL", "").strip()}
+        if not config["api_key"] or not config["model"]:
+            raise HTTPException(503, "Motor IMPACT no configurado en la centralita.")
+        system = "Eres un editor de IMPACT. Responde en español. " + missions[body.agent] + " No inventes estadísticas, tendencias ni hechos. No propongas spam, engaños ni exposición de datos personales. Solo prepara borradores para revisión humana."
+        prompt = json.dumps({"plataforma": body.platform, "tema": body.topic}, ensure_ascii=False)
+        try:
+            result = _cloud_completion(config, config["model"], system, prompt)
+        except HTTPException:
+            raise HTTPException(502, "El motor editorial externo no pudo generar una respuesta.")
+        return {"agent": body.agent, "draft": result, "review_required": True, "source": body.engine, "live_trends": False}
     try:
         response = requests.post(
             os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
