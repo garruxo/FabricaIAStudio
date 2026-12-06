@@ -36,12 +36,12 @@ public class MainActivity extends Activity {
     private static final String PREFS = "master_studio";
     private static final String SERVER_KEY = "server_url";
     private static final String TOKEN_KEY = "api_token";
-    private final int BG = Color.rgb(4, 9, 24);
+    private final int BG = Color.rgb(7, 9, 16);
     private final int PANEL = Color.rgb(10, 22, 43);
     private final int PANEL2 = Color.rgb(22, 36, 57);
     private final int TEXT = Color.rgb(238, 244, 252);
     private final int MUTED = Color.rgb(145, 163, 187);
-    private final int ACCENT = Color.rgb(0, 147, 205);
+    private final int ACCENT = Color.rgb(104, 85, 180);
     private final int GREEN = Color.rgb(66, 207, 151);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LinearLayout root, content, nav;
@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         header.setBackgroundColor(PANEL);
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.VERTICAL);
-        TextView eyebrow = text("NEURAL DIRECTOR · LAN", 9, MUTED, true);
+        TextView eyebrow = text("GENESIS · DIRECTOR OS", 9, MUTED, true);
         TextView name = text("MASTER STUDIO AI", 18, TEXT, true);
         brand.addView(eyebrow); brand.addView(name);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
@@ -124,13 +124,14 @@ public class MainActivity extends Activity {
         else if ("Producción".equals(currentPage)) renderProduction();
         else if ("Nodos".equals(currentPage)) renderNodes();
         else if ("IA".equals(currentPage)) renderAI();
+        else if ("IMPACT".equals(currentPage)) renderImpact();
         else renderSettings();
         renderNav();
     }
 
     private void renderNav() {
         nav.removeAllViews();
-        String[] pages = {"Inicio", "Producción", "Nodos", "IA", "Ajustes"};
+        String[] pages = {"Inicio", "Producción", "Nodos", "IA", "IMPACT", "Ajustes"};
         for (String p : pages) {
             Button b = navButton(p, p.equals(currentPage));
             b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p) || "Producción".equals(p)) refreshNetwork(); if ("Producción".equals(p)) loadQueueState(); if ("IA".equals(p)) loadCloudModel(); });
@@ -520,6 +521,63 @@ public class MainActivity extends Activity {
                     if (currentPage.equals("IA")) renderPage();
                 }, error -> message("No se pudo guardar: " + error));
             }).setNegativeButton("Cancelar", null).show();
+    }
+
+
+    private void renderImpact() {
+        LinearLayout hero = card();
+        hero.addView(text("IMPACT / SOCIAL INTELLIGENCE", 11, MUTED, true));
+        hero.addView(text("Centro editorial", 24, TEXT, true));
+        hero.addView(text("Prepara contenido y revisa tus publicaciones antes de compartirlas. Los borradores se guardan en este móvil.", 13, MUTED, false));
+        content.addView(hero);
+        LinearLayout form = card();
+        Spinner platform = new Spinner(this);
+        platform.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"YouTube","TikTok","Instagram","Facebook"}));
+        form.addView(platform);
+        EditText title = new EditText(this); title.setHint("Título"); title.setTextColor(TEXT); title.setHintTextColor(MUTED); form.addView(title);
+        EditText description = new EditText(this); description.setHint("Descripción y hashtags"); description.setTextColor(TEXT); description.setHintTextColor(MUTED); description.setMinLines(3); form.addView(description);
+        EditText date = new EditText(this); date.setHint("Fecha editorial (AAAA-MM-DD)"); date.setTextColor(TEXT); date.setHintTextColor(MUTED); form.addView(date);
+        Button save = actionButton("GUARDAR BORRADOR");
+        save.setOnClickListener(v -> {
+            String name=title.getText().toString().trim();
+            if(name.isEmpty()){message("Introduce un título.");return;}
+            String day=date.getText().toString().trim();
+            if(!day.isEmpty())try{java.time.LocalDate.parse(day);}catch(Exception e){message("Fecha inválida. Usa AAAA-MM-DD.");return;}
+            try {
+                JSONArray drafts=new JSONArray(prefs().getString("impact_drafts","[]"));
+                JSONObject item=new JSONObject();
+                item.put("id",java.util.UUID.randomUUID().toString());
+                item.put("platform",platform.getSelectedItem().toString());
+                item.put("title",name); item.put("description",description.getText().toString());
+                item.put("date",day); item.put("reviewed",false);
+                drafts.put(item); prefs().edit().putString("impact_drafts",drafts.toString()).apply(); renderPage();
+            } catch(Exception e){message("No se pudo guardar el borrador.");}
+        });
+        form.addView(save); content.addView(form);
+        try {
+            JSONArray drafts=new JSONArray(prefs().getString("impact_drafts","[]"));
+            for(int i=drafts.length()-1;i>=0;i--){
+                JSONObject item=drafts.getJSONObject(i); final int index=i;
+                LinearLayout entry=card();
+                entry.addView(text(item.optString("platform")+" / "+(item.optBoolean("reviewed")?"REVISADO":"BORRADOR"),11,MUTED,true));
+                entry.addView(text(item.optString("title"),18,TEXT,true));
+                entry.addView(text(item.optString("description"),13,TEXT,false));
+                entry.addView(text(item.optString("date"),12,MUTED,false));
+                Button review=secondaryButton(item.optBoolean("reviewed")?"Volver a borrador":"Marcar revisado");
+                review.setOnClickListener(v->{try{item.put("reviewed",!item.optBoolean("reviewed"));prefs().edit().putString("impact_drafts",drafts.toString()).apply();renderPage();}catch(Exception e){message("No se pudo actualizar.");}});
+                entry.addView(review);
+                Button copy=secondaryButton("Copiar texto editorial");
+                copy.setOnClickListener(v->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("IMPACT",item.optString("title")+"\n"+item.optString("description")));message("Texto copiado.");});
+                entry.addView(copy);
+                Button remove=secondaryButton("Eliminar borrador");
+                remove.setOnClickListener(v->new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setMessage("¿Eliminar este borrador?").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(d,w)->{drafts.remove(index);prefs().edit().putString("impact_drafts",drafts.toString()).apply();renderPage();}).show());
+                entry.addView(remove);content.addView(entry);
+            }
+        }catch(Exception e){message("No se pudieron leer los borradores.");}
+        LinearLayout status=card();
+        status.addView(text("Conexiones sociales",18,TEXT,true));
+        status.addView(text("OAuth, publicación directa, estadísticas y agentes sociales: pendientes de integración. No hay cuentas conectadas.",13,MUTED,false));
+        content.addView(status);
     }
 
     private void renderSettings() {
