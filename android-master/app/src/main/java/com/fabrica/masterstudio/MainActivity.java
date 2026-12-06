@@ -543,22 +543,27 @@ public class MainActivity extends Activity {
         String[] agentIds={"titles","description","hashtags","strategy"};
         agent.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"SEO · Títulos","Copywriter · Descripciones","Etiquetas · Hashtags","Director · Estrategia"}));
         form.addView(agent);
-        Button generate=secondaryButton("GENERAR CON IA LOCAL");
+        Spinner engine = new Spinner(this);
+        String[] engineIds={"ollama","gemini","anthropic"};
+        engine.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ollama · Local","Gemini · Google","Claude · Anthropic"}));
+        form.addView(engine);
+        form.addView(text("Los motores externos envían el tema al proveedor y pueden generar costes. No incluyas datos privados.",12,MUTED,false));
+        Button generate=secondaryButton("GENERAR PROPUESTA IA");
         generate.setOnClickListener(v->{
             String topic=brief.getText().toString().trim();
             if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
             JSONObject body=new JSONObject();
-            try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);}catch(Exception e){return;}
+            try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("engine",engineIds[engine.getSelectedItemPosition()]);}catch(Exception e){return;}
             generate.setEnabled(false);generate.setText("GENERANDO…");
             request("POST","/api/impact/generate",body.toString(),result->{
-                generate.setEnabled(true);generate.setText("GENERAR CON IA LOCAL");
+                generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");
                 if(!"IMPACT".equals(currentPage)||!form.isAttachedToWindow())return;
                 String draft=result.optString("draft");
                 new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle("Propuesta IA · Revisar").setMessage(draft)
                     .setNegativeButton("Cerrar",null)
                     .setPositiveButton("Añadir a descripción",(d,w)->description.append((description.length()>0?"\n\n":"")+draft)).show();
-            },error->{generate.setEnabled(true);generate.setText("GENERAR CON IA LOCAL");message(error);});
+            },error->{generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");message(error);});
         });
         form.addView(generate);
 
@@ -601,7 +606,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){message("No se pudieron leer los borradores.");}
         LinearLayout status=card();
         status.addView(text("Conexiones sociales",18,TEXT,true));
-        status.addView(text("Agentes editoriales locales disponibles con servidor actualizado. OAuth, publicación directa y estadísticas pendientes. No hay cuentas conectadas.",13,MUTED,false));
+        status.addView(text("Agentes editoriales Ollama, Gemini y Claude con servidor actualizado y motores configurados. OAuth, publicación directa y estadísticas pendientes. No hay cuentas conectadas.",13,MUTED,false));
         content.addView(status);
     }
 
@@ -704,7 +709,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout((path.contains("/cloud/test") || path.equals("/api/impact/generate")) ? 180000 : 20000);
+                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/generate") ? 210000 : (path.contains("/cloud/test") ? 180000 : 20000));
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
