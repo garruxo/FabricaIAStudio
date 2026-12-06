@@ -131,6 +131,38 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
     raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
 
+
+class ImpactRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=1000)
+    platform: str = Field(pattern="^(YouTube|TikTok|Instagram|Facebook)$")
+    agent: str = Field(pattern="^(titles|description|hashtags|strategy)$")
+
+
+@app.post("/api/impact/generate", dependencies=[Depends(require_master_token)])
+def impact_generate(body: ImpactRequest):
+    missions = {
+        "titles": "Propón cinco títulos claros y fieles al contenido.",
+        "description": "Redacta una descripción breve y otra ampliada.",
+        "hashtags": "Propón hasta diez hashtags relevantes, sin afirmar que son tendencia.",
+        "strategy": "Propón un calendario editorial de siete días, ideas y métricas de evaluación."
+    }
+    try:
+        response = requests.post(
+            os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
+            json={"model": os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b"), "stream": False,
+                  "messages": [{"role": "system", "content": "Eres un editor de IMPACT. Responde en español. " + missions[body.agent] + " No inventes estadísticas, tendencias ni hechos. No propongas spam, engaños ni exposición de datos personales. Solo prepara borradores para revisión humana."},
+                               {"role": "user", "content": json.dumps({"plataforma": body.platform, "tema": body.topic}, ensure_ascii=False)}],
+                  "options": {"num_predict": 650}},
+            timeout=(5, 120), allow_redirects=False)
+        response.raise_for_status()
+        result = response.json()["message"]["content"].strip()
+        if not result:
+            raise ValueError("empty")
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "Motor editorial Ollama no disponible o respuesta inválida.")
+    return {"agent": body.agent, "draft": result, "review_required": True, "source": "ollama", "live_trends": False}
+
+
 @app.get("/api/devices", dependencies=[Depends(require_admin_token)])
 def list_device_tokens():
     with cluster.connect() as db:
