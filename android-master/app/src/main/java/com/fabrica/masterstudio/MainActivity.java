@@ -36,12 +36,12 @@ public class MainActivity extends Activity {
     private static final String PREFS = "master_studio";
     private static final String SERVER_KEY = "server_url";
     private static final String TOKEN_KEY = "api_token";
-    private final int BG = Color.rgb(9, 15, 27);
-    private final int PANEL = Color.rgb(17, 27, 44);
+    private final int BG = Color.rgb(4, 9, 24);
+    private final int PANEL = Color.rgb(10, 22, 43);
     private final int PANEL2 = Color.rgb(22, 36, 57);
     private final int TEXT = Color.rgb(238, 244, 252);
     private final int MUTED = Color.rgb(145, 163, 187);
-    private final int ACCENT = Color.rgb(72, 150, 255);
+    private final int ACCENT = Color.rgb(0, 147, 205);
     private final int GREEN = Color.rgb(66, 207, 151);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LinearLayout root, content, nav;
@@ -52,6 +52,12 @@ public class MainActivity extends Activity {
     private JSONArray aiNodes = new JSONArray();
     private String cloudModel = "";
     private boolean queuePaused = false;
+    private NeuralMap neuralMap;
+    private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean polling = false;
+    private final Runnable tick = new Runnable() { public void run() { if (polling && "Nodos".equals(currentPage) && !server().isEmpty()) request("GET", "/api/network", null, data -> { lastNetwork=data; if (neuralMap!=null) neuralMap.setData(data.optJSONArray("nodes")); }, error -> { if(neuralMap!=null) neuralMap.setStale(); }); if(polling) live.postDelayed(this, 10000); } };
+    @Override protected void onStart(){super.onStart(); polling=true; live.postDelayed(tick,10000);}
+    @Override protected void onStop(){polling=false; live.removeCallbacks(tick); super.onStop();}
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
     private String server() { return prefs().getString(SERVER_KEY, "").replaceAll("/+$", ""); }
@@ -75,7 +81,7 @@ public class MainActivity extends Activity {
         header.setBackgroundColor(PANEL);
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.VERTICAL);
-        TextView eyebrow = text("CONTROL CENTRAL · LAN", 9, MUTED, true);
+        TextView eyebrow = text("NEURAL DIRECTOR · LAN", 9, MUTED, true);
         TextView name = text("MASTER STUDIO AI", 18, TEXT, true);
         brand.addView(eyebrow); brand.addView(name);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
@@ -102,6 +108,7 @@ public class MainActivity extends Activity {
 
     private void renderPage() {
         content.removeAllViews();
+        neuralMap = null;
         pageTitle = text(currentPage, 25, TEXT, true);
         content.addView(pageTitle);
         TextView subtitle = text("Tu estudio creativo, coordinado desde el móvil.", 13, MUTED, false);
@@ -130,7 +137,7 @@ public class MainActivity extends Activity {
         LinearLayout hero = card();
         TextView label = text("CENTRALITA", 10, MUTED, true);
         hero.addView(label);
-        hero.addView(text("Todo bajo control.", 21, TEXT, true));
+        hero.addView(text("Centro de dirección", 21, TEXT, true));
         hero.addView(text("Envía instrucciones al PC. La producción y los modelos se ejecutan en los equipos de la red.", 13, MUTED, false));
         LinearLayout stats = new LinearLayout(this);
         stats.setOrientation(LinearLayout.HORIZONTAL);
@@ -263,7 +270,10 @@ public class MainActivity extends Activity {
 
     private void renderNodes() {
         LinearLayout c = card();
-        c.addView(text("Red de colaboradores", 18, TEXT, true));
+        c.addView(text("NEURAL NETWORK / Topología", 18, TEXT, true));
+        neuralMap = new NeuralMap(this); neuralMap.setData(lastNetwork.optJSONArray("nodes")); c.addView(neuralMap, new LinearLayout.LayoutParams(-1, dp(360)));
+        c.addView(text("Pulsa un nodo en la lista para administrar departamentos. Las conexiones representan estado lógico, no tráfico medido.", 12, MUTED, false));
+        Button performance = secondaryButton("COMPARAR RENDIMIENTO"); performance.setOnClickListener(v -> showPerformance()); c.addView(performance);
         c.addView(text("Equipos registrados y tareas asignadas en la LAN.", 13, MUTED, false));
         Button refresh = actionButton("ACTUALIZAR NODOS");
         refresh.setOnClickListener(v -> refreshNetwork());
@@ -285,7 +295,8 @@ public class MainActivity extends Activity {
                     "ONLINE".equals(state) ? GREEN : MUTED, true));
                 item.addView(text("Tareas activas: " + n.optString("active_tasks", "0"), 12, MUTED, false));
                 JSONArray deps = n.optJSONArray("departments");
-                if (deps != null) item.addView(text("Capacidades: " + deps.toString(), 12, MUTED, false));
+                if (deps != null) item.addView(text("Departamentos: " + deps.toString(), 12, MUTED, false));
+                Button roles = secondaryButton("Administrar departamentos"); roles.setOnClickListener(v -> editDepartments(n)); item.addView(roles);
                 content.addView(item);
             }
         }
@@ -300,6 +311,42 @@ public class MainActivity extends Activity {
             }
             content.addView(c2);
         }
+    }
+
+
+    private void editDepartments(JSONObject node) {
+        String id=node.optString("id",node.optString("node_id",""));
+        if(!id.matches("[A-Za-z0-9_-]+")) {message("Identificador de nodo no disponible.");return;}
+        request("GET","/api/cluster/departments",null,data->{
+            JSONArray options=data.optJSONArray("departments"); if(options==null||options.length()==0){message("Sin departamentos disponibles.");return;}
+            JSONArray assigned=node.optJSONArray("departments"); JSONArray registered=data.optJSONArray("nodes");
+            if(registered!=null) for(int i=0;i<registered.length();i++){JSONObject n=registered.optJSONObject(i);if(n!=null&&id.equals(n.optString("id",n.optString("node_id"))))assigned=n.optJSONArray("departments");}
+            String[] ids=new String[options.length()], labels=new String[options.length()]; boolean[] checked=new boolean[options.length()];
+            for(int i=0;i<options.length();i++){JSONObject o=options.optJSONObject(i);if(o==null)return;ids[i]=o.optString("id");labels[i]=o.optString("name",ids[i]);if(assigned!=null)for(int j=0;j<assigned.length();j++)if(ids[i].equals(assigned.optString(j)))checked[i]=true;}
+            new AlertDialog.Builder(this).setTitle("Departamentos · "+node.optString("name")).setMultiChoiceItems(labels,checked,(d,i,b)->checked[i]=b).setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(d,w)->{
+                JSONArray selected=new JSONArray();for(int i=0;i<ids.length;i++)if(checked[i])selected.put(ids[i]); JSONObject body=new JSONObject();try{body.put("departments",selected);}catch(Exception e){return;}
+                request("PUT","/api/cluster/nodes/"+id+"/departments",body.toString(),result->{message("Asignación confirmada por la centralita.");refreshNetwork();},error->message(error));
+            }).show();
+        },error->message(error));
+    }
+    private void showPerformance(){
+        request("GET","/api/intelligence/overview",null,data->{
+            LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(18),dp(10),dp(18),dp(10));
+            JSONArray nodes=data.optJSONArray("nodes");
+            if(nodes==null||nodes.length()==0)panel.addView(text("Sin perfiles registrados.",14,MUTED,false));
+            else for(int i=0;i<nodes.length();i++){JSONObject n=nodes.optJSONObject(i);if(n==null)continue;panel.addView(text(n.optString("name"),16,TEXT,true));JSONObject hw=n.optJSONObject("hardware");if(hw==null||hw.length()==0){panel.addView(text("Sin mediciones publicadas",12,MUTED,false));continue;}
+                int total=hw.optInt("ram_total_mb",0),free=hw.optInt("ram_available_mb",0);panel.addView(text("RAM disponible: "+free+" / "+total+" MB",12,MUTED,false));
+                if(total>0){android.widget.ProgressBar bar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(total);bar.setProgress(Math.min(total,free));panel.addView(bar);}
+                panel.addView(text("CPU: "+hw.optInt("cpu_cores")+" núcleos · carga "+hw.optDouble("load_percent",0)+"% · "+hw.optString("gpu_name","GPU sin identificar"),12,MUTED,false));
+            }
+            Button recommend=secondaryButton("Consultar recomendación por tarea");recommend.setOnClickListener(v->chooseRecommendation());panel.addView(recommend);
+            ScrollView scroll=new ScrollView(this);scroll.addView(panel);new AlertDialog.Builder(this).setTitle("Telemetría publicada").setView(scroll).setPositiveButton("Cerrar",null).show();
+        },error->message(error));
+    }
+    private void chooseRecommendation(){
+        request("GET","/api/intelligence/task-types",null,data->{JSONArray a=data.optJSONArray("tasks");if(a==null||a.length()==0){message("Sin tipos de tarea.");return;}String[] ids=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);ids[i]=o==null?"":o.optString("id");}
+        new AlertDialog.Builder(this).setTitle("Tipo de tarea").setItems(ids,(d,i)->{if(!ids[i].matches("[a-z_]+"))return;request("GET","/api/intelligence/recommend?kind="+ids[i],null,result->{JSONArray candidates=result.optJSONArray("candidates");StringBuilder out=new StringBuilder("Puntuación del planificador (no porcentaje de velocidad)\n\n");if(candidates!=null)for(int j=0;j<candidates.length();j++){JSONObject n=candidates.optJSONObject(j);if(n!=null)out.append(n.optString("name")).append(" · ").append(n.optDouble("score")).append("\n").append(n.optString("reasons")).append("\n\n");}message(out.toString());},error->message(error));}).show();
+        },error->message(error));
     }
 
     private void renderAI() {
@@ -569,7 +616,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.contains("/cloud/test") ? 180000 : 20000);
+                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.contains("/cloud/test") ? 180000 : 20000);
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
