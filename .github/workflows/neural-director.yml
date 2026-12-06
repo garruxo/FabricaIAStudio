@@ -18,8 +18,10 @@ jobs:
         with:
           gradle-version: '8.7'
       - uses: android-actions/setup-android@v3
-      - name: Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify Android SDK
+        run: sdkmanager --list_installed
       - name: Build
         working-directory: android-master
         run: gradle --no-daemon :app:assembleDebug
