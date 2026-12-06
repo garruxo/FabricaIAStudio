@@ -103,6 +103,11 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(PANEL);
         root.addView(nav);
         setContentView(root);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
+        });
+        root.requestApplyInsets();
         renderPage();
     }
 
@@ -178,8 +183,8 @@ public class MainActivity extends Activity {
             catch (Exception ignored) {}
             request("POST", "/crear-short-distribuido", orderBody.toString(), result -> {
                 send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN");
-                message("Orden recibida por la centralita. ID: " + result.optString("job_id", "creado"));
-                topic.setText(""); currentPage = "Producción"; renderPage();
+                message("Orden recibida por la centralita. ID: " + result.optString("workflow_id", result.optString("job_id", "creado")));
+                topic.setText(""); currentPage = "Producción"; renderPage(); refreshNetwork(); loadQueueState();
             }, error -> { send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN"); message(error); });
         });
         order.addView(send);
@@ -322,8 +327,8 @@ public class MainActivity extends Activity {
             JSONArray assigned=node.optJSONArray("departments"); JSONArray registered=data.optJSONArray("nodes");
             if(registered!=null) for(int i=0;i<registered.length();i++){JSONObject n=registered.optJSONObject(i);if(n!=null&&id.equals(n.optString("id",n.optString("node_id"))))assigned=n.optJSONArray("departments");}
             String[] ids=new String[options.length()], labels=new String[options.length()]; boolean[] checked=new boolean[options.length()];
-            for(int i=0;i<options.length();i++){JSONObject o=options.optJSONObject(i);if(o==null)return;ids[i]=o.optString("id");labels[i]=o.optString("name",ids[i]);if(assigned!=null)for(int j=0;j<assigned.length();j++)if(ids[i].equals(assigned.optString(j)))checked[i]=true;}
-            new AlertDialog.Builder(this).setTitle("Departamentos · "+node.optString("name")).setMultiChoiceItems(labels,checked,(d,i,b)->checked[i]=b).setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(d,w)->{
+            for(int i=0;i<options.length();i++){JSONObject o=options.optJSONObject(i);if(o==null)return;ids[i]=o.optString("id");labels[i]=o.optString("label",ids[i]);if(assigned!=null)for(int j=0;j<assigned.length();j++)if(ids[i].equals(assigned.optString(j)))checked[i]=true;}
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Departamentos · "+node.optString("name")).setMultiChoiceItems(labels,checked,(d,i,b)->checked[i]=b).setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(d,w)->{
                 JSONArray selected=new JSONArray();for(int i=0;i<ids.length;i++)if(checked[i])selected.put(ids[i]); JSONObject body=new JSONObject();try{body.put("departments",selected);}catch(Exception e){return;}
                 request("PUT","/api/cluster/nodes/"+id+"/departments",body.toString(),result->{message("Asignación confirmada por la centralita.");refreshNetwork();},error->message(error));
             }).show();
@@ -340,12 +345,12 @@ public class MainActivity extends Activity {
                 panel.addView(text("CPU: "+hw.optInt("cpu_cores")+" núcleos · carga "+hw.optDouble("load_percent",0)+"% · "+hw.optString("gpu_name","GPU sin identificar"),12,MUTED,false));
             }
             Button recommend=secondaryButton("Consultar recomendación por tarea");recommend.setOnClickListener(v->chooseRecommendation());panel.addView(recommend);
-            ScrollView scroll=new ScrollView(this);scroll.addView(panel);new AlertDialog.Builder(this).setTitle("Telemetría publicada").setView(scroll).setPositiveButton("Cerrar",null).show();
+            ScrollView scroll=new ScrollView(this);scroll.addView(panel);new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Telemetría publicada").setView(scroll).setPositiveButton("Cerrar",null).show();
         },error->message(error));
     }
     private void chooseRecommendation(){
         request("GET","/api/intelligence/task-types",null,data->{JSONArray a=data.optJSONArray("tasks");if(a==null||a.length()==0){message("Sin tipos de tarea.");return;}String[] ids=new String[a.length()];for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);ids[i]=o==null?"":o.optString("id");}
-        new AlertDialog.Builder(this).setTitle("Tipo de tarea").setItems(ids,(d,i)->{if(!ids[i].matches("[a-z_]+"))return;request("GET","/api/intelligence/recommend?kind="+ids[i],null,result->{JSONArray candidates=result.optJSONArray("candidates");StringBuilder out=new StringBuilder("Puntuación del planificador (no porcentaje de velocidad)\n\n");if(candidates!=null)for(int j=0;j<candidates.length();j++){JSONObject n=candidates.optJSONObject(j);if(n!=null)out.append(n.optString("name")).append(" · ").append(n.optDouble("score")).append("\n").append(n.optString("reasons")).append("\n\n");}message(out.toString());},error->message(error));}).show();
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Tipo de tarea").setItems(ids,(d,i)->{if(!ids[i].matches("[a-z_]+"))return;request("GET","/api/intelligence/recommend?kind="+ids[i],null,result->{JSONArray candidates=result.optJSONArray("candidates");StringBuilder out=new StringBuilder("Puntuación del planificador (no porcentaje de velocidad)\n\n");if(candidates!=null)for(int j=0;j<candidates.length();j++){JSONObject n=candidates.optJSONObject(j);if(n!=null)out.append(n.optString("name")).append(" · ").append(n.optDouble("score")).append("\n").append(n.optString("reasons")).append("\n\n");}message(out.toString());},error->message(error));}).show();
         },error->message(error));
     }
 
@@ -397,7 +402,7 @@ public class MainActivity extends Activity {
                 labels.add(node.optString("name", "Nodo") + " · " +
                     (node.optBoolean("ollama_binary") ? "Iniciar Ollama" : "Instalar Ollama"));
             }
-            new AlertDialog.Builder(this).setTitle("Preparar motor IA en")
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Preparar motor IA en")
                 .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                     JSONObject node = eligible.get(which);
                     JSONObject body = new JSONObject();
@@ -420,7 +425,7 @@ public class MainActivity extends Activity {
                 labels[i] = node.optString("name", "Nodo") + " · " +
                     (node.optBoolean("ollama_available") ? "Ollama listo" : "Ollama no disponible");
             }
-            new AlertDialog.Builder(this).setTitle("Selecciona el nodo")
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Selecciona el nodo")
                 .setItems(labels, (dialog, which) -> {
                     JSONObject node = aiNodes.optJSONObject(which);
                     if (install) chooseModelsToInstall(node); else chooseActiveModel(node);
@@ -445,7 +450,7 @@ public class MainActivity extends Activity {
         if (names.isEmpty()) { message("Todos los modelos compatibles ya están instalados."); return; }
         String[] choices = labels.toArray(new String[0]);
         boolean[] checked = new boolean[choices.length];
-        new AlertDialog.Builder(this).setTitle("Modelos para " + node.optString("name"))
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Modelos para " + node.optString("name"))
             .setMultiChoiceItems(choices, checked, (dialog, which, selected) -> checked[which] = selected)
             .setPositiveButton("Descargar seleccionados", (dialog, which) -> {
                 JSONArray models = new JSONArray();
@@ -464,7 +469,7 @@ public class MainActivity extends Activity {
         if (installed == null || installed.length() == 0) { message("Este nodo todavía no tiene modelos instalados."); return; }
         String[] models = new String[installed.length()];
         for (int i=0; i<installed.length(); i++) models[i] = installed.optString(i);
-        new AlertDialog.Builder(this).setTitle("Modelo activo · " + node.optString("name"))
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Modelo activo · " + node.optString("name"))
             .setItems(models, (dialog, which) -> {
                 JSONObject body = new JSONObject();
                 try { body.put("model", models[which]); } catch (Exception ignored) {}
@@ -498,7 +503,7 @@ public class MainActivity extends Activity {
         form.addView(text("URL base HTTPS (automática en los proveedores principales)", 12, MUTED, true)); form.addView(base);
         form.addView(text("Modelo exacto", 12, MUTED, true)); form.addView(model);
         form.addView(text("Clave API", 12, MUTED, true)); form.addView(key); form.addView(enabled);
-        new AlertDialog.Builder(this).setTitle("Configurar IA cloud").setView(form)
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Configurar IA cloud").setView(form)
             .setPositiveButton("Guardar", (dialog, which) -> {
                 JSONObject body = new JSONObject();
                 String selected = providerIds[provider.getSelectedItemPosition()];
@@ -588,7 +593,7 @@ public class MainActivity extends Activity {
         apiToken.setHint("Token individual del dispositivo"); apiToken.setTextColor(TEXT); apiToken.setHintTextColor(MUTED);
         apiToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(url); form.addView(apiToken);
-        new AlertDialog.Builder(this).setTitle("Conectar con el PC central")
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Conectar con el PC central")
             .setMessage("Introduce la IP local del PC y el token individual que has creado para este móvil en el panel del PC.")
             .setView(form).setCancelable(false)
             .setPositiveButton("Guardar y conectar", (d,w) -> {
@@ -635,10 +640,10 @@ public class MainActivity extends Activity {
                     String detail = json.optString("detail", "HTTP " + code);
                     throw new Exception(detail + " (" + code + ")");
                 }
-                runOnUiThread(() -> success.done(json));
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) success.done(json); });
             } catch (Exception e) {
                 String msg = e.getMessage() == null ? "No se pudo conectar con el servidor." : e.getMessage();
-                runOnUiThread(() -> failure.fail(msg));
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) failure.fail(msg); });
             } finally { if (conn != null) conn.disconnect(); }
         });
     }
@@ -663,7 +668,8 @@ public class MainActivity extends Activity {
     }
 
     private void message(String msg) {
-        new AlertDialog.Builder(this).setMessage(msg).setPositiveButton("Aceptar", null).show();
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setMessage(msg).setPositiveButton("Aceptar", null).show();
     }
 
     @Override public void onBackPressed() {
