@@ -567,6 +567,39 @@ public class MainActivity extends Activity {
         });
         form.addView(generate);
 
+        Button council=secondaryButton("CONVOCAR CONSEJO EDITORIAL");
+        council.setOnClickListener(v->{
+            String topic=brief.getText().toString().trim();
+            if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
+            new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Consejo editorial")
+                .setMessage("El tema y las propuestas se compartirán con Gemini y Claude. Se realizarán hasta seis consultas de IA, con posibles costes. No incluyas datos privados.")
+                .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->{
+                    JSONObject body=new JSONObject();
+                    try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("cloud_consent",true);}catch(Exception e){return;}
+                    council.setEnabled(false);council.setText("CONSEJO DELIBERANDO…");
+                    request("POST","/api/impact/council",body.toString(),result->{
+                        council.setEnabled(true);council.setText("CONVOCAR CONSEJO EDITORIAL");
+                        if(!"IMPACT".equals(currentPage)||!form.isAttachedToWindow())return;
+                        JSONObject proposals=result.optJSONObject("proposals");
+                        if(proposals==null||proposals.length()==0){message("No hay propuestas disponibles.");return;}
+                        String winner=result.optString("winner","");
+                        java.util.ArrayList<String> ids=new java.util.ArrayList<>();
+                        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+                        for(String id:new String[]{"ollama","gemini","anthropic"})if(proposals.has(id)){ids.add(id);labels.add(id+(id.equals(winner)?" · RECOMENDADA":""));}
+                        new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("selected".equals(result.optString("status"))?"Consejo · Mayoría alcanzada":"Consejo · Revisión manual")
+                            .setItems(labels.toArray(new String[0]),(dialog,index)->{
+                                String id=ids.get(index), draft=proposals.optString(id);
+                                new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(id+" · Propuesta").setMessage(draft)
+                                    .setNegativeButton("Cerrar",null).setPositiveButton("Añadir a descripción",(dd,ww)->description.append((description.length()>0?"\n\n":"")+draft)).show();
+                            }).setNegativeButton("Cerrar",null).show();
+                    },error->{council.setEnabled(true);council.setText("CONVOCAR CONSEJO EDITORIAL");message(error);});
+                }).show();
+        });
+        form.addView(council);
+
+
         Button save = actionButton("GUARDAR BORRADOR");
         save.setOnClickListener(v -> {
             String name=title.getText().toString().trim();
@@ -709,7 +742,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/generate") ? 210000 : (path.contains("/cloud/test") ? 180000 : 20000));
+                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : (path.contains("/cloud/test") ? 180000 : 20000));
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
