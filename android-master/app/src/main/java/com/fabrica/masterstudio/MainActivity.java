@@ -578,26 +578,19 @@ public class MainActivity extends Activity {
                     JSONObject body=new JSONObject();
                     try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("cloud_consent",true);}catch(Exception e){return;}
                     council.setEnabled(false);council.setText("CONSEJO DELIBERANDO…");
-                    request("POST","/api/impact/council",body.toString(),result->{
+                    request("POST","/api/impact/council/live",body.toString(),result->{
+                        String id=result.optString("job_id");
+                        if(!id.matches("[a-f0-9-]{36}")){council.setEnabled(true);message("Sesión inválida.");return;}
+                        prefs().edit().putString("impact_live_id",id).apply();
                         council.setEnabled(true);council.setText("CONVOCAR CONSEJO EDITORIAL");
-                        if(!"IMPACT".equals(currentPage)||!form.isAttachedToWindow())return;
-                        JSONObject proposals=result.optJSONObject("proposals");
-                        if(proposals==null||proposals.length()==0){message("No hay propuestas disponibles.");return;}
-                        String winner=result.optString("winner","");
-                        java.util.ArrayList<String> ids=new java.util.ArrayList<>();
-                        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-                        for(String id:new String[]{"ollama","gemini","anthropic"})if(proposals.has(id)){ids.add(id);labels.add(id+(id.equals(winner)?" · RECOMENDADA":""));}
-                        new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
-                            .setTitle("selected".equals(result.optString("status"))?"Consejo · Mayoría alcanzada":"Consejo · Revisión manual")
-                            .setItems(labels.toArray(new String[0]),(dialog,index)->{
-                                String id=ids.get(index), draft=proposals.optString(id);
-                                new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(id+" · Propuesta").setMessage(draft)
-                                    .setNegativeButton("Cerrar",null).setPositiveButton("Añadir a descripción",(dd,ww)->description.append((description.length()>0?"\n\n":"")+draft)).show();
-                            }).setNegativeButton("Cerrar",null).show();
+                        showCouncilLive(id,description);
                     },error->{council.setEnabled(true);council.setText("CONVOCAR CONSEJO EDITORIAL");message(error);});
                 }).show();
         });
         form.addView(council);
+        Button resume=secondaryButton("ABRIR COUNCIL LIVE");
+        resume.setOnClickListener(v->{String id=prefs().getString("impact_live_id","");if(id.isEmpty())message("Todavía no hay sesión.");else showCouncilLive(id,description);});
+        form.addView(resume);
 
 
         Button save = actionButton("GUARDAR BORRADOR");
@@ -641,6 +634,47 @@ public class MainActivity extends Activity {
         status.addView(text("Conexiones sociales",18,TEXT,true));
         status.addView(text("Agentes editoriales Ollama, Gemini y Claude con servidor actualizado y motores configurados. OAuth, publicación directa y estadísticas pendientes. No hay cuentas conectadas.",13,MUTED,false));
         content.addView(status);
+    }
+
+
+    private void showCouncilLive(String id, EditText description){
+        if(isFinishing()||isDestroyed())return;
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(18),dp(12),dp(18),dp(12));
+        TextView state=text("Conectando con el consejo…",16,TEXT,true);panel.addView(state);
+        LinearLayout events=new LinearLayout(this);events.setOrientation(LinearLayout.VERTICAL);panel.addView(events);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle("COUNCIL LIVE").setView(scroll).setNegativeButton("Cerrar",null).create();
+        dialog.show();
+        Runnable poll=new Runnable(){public void run(){
+            if(!dialog.isShowing()||isFinishing()||isDestroyed())return;
+            request("GET","/api/impact/council/live/"+id,null,data->{
+                if(!dialog.isShowing())return;
+                String status=data.optString("status");
+                state.setText("running".equals(status)?"DELIBERACIÓN EN CURSO":"finished".equals(status)?"DELIBERACIÓN FINALIZADA":"SESIÓN FALLIDA");
+                events.removeAllViews();
+                JSONArray timeline=data.optJSONArray("events");
+                if(timeline!=null)for(int i=0;i<timeline.length();i++){
+                    JSONObject event=timeline.optJSONObject(i);if(event==null)continue;
+                    String stage=event.optString("stage");
+                    String label=stage.equals("generating")?"Generando propuesta":stage.equals("proposed")?"Propuesta recibida":stage.equals("evaluating")?"Evaluando alternativas":stage.equals("voted")?"Voto registrado":stage.equals("invalid_vote")?"Voto inválido":"Motor no disponible";
+                    events.addView(text(event.optString("engine").toUpperCase(java.util.Locale.ROOT)+" · "+label,13,TEXT,true));
+                    if(stage.equals("proposed")||stage.equals("voted"))events.addView(text(event.optString("value"),12,MUTED,false));
+                }
+                JSONObject result=data.optJSONObject("result");
+                if(result!=null){
+                    String winner=result.isNull("winner")?"Sin mayoría":result.optString("winner");
+                    events.addView(text("RESULTADO · "+winner,17,GREEN,true));
+                    JSONObject proposals=result.optJSONObject("proposals");
+                    if(proposals!=null)for(String engine:new String[]{"ollama","gemini","anthropic"})if(proposals.has(engine)){
+                        Button use=secondaryButton("Revisar "+engine);
+                        use.setOnClickListener(v->new AlertDialog.Builder(MainActivity.this,android.R.style.Theme_Material_Dialog_Alert).setTitle(engine).setMessage(proposals.optString(engine)).setNegativeButton("Cerrar",null).setPositiveButton("Añadir a descripción",(d,w)->{if(description.isAttachedToWindow())description.append((description.length()>0?"\n\n":"")+proposals.optString(engine));}).show());
+                        events.addView(use);
+                    }
+                }
+                if("running".equals(status))live.postDelayed(this,2000);
+            },error->{if(dialog.isShowing()){state.setText("Sin actualización · "+error);live.postDelayed(this,5000);}});
+        }};
+        dialog.setOnDismissListener(d->live.removeCallbacks(poll));poll.run();
     }
 
     private void renderSettings() {
