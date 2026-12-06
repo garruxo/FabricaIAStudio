@@ -13,7 +13,7 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">M</span><span>MASTER <b>STUDIO AI</b><small>CENTRALITA DE PRODUCCIÓN</small></span></a>
-    <div class="top-actions"><a class="button secondary" href="/network">Mapa de nodos</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
+    <div class="top-actions"><a class="button secondary" href="#device-management">Dispositivos y tokens</a><a class="button secondary" href="/network">Mapa de nodos</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
   </header>
   <main class="shell">
     <section class="hero">
@@ -68,7 +68,7 @@
        </section>
        <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
       <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
-      <section class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
+      <section id="device-management" class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
       <section class="panel device-panel">
         <form id="device-form" class="device-form">
           <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
