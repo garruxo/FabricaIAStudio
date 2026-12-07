@@ -67,6 +67,21 @@
       <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
       <section class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
       <section class="panel device-panel">
+        <h3>Vincular GENESIS MASTER</h3>
+        <p>Actualiza la lista después de pulsar Conectar en el móvil. Comprueba el dispositivo e introduce el código que muestra.</p>
+        <div id="master-link-requests" class="device-list" aria-live="polite"></div>
+        <dialog id="master-link-dialog">
+          <form id="master-link-form">
+            <h3>Autorizar dispositivo MASTER</h3>
+            <p id="master-link-device"></p>
+            <label>Código del móvil <input id="master-link-code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="off"></label>
+            <label><input id="master-link-grant" type="checkbox" required> Autorizo a este dispositivo a controlar la fábrica con el rol MASTER.</label>
+            <p id="master-link-feedback" role="status"></p>
+            <button type="button" class="button secondary" id="master-link-cancel">Cancelar</button>
+            <button type="submit" class="button">Conceder rol MASTER</button>
+          </form>
+        </dialog>
+        <h3>Credenciales manuales para dispositivos anteriores</h3>
         <form id="device-form" class="device-form">
           <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
           <label for="device-ip">IP local del dispositivo</label><input id="device-ip" maxlength="64" placeholder="Ej. 192.168.1.35" required>

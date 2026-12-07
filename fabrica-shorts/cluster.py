@@ -50,7 +50,7 @@ def device_token_valid(raw_token: str, client_ip: str | None = None, required_ro
     digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     with connect() as db:
         rows = db.execute(
-            "SELECT id,ip_address,token_hash,role FROM device_tokens WHERE revoked_at IS NULL"
+            "SELECT id,ip_address,token_hash,role FROM device_tokens WHERE revoked_at IS NULL AND ip_address != 'AutoLink'"
         ).fetchall()
     for row in rows:
         if not secrets.compare_digest(digest, row["token_hash"]):
@@ -70,6 +70,8 @@ def device_token_valid(raw_token: str, client_ip: str | None = None, required_ro
 
 
 def auth(request: Request, authorization: str | None = Header(default=None)):
+    if getattr(request.state, "autolink_master", False):
+        return True
     if not TOKEN:
         raise HTTPException(503, "Configura MASTER_API_TOKEN en el servidor.")
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
@@ -81,6 +83,8 @@ def auth(request: Request, authorization: str | None = Header(default=None)):
 
 
 def auth_master(request: Request, authorization: str | None = Header(default=None)):
+    if getattr(request.state, "autolink_master", False):
+        return True
     if not TOKEN:
         raise HTTPException(503, "Configura el token maestro en el servidor.")
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""

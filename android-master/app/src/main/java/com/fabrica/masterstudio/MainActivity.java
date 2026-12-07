@@ -8,10 +8,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
@@ -31,6 +29,9 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import com.fabrica.autolink.LanLink;
+import com.fabrica.autolink.LanLink.Endpoint;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "master_studio";
@@ -54,6 +55,10 @@ public class MainActivity extends Activity {
     private NeuralMap neuralMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
+    private MasterLink masterLink;
+    private String linkStatus = "Pulsa Conectar para vincular MASTER.";
+    private TextView enrollmentStatus;
+    private Button connectButton;
     private boolean reconnectPending = false;
     private final Runnable tick = new Runnable() {
         public void run() {
@@ -80,19 +85,56 @@ public class MainActivity extends Activity {
             if (polling) live.postDelayed(this, 10000);
         }
     };
-    @Override protected void onStart(){super.onStart(); polling=true; live.removeCallbacks(tick); live.postDelayed(tick,1000);}
-    @Override protected void onStop(){polling=false; live.removeCallbacks(tick); super.onStop();}
+    @Override protected void onStart(){
+        super.onStart();
+        masterLink.start();
+        polling = true;
+        live.postDelayed(tick, 1000);
+    }
+    @Override protected void onStop(){
+        masterLink.stop();
+        polling = false;
+        live.removeCallbacks(tick);
+        super.onStop();
+    }
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
-    private String server() { return prefs().getString(SERVER_KEY, "").replaceAll("/+$", ""); }
-    private String token() { return prefs().getString(TOKEN_KEY, ""); }
+    private String legacyServer() { return prefs().getString(SERVER_KEY, "").replaceAll("/+$", ""); }
+    private String legacyToken() { return prefs().getString(TOKEN_KEY, ""); }
+    private boolean legacyConfigured() { return !legacyServer().isEmpty() && !legacyToken().isEmpty(); }
+    private String server() {
+        if (!masterLink.hasCredential()) return legacyServer();
+        Endpoint endpoint = masterLink.endpoint();
+        return endpoint == null ? "" : "https://" + endpoint.host + ":" + endpoint.port;
+    }
+    private String token() { return masterLink.hasCredential() ? masterLink.token() : legacyToken(); }
+
+    private void updateLink(String state, boolean searching) {
+        linkStatus = state;
+        if (enrollmentStatus != null && connectButton != null
+                && (searching || !masterLink.hasCredential())) {
+            enrollmentStatus.setText(state);
+            connectButton.setEnabled(!searching);
+            return;
+        }
+        if (masterLink.endpoint() != null) {
+            connection.setText(state);
+            connection.setTextColor(GREEN);
+            refreshAll();
+        } else {
+            connection.setText(state);
+            connection.setTextColor(MUTED);
+            if (!masterLink.hasCredential()) renderPage();
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        masterLink = new MasterLink(this, this::updateLink);
         buildShell();
-        if (server().isEmpty()) showConnectionDialog(); else refreshAll();
+        if (legacyConfigured() && !masterLink.hasCredential()) refreshAll();
     }
 
     private void buildShell() {
@@ -138,6 +180,13 @@ public class MainActivity extends Activity {
     private void renderPage() {
         content.removeAllViews();
         neuralMap = null;
+        enrollmentStatus = null;
+        connectButton = null;
+        if (!legacyConfigured() && !masterLink.hasCredential()) {
+            renderEnrollment();
+            return;
+        }
+        nav.setVisibility(View.VISIBLE);
         pageTitle = text(currentPage, 25, TEXT, true);
         content.addView(pageTitle);
         TextView subtitle = text("Tu estudio creativo, coordinado desde el móvil.", 13, MUTED, false);
@@ -151,6 +200,19 @@ public class MainActivity extends Activity {
         else if ("IMPACT".equals(currentPage)) renderImpact();
         else renderSettings();
         renderNav();
+    }
+
+    private void renderEnrollment() {
+        nav.setVisibility(View.GONE);
+        LinearLayout panel = card();
+        panel.addView(text("Vincular MASTER", 24, TEXT, true));
+        enrollmentStatus = text(linkStatus, 15, MUTED, false);
+        panel.addView(enrollmentStatus);
+        connectButton = actionButton("Conectar");
+        connectButton.setEnabled(!masterLink.searching());
+        connectButton.setOnClickListener(v -> masterLink.connect());
+        panel.addView(connectButton);
+        content.addView(panel);
     }
 
     private void renderNav() {
@@ -675,9 +737,15 @@ public class MainActivity extends Activity {
         c.addView(text("El móvil y el servidor deben estar conectados a la misma Wi-Fi o LAN.", 13, MUTED, false));
         c.addView(text("Servidor: " + (server().isEmpty() ? "Sin configurar" : server()), 12, TEXT, false));
         c.addView(text("Token API: " + (token().isEmpty() ? "No configurado" : "Guardado en este dispositivo"), 12, MUTED, false));
-        Button config = actionButton("CONFIGURAR SERVIDOR");
-        config.setOnClickListener(v -> showConnectionDialog());
-        c.addView(config);
+        if (masterLink.hasCredential()) {
+            Button forget = secondaryButton("Olvidar vinculación");
+            forget.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("¿Olvidar la vinculación de este MASTER?")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Olvidar", (dialog, which) -> masterLink.forget())
+                .show());
+            c.addView(forget);
+        }
         Button test = secondaryButton("Probar conexión");
         test.setOnClickListener(v -> refreshAll());
         c.addView(test);
@@ -730,44 +798,18 @@ public class MainActivity extends Activity {
         Object v = obj.opt(key); return v == null ? fallback : String.valueOf(v);
     }
 
-    private void showConnectionDialog() {
-        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(18), dp(8), dp(18), dp(4));
-        EditText url = new EditText(this); url.setSingleLine(true); url.setText(server());
-        url.setHint("http://192.168.1.20:8080"); url.setTextColor(TEXT); url.setHintTextColor(MUTED);
-        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText apiToken = new EditText(this); apiToken.setSingleLine(true); apiToken.setText(token());
-        apiToken.setHint("Token individual del dispositivo"); apiToken.setTextColor(TEXT); apiToken.setHintTextColor(MUTED);
-        apiToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(url); form.addView(apiToken);
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Conectar con el PC central")
-            .setMessage("Introduce la IP local del PC y el token individual que has creado para este móvil en el panel del PC.")
-            .setView(form).setCancelable(false)
-            .setPositiveButton("Guardar y conectar", (d,w) -> {
-                String u = url.getText().toString().trim().replaceAll("/+$", "");
-                String t = apiToken.getText().toString().trim();
-                if (!(u.startsWith("http://") || u.startsWith("https://")) || t.isEmpty()) {
-                    message("Necesitas una dirección http:// o https:// y el token de la centralita.");
-                    showConnectionDialog(); return;
-                }
-                prefs().edit().putString(SERVER_KEY,u).putString(TOKEN_KEY,t).apply();
-                ((InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE))
-                    .hideSoftInputFromWindow(apiToken.getWindowToken(),0);
-                refreshAll();
-            }).setNegativeButton("Cancelar", (d,w) -> {
-                if (server().isEmpty()) message("Configura el servidor para utilizar la aplicación.");
-            }).show();
-    }
-
     private interface Success { void done(JSONObject data); }
     private interface Failure { void fail(String error); }
     private void request(String method, String path, String body, Success success, Failure failure) {
         final String base = server(), auth = token();
+        final boolean autoLinked = masterLink.hasCredential();
+        final Endpoint endpoint = masterLink.endpoint();
         io.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
-                conn = (HttpURLConnection)new URL(base + path).openConnection();
+                conn = autoLinked ? LanLink.open(endpoint, "/master" + path)
+                    : (HttpURLConnection)new URL(base + path).openConnection();
                 conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : 20000);
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
@@ -803,6 +845,7 @@ public class MainActivity extends Activity {
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
             if (currentPage.equals("Inicio")) renderPage();
+            if (masterLink.hasCredential()) return;
             if (error.contains("401") || error.contains("403") || error.contains("503")) message("La centralita rechazó la conexión. Comprueba que este móvil tenga un token individual con rol MASTER, que la IP coincida y que el token siga autorizado.\n\n" + error);
             else message("No se pudo conectar con el PC. Comprueba IP, puerto 8080 y Wi-Fi.\n\n" + error);
         });
@@ -822,5 +865,5 @@ public class MainActivity extends Activity {
         if (!"Inicio".equals(currentPage)) { currentPage = "Inicio"; renderPage(); }
         else super.onBackPressed();
     }
-    @Override protected void onDestroy() { super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onDestroy() { masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }

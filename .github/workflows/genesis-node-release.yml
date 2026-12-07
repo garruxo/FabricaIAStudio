@@ -2,7 +2,7 @@ name: Genesis NODE release candidate
 on:
   push:
     branches: [feature/autolink, feature/genesis-2.0]
-    paths: ['android-node/**', 'fabrica-shorts/**', '.github/workflows/genesis-node-release.yml']
+    paths: ['android-node/**', 'android-shared/**', 'fabrica-shorts/**', '.github/workflows/genesis-node-release.yml']
   workflow_dispatch:
 permissions:
   contents: read

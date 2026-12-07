@@ -5,6 +5,7 @@ import secrets
 import uuid
 import json
 import time
+import tempfile
 import hashlib
 import ipaddress
 import shutil
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short, _find_video_url, PEXELS_MAX_DOWNLOAD_MB, TTS_VOICE
 import autolink
+import master_link
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
@@ -34,17 +36,19 @@ MASTER_API_TOKEN = os.getenv("MASTER_API_TOKEN", "").strip()
 # uno persistente en el volumen de salida. No se imprime en los registros.
 if not MASTER_API_TOKEN or MASTER_API_TOKEN.upper().startswith("CAMBIA"):
     master_token_file = SALIDA_DIR / ".master_admin_token"
-    try:
-        MASTER_API_TOKEN = master_token_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        MASTER_API_TOKEN = ""
+    if not master_token_file.exists():
+        # Both listeners share this volume. Publish only a complete token, and
+        # let the first listener that creates the final path win.
+        with tempfile.NamedTemporaryFile(mode="w", dir=SALIDA_DIR, encoding="utf-8") as candidate:
+            candidate.write(secrets.token_urlsafe(48) + "\n")
+            candidate.flush()
+            try:
+                os.link(candidate.name, master_token_file)
+            except FileExistsError:
+                pass
+    MASTER_API_TOKEN = master_token_file.read_text(encoding="utf-8").strip()
     if not MASTER_API_TOKEN:
-        MASTER_API_TOKEN = secrets.token_urlsafe(48)
-        master_token_file.write_text(MASTER_API_TOKEN + "\n", encoding="utf-8")
-        try:
-            master_token_file.chmod(0o600)
-        except OSError:
-            pass
+        raise RuntimeError("El archivo .master_admin_token está vacío.")
     os.environ["MASTER_API_TOKEN"] = MASTER_API_TOKEN
 # cluster.py se importa antes de este bootstrap; sincronizamos el secreto.
 cluster.TOKEN = MASTER_API_TOKEN
@@ -89,6 +93,8 @@ class SelectModelRequest(BaseModel):
 
 def require_master_token(request: Request, authorization: str | None = Header(default=None)):
     """Acepta el token maestro o un token individual emitido para un dispositivo."""
+    if getattr(request.state, "autolink_master", False):
+        return True
     if not MASTER_API_TOKEN:
         raise HTTPException(
             status_code=503,
@@ -104,6 +110,8 @@ def require_master_token(request: Request, authorization: str | None = Header(de
 
 def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
     """Solo el token maestro puede crear, consultar o revocar credenciales."""
+    if getattr(request.state, "autolink_master", False):
+        return True
     if not MASTER_API_TOKEN:
         raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
     expected = f"Bearer {MASTER_API_TOKEN}"
@@ -114,6 +122,17 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
         return True
     raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
+
+
+def require_kali_operator(authorization: str | None = Header(default=None)):
+    if not authorization or not secrets.compare_digest(authorization, f"Bearer {MASTER_API_TOKEN}"):
+        raise HTTPException(403, "Inicia sesión con el token de la centralita en Kali.")
+
+
+app.add_api_route("/api/autolink/master/requests", master_link.pending, methods=["GET"],
+                  dependencies=[Depends(require_kali_operator)])
+app.add_api_route("/api/autolink/master/requests/{device_id}/approve", master_link.approve, methods=["POST"],
+                  dependencies=[Depends(require_kali_operator)])
 
 
 app.add_api_route("/api/autolink/requests", autolink.pending_nodes, methods=["GET"],

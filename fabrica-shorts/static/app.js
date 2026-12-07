@@ -68,9 +68,65 @@ $("#task-form")?.addEventListener("submit",async e=>{
   }catch(err){alert(err.message)}finally{button.disabled=false;button.textContent="Crear y enviar tarea"}
 });
 
+let selectedMasterRequest = null;
+const masterLinkDialog = $("#master-link-dialog");
+
+async function loadMasterRequests() {
+  const panel = $("#master-link-requests");
+  try {
+    const {requests} = await api("/api/autolink/master/requests");
+    panel.replaceChildren();
+    if (!requests.length) {
+      panel.textContent = "No hay solicitudes MASTER pendientes.";
+      return;
+    }
+    for (const request of requests) {
+      const row = document.createElement("article");
+      row.className = "device-row";
+      const name = document.createElement("strong");
+      name.textContent = request.name;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button secondary";
+      button.textContent = "Revisar";
+      button.addEventListener("click", () => {
+        selectedMasterRequest = request.id;
+        $("#master-link-form").reset();
+        $("#master-link-device").textContent = request.name;
+        $("#master-link-feedback").textContent = "";
+        masterLinkDialog.showModal();
+      });
+      row.append(name, button);
+      panel.append(row);
+    }
+  } catch (error) {
+    panel.textContent = error.message;
+  }
+}
+
+$("#master-link-cancel")?.addEventListener("click", () => masterLinkDialog.close());
+$("#master-link-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    await api("/api/autolink/master/requests/" + encodeURIComponent(selectedMasterRequest) + "/approve", {
+      method: "POST",
+      body: JSON.stringify({code: $("#master-link-code").value, grant_master: $("#master-link-grant").checked})
+    });
+    masterLinkDialog.close();
+    await loadDevices();
+  } catch (error) {
+    $("#master-link-feedback").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function loadDevices(){
+  await loadMasterRequests();
   const data=await api("/api/devices"),root=$("#device-list");
-  root.innerHTML=data.devices.length?data.devices.map(d=>'<article class="device-row"><div><strong>'+escapeHtml(d.name)+' · '+(d.role==='master'?'MASTER':'WORKER')+'</strong><small>IP: '+escapeHtml(d.ip_address)+' · Creado: '+new Date(d.created_at*1000).toLocaleString()+'</small><small class="'+(d.revoked_at?'status ready':'status')+'">'+(d.revoked_at?'REVOCADO':(d.role==='master'?'CONTROL TOTAL':'COLABORADOR'))+'</small></div>'+(!d.revoked_at?'<button class="button secondary revoke-device" data-id="'+escapeHtml(d.id)+'" type="button">Revocar</button>':'')+'</article>').join(""):'<p class="empty">Todavía no hay dispositivos autorizados.</p>';
+  root.innerHTML=data.devices.length?data.devices.map(d=>'<article class="device-row"><div><strong>'+escapeHtml(d.name)+' · '+(d.role==='master'?'MASTER':'WORKER')+'</strong><small>'+(d.ip_address==='AutoLink'?'AutoLink HTTPS':'IP: '+escapeHtml(d.ip_address))+' · Creado: '+new Date(d.created_at*1000).toLocaleString()+'</small><small class="'+(d.revoked_at?'status ready':'status')+'">'+(d.revoked_at?'REVOCADO':(d.role==='master'?'CONTROL TOTAL':'COLABORADOR'))+'</small></div>'+(!d.revoked_at?'<button class="button secondary revoke-device" data-id="'+escapeHtml(d.id)+'" type="button">Revocar</button>':'')+'</article>').join(""):'<p class="empty">Todavía no hay dispositivos autorizados.</p>';
   root.querySelectorAll(".revoke-device").forEach(button=>button.addEventListener("click",async()=>{
     if(!confirm("¿Revocar el acceso de este dispositivo?"))return;
     button.disabled=true;
@@ -86,7 +142,7 @@ $("#device-form")?.addEventListener("submit",async e=>{
     const panel=$("#new-device-token");panel.classList.remove("hidden");
     panel.innerHTML="";
     const title=document.createElement("strong");title.textContent="Token "+(result.role==="master"?"MASTER":"WORKER")+" · "+result.name+" · "+result.ip_address;
-    const warning=document.createElement("p");warning.textContent="Cópialo ahora y guárdalo en Ajustes de la aplicación móvil. Por seguridad no volverá a mostrarse.";
+    const warning=document.createElement("p");warning.textContent="Cópialo ahora para configurar un dispositivo anterior. Por seguridad no volverá a mostrarse.";
     const tokenText=document.createElement("textarea");tokenText.readOnly=true;tokenText.rows=3;tokenText.value=result.token;
     const copy=document.createElement("button");copy.type="button";copy.className="button";copy.textContent="Copiar token";
     copy.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(result.token);copy.textContent="Copiado";}catch(_){tokenText.select();document.execCommand("copy");copy.textContent="Seleccionado para copiar";}});

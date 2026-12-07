@@ -7,52 +7,28 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 import android.widget.Button;
 import android.widget.TextView;
+
+import com.fabrica.autolink.LanLink;
+import com.fabrica.autolink.LanLink.Endpoint;
 
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
-import java.net.SocketTimeoutException;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ScheduledFuture;
 
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 final class AutoLink {
-    private static final String QUERY = "GENESIS_AUTOLINK_2";
-    private static final int DISCOVERY_PORT = 38421;
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private final SharedPreferences preferences;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService network = Executors.newSingleThreadScheduledExecutor();
@@ -112,7 +88,7 @@ final class AutoLink {
             if (!current(session)) return;
             linked = preferences.contains("secret");
             try {
-                secret = linked ? readSecret() : randomBytes(32);
+                secret = linked ? LanLink.unseal(preferences.getString("secret", "")) : LanLink.randomBytes(32);
             } catch (Exception error) {
                 show(session, "No se pudo leer la vinculación. Pulsa Conectar para olvidarla.", true);
                 return;
@@ -136,13 +112,13 @@ final class AutoLink {
         try {
             if (endpoint == null) {
                 String pin = preferences.getString("fingerprint", "");
-                endpoint = discover(pin);
+                endpoint = LanLink.discover(pin);
             }
             String state = contact(endpoint);
             if (!current(session)) return;
             if ("connected".equals(state)) {
                 if (!linked) {
-                    if (!preferences.edit().putString("secret", protectSecret(secret))
+                    if (!preferences.edit().putString("secret", LanLink.seal(secret))
                             .putString("fingerprint", endpoint.fingerprint).commit()) {
                         throw new IOException("No se pudo guardar la vinculación");
                     }
@@ -162,7 +138,7 @@ final class AutoLink {
             // Keep the selected pin while a request is pending.
             try {
                 String pin = endpoint == null ? preferences.getString("fingerprint", "") : endpoint.fingerprint;
-                endpoint = discover(pin);
+                endpoint = LanLink.discover(pin);
             } catch (IOException ignored) {
                 // Retry using the last known address or discover again if none was found.
             }
@@ -185,79 +161,10 @@ final class AutoLink {
         });
     }
 
-    private static Endpoint discover(String pin) throws IOException {
-        byte[] prefix = QUERY.getBytes(StandardCharsets.US_ASCII);
-        byte[] challenge = Arrays.copyOf(prefix, prefix.length + 16);
-        System.arraycopy(randomBytes(16), 0, challenge, prefix.length, 16);
-        try (DatagramSocket socket = new DatagramSocket()) {
-            socket.setBroadcast(true);
-            for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                for (InterfaceAddress address : network.getInterfaceAddresses()) {
-                    InetAddress broadcast = address.getBroadcast();
-                    if (broadcast != null) sendDiscovery(socket, challenge, broadcast);
-                }
-            }
-            sendDiscovery(socket, challenge, InetAddress.getByName("255.255.255.255"));
-            long until = SystemClock.elapsedRealtime() + 1800;
-            while (SystemClock.elapsedRealtime() < until) {
-                socket.setSoTimeout((int) Math.max(1, until - SystemClock.elapsedRealtime()));
-                DatagramPacket reply = new DatagramPacket(new byte[128], 128);
-                socket.receive(reply);
-                byte[] bytes = reply.getData();
-                if (reply.getPort() != DISCOVERY_PORT || reply.getLength() <= challenge.length ||
-                        !Arrays.equals(challenge, Arrays.copyOf(bytes, challenge.length))) continue;
-                String[] fields = new String(bytes, challenge.length,
-                        reply.getLength() - challenge.length, StandardCharsets.US_ASCII).split(" ");
-                if (fields.length != 2 || !fields[0].matches("[0-9]{1,5}") ||
-                        !fields[1].matches("[0-9a-f]{64}") || (!pin.isEmpty() && !pin.equals(fields[1]))) continue;
-                int port = Integer.parseInt(fields[0]);
-                if (port > 0 && port <= 65535) return new Endpoint(reply.getAddress().getHostAddress(), port, fields[1]);
-            }
-        }
-        throw new SocketTimeoutException("Centralita no encontrada");
-    }
-
-    private static void sendDiscovery(DatagramSocket socket, byte[] challenge, InetAddress address) {
-        try {
-            socket.send(new DatagramPacket(challenge, challenge.length, address, DISCOVERY_PORT));
-        } catch (IOException ignored) {
-            // Some interfaces block broadcast. Continue with the remaining interfaces.
-        }
-    }
-
     private String contact(Endpoint endpoint) throws Exception {
-        SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(null, new TrustManager[]{new X509TrustManager() {
-            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-
-            @Override public void checkClientTrusted(X509Certificate[] chain, String authType)
-                    throws CertificateException {
-                throw new CertificateException("Certificado de cliente inesperado");
-            }
-
-            @Override public void checkServerTrusted(X509Certificate[] chain, String authType)
-                    throws CertificateException {
-                try {
-                    if (chain.length > 0 && endpoint.fingerprint.equals(hex(hash(chain[0].getEncoded())))) {
-                        chain[0].checkValidity();
-                        return;
-                    }
-                    throw new CertificateException("La identidad de la centralita ha cambiado");
-                } catch (java.security.GeneralSecurityException error) {
-                    throw new CertificateException(error);
-                }
-            }
-        }}, null);
-        URL url = new URL("https", endpoint.host, endpoint.port, "/api/autolink/connect");
-        HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
-        connection.setSSLSocketFactory(tls.getSocketFactory());
-        // The TLS trust manager verifies the exact certificate, including after a DHCP address change.
-        connection.setHostnameVerifier((host, session) -> endpoint.host.equals(host));
-        connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(2500);
-        connection.setReadTimeout(3500);
+        HttpsURLConnection connection = LanLink.open(endpoint, "/api/autolink/connect");
         connection.setRequestMethod("POST");
-        connection.setRequestProperty("Authorization", "Bearer " + hex(secret));
+        connection.setRequestProperty("Authorization", "Bearer " + LanLink.hex(secret));
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setDoOutput(true);
         String model = "Android · " + Build.MODEL;
@@ -285,79 +192,11 @@ final class AutoLink {
         }
     }
 
-    private static SecretKey storageKey() throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        String alias = "genesis-autolink";
-        SecretKey existing = (SecretKey) store.getKey(alias, null);
-        if (existing != null) return existing;
-        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(alias,
-                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build());
-        return generator.generateKey();
-    }
-
-    private static String protectSecret(byte[] secret) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, storageKey());
-        return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + "." +
-                Base64.encodeToString(cipher.doFinal(secret), Base64.NO_WRAP);
-    }
-
-    private byte[] readSecret() throws Exception {
-        String[] parts = preferences.getString("secret", "").split("[.]");
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, storageKey(),
-                new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
-        return cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP));
-    }
-
     private static String confirmationCode(byte[] secret, String fingerprint) throws Exception {
         byte[] material = Arrays.copyOf(secret, 64);
-        System.arraycopy(unhex(fingerprint), 0, material, 32, 32);
-        long value = java.nio.ByteBuffer.wrap(hash(material)).getInt() & 0xffffffffL;
+        System.arraycopy(LanLink.unhex(fingerprint), 0, material, 32, 32);
+        long value = java.nio.ByteBuffer.wrap(LanLink.hash(material)).getInt() & 0xffffffffL;
         return String.format(Locale.ROOT, "%08d", value % 100_000_000);
     }
 
-    private static byte[] hash(byte[] value) throws java.security.NoSuchAlgorithmException {
-        return MessageDigest.getInstance("SHA-256").digest(value);
-    }
-
-    private static byte[] randomBytes(int size) {
-        byte[] bytes = new byte[size];
-        RANDOM.nextBytes(bytes);
-        return bytes;
-    }
-
-    private static String hex(byte[] value) {
-        StringBuilder text = new StringBuilder(value.length * 2);
-        for (byte item : value) {
-            text.append(Character.forDigit((item & 255) >>> 4, 16));
-            text.append(Character.forDigit(item & 15, 16));
-        }
-        return text.toString();
-    }
-
-    private static byte[] unhex(String value) {
-        byte[] bytes = new byte[value.length() / 2];
-        for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = (byte) Integer.parseInt(value.substring(2 * i, 2 * i + 2), 16);
-        }
-        return bytes;
-    }
-
-    private static final class Endpoint {
-        final String host;
-        final int port;
-        final String fingerprint;
-
-        Endpoint(String host, int port, String fingerprint) {
-            this.host = host;
-            this.port = port;
-            this.fingerprint = fingerprint;
-        }
-    }
 }

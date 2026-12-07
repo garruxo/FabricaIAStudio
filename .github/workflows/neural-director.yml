@@ -31,6 +31,28 @@ jobs:
         run: |
           python3 -m pip install -r requirements.txt pytest httpx
           python3 -m pytest -q
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test MASTER first connection on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: cd android-master && gradle --no-daemon :app:connectedDebugAndroidTest
+      - name: Upload MASTER test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-master-autolink-test-reports
+          path: |
+            android-master/app/build/reports/androidTests/
+            android-master/app/build/outputs/androidTest-results/
+          if-no-files-found: warn
       - name: Build
         working-directory: android-master
         run: gradle --no-daemon :app:assembleDebug

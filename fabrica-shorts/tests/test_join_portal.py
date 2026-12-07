@@ -41,11 +41,12 @@ def test_expired_invitation():
 def test_https_public_routes_are_limited():
     from portal_server import app as portal_app
     routes = {(route.path, method) for route in portal_app.routes
-              for method in (route.methods or [])}
+              for method in (getattr(route, "methods", None) or [])}
     assert ("/unirse/{code}", "GET") in routes
     assert ("/unirse/{code}", "POST") in routes
     assert routes == {
         ("/unirse/{code}", "GET"),
         ("/unirse/{code}", "POST"),
         ("/api/autolink/connect", "POST"),
+        ("/api/autolink/master/connect", "POST"),
     }

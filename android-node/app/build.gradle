@@ -1,5 +1,6 @@
 plugins { id "com.android.application" }
 android {
+    sourceSets.main.java.srcDir("../../android-shared/src/main/java")
  namespace "com.fabrica.genesisnode"
  compileSdk 35
  useLibrary 'android.test.runner'

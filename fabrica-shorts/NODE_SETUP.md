@@ -227,3 +227,19 @@ MASTER puede revocar el acceso desde la ficha del nodo. Para volver a
 vincularlo o para cambiar de certificado, selecciona **Conectar → Olvidar
 vinculación** y repite la aprobación. Tras renovar el certificado, reinicia
 `portal_https` y `autolink_discovery`.
+
+### Primera conexión de GENESIS MASTER
+
+1. Arranca `maestro`, `portal_https` y `autolink_discovery` con los mismos
+   archivos Compose indicados arriba. Abre el panel web de Kali e inicia sesión
+   con el token de la centralita.
+2. En la app MASTER, pulsa **Conectar**. El móvil descubre la centralita y
+   muestra un código de ocho cifras.
+3. En Kali abre **Dispositivos y autorizaciones → Vincular GENESIS MASTER**.
+   Selecciona la solicitud del móvil, introduce el código que muestra el
+   dispositivo y confirma **Conceder rol MASTER**.
+
+MASTER recibe su credencial individual por HTTPS y la guarda cifrada con
+Android Keystore. Se reconecta automáticamente, aunque cambie la IP. Puedes
+revocar el acceso desde **Dispositivos y autorizaciones**. Las instalaciones
+anteriores que ya tengan una URL y un token guardados siguen usando esos datos.
