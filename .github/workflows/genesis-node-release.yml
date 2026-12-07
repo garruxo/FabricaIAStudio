@@ -21,6 +21,32 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Audiovisual instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            cd android-node && gradle --no-daemon :app:connectedDebugAndroidTest
+            adb logcat -d -s GENESIS_TEST:I > genesis-audio-test.log
+      - name: Upload audiovisual test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-node-media-test-reports
+          path: |
+            android-node/app/build/reports/androidTests/
+            android-node/app/build/outputs/androidTest-results/
+            genesis-audio-test.log
+            android-node/genesis-audio-test.log
+          if-no-files-found: warn
       - name: Build unsigned release
         working-directory: android-node
         run: gradle --no-daemon :app:assembleRelease
