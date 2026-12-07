@@ -118,6 +118,7 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
 # Independent, expiring invitations for locally hosted NODE installers.
 from fastapi.responses import HTMLResponse
 from html import escape
+from contextlib import closing
 
 class JoinInvitation(BaseModel):
     name: str = Field(min_length=1, max_length=80)
@@ -135,8 +136,8 @@ def _join_lookup(code):
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
         raise HTTPException(404, "Invitación no disponible")
     digest = hashlib.sha256(code.encode()).hexdigest()
-    with _join_db() as db:
-        row = db.execute("SELECT * FROM join_invitations WHERE digest=? AND expires>? AND revoked IS NULL",
+    with closing(_join_db()) as db, db:
+        row = db.execute("SELECT * FROM join_invitations WHERE digest=? AND expires>? AND revoked IS NULL AND accepted IS NULL",
                          (digest, time.time())).fetchone()
     if not row:
         raise HTTPException(404, "Invitación no disponible")
@@ -147,14 +148,16 @@ def create_join_invitation(body: JoinInvitation):
     code = secrets.token_urlsafe(32)
     digest = hashlib.sha256(code.encode()).hexdigest()
     expires = time.time() + body.expires_minutes * 60
-    with _join_db() as db:
+    with closing(_join_db()) as db, db:
         db.execute("INSERT INTO join_invitations(digest,name,expires) VALUES(?,?,?)",
                    (digest, body.name, expires))
     return {"path": "/unirse/" + code, "expires": expires, "id": digest}
 
 @app.delete("/api/deployment/invitations/{invitation_id}", dependencies=[Depends(require_admin_token)])
 def revoke_join_invitation(invitation_id: str):
-    with _join_db() as db:
+    if not re.fullmatch(r"[a-f0-9]{64}", invitation_id):
+        raise HTTPException(404, "Invitación no disponible")
+    with closing(_join_db()) as db, db:
         db.execute("UPDATE join_invitations SET revoked=? WHERE digest=?", (time.time(), invitation_id))
     return {"ok": True}
 
@@ -181,13 +184,15 @@ La instalación requiere tu confirmación. Descargar no concede acceso a la fáb
 {action}<p>Si no deseas colaborar, cierra esta página.</p></main></html>""", headers=_JOIN_HEADERS)
 
 @app.post("/unirse/{code}", include_in_schema=False)
-def download_join_installer(code: str):
+def download_join_installer(code: str, request: Request):
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Solicitud externa no permitida")
     digest, _ = _join_lookup(code)
-    root = (SALIDA_DIR / "installers").resolve()
-    target = (root / "genesis-node.apk").resolve()
-    if root not in target.parents or not target.is_file():
+    root = SALIDA_DIR / "installers"
+    target = root / "genesis-node.apk"
+    if root.is_symlink() or target.is_symlink() or not target.is_file():
         raise HTTPException(503, "Instalador NODE no disponible")
-    with _join_db() as db:
+    with closing(_join_db()) as db, db:
         result = db.execute("UPDATE join_invitations SET accepted=? WHERE digest=? AND expires>? AND revoked IS NULL",
                             (time.time(), digest, time.time()))
         if not result.rowcount:
