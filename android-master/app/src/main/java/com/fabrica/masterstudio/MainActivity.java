@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private NeuralMap neuralMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
+    private AlertDialog pairingDialog;
     private MasterLink masterLink;
     private com.fabrica.autolink.Evolution evolution;
     private String linkStatus = "Pulsa Conectar para vincular MASTER.";
@@ -104,6 +105,7 @@ public class MainActivity extends Activity {
         live.postDelayed(tick, 1000);
     }
     @Override protected void onStop(){
+        if (pairingDialog != null) pairingDialog.dismiss();
         masterLink.stop();
         polling = false;
         syncSynapse();
@@ -235,6 +237,9 @@ public class MainActivity extends Activity {
         connectButton.setEnabled(!masterLink.searching());
         connectButton.setOnClickListener(v -> masterLink.connect());
         panel.addView(connectButton);
+        TextView methods = text("Escanear QR o usar IP", 15, ACCENT, true);
+        methods.setOnClickListener(v -> com.fabrica.autolink.PairingUi.methods(this, masterLink::connect, masterLink::connect));
+        panel.addView(methods);
         content.addView(panel);
     }
 
@@ -614,6 +619,10 @@ public class MainActivity extends Activity {
     }
 
     private void showAutoLinkRequests() {
+        if (masterLink.hasCredential()) {
+            showMobilePairing();
+            return;
+        }
         request("GET", "/api/autolink/requests", null, data -> {
             JSONArray requests = data.optJSONArray("requests");
             if (requests == null || requests.length() == 0) {
@@ -639,6 +648,89 @@ public class MainActivity extends Activity {
                         .show();
                 }).setNegativeButton("Cerrar", null).show();
         }, error -> message("No se pudieron cargar las solicitudes: " + error));
+    }
+
+    private static final String MOBILE_PAIRING = "/api/autolink/mobile/nodes";
+
+    private void showMobilePairing() {
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(dp(18), dp(12), dp(18), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(rows);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Solicitudes AutoLink de NODE")
+            .setView(scroll).setNegativeButton("Cerrar", null).create();
+        pairingDialog = dialog;
+        Runnable refresh = new Runnable() {
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                request("GET", MOBILE_PAIRING, null, result -> {
+                    if (!dialog.isShowing()) return;
+                    rows.removeAllViews();
+                    JSONArray entries = result.optJSONArray("requests");
+                    if (entries == null || entries.length() == 0) rows.addView(text("Sin solicitudes pendientes", 15, MUTED, false));
+                    if (entries != null) for (int i = 0; i < entries.length(); i++) {
+                        JSONObject node = entries.optJSONObject(i);
+                        if (node == null) continue;
+                        Button row = actionButton(node.optString("name") + " · "
+                            + com.fabrica.autolink.PairingUi.time(node.optLong("remaining_ms")));
+                        row.setOnClickListener(v -> {
+                            dialog.dismiss();
+                            confirmMobilePairing(node);
+                        });
+                        rows.addView(row);
+                    }
+                    live.postDelayed(this, 2000);
+                }, error -> {
+                    if (!dialog.isShowing()) return;
+                    rows.removeAllViews();
+                    rows.addView(text(error, 15, MUTED, false));
+                    live.postDelayed(this, 2000);
+                });
+            }
+        };
+        dialog.setOnDismissListener(d -> {
+            live.removeCallbacks(refresh);
+            if (pairingDialog == dialog) pairingDialog = null;
+        });
+        dialog.show();
+        refresh.run();
+    }
+
+    private void confirmMobilePairing(JSONObject node) {
+        String id = node.optString("id"), challenge = node.optString("challenge");
+        if (!id.matches("android-[0-9a-f]{32}") || !challenge.matches("[0-9a-f]{32}")) return;
+        EditText code = new EditText(this);
+        code.setHint("Código de 8 cifras que muestra NODE");
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        AlertDialog review = new AlertDialog.Builder(this).setTitle(node.optString("name"))
+            .setView(code).setNegativeButton("Volver", (d, w) -> showMobilePairing())
+            .setNeutralButton("Rechazar", (d, w) -> sendMobilePairing(id, challenge, null))
+            .setPositiveButton("Autorizar NODE", null).create();
+        pairingDialog = review;
+        review.setOnDismissListener(d -> { if (pairingDialog == review) pairingDialog = null; });
+        review.show();
+        review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String entered = code.getText().toString();
+            if (!entered.matches("[0-9]{8}")) {
+                code.setError("Introduce las ocho cifras");
+                return;
+            }
+            review.dismiss();
+            sendMobilePairing(id, challenge, entered);
+        });
+    }
+
+    private void sendMobilePairing(String id, String challenge, String code) {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("challenge", challenge);
+            if (code != null) body.put("code", code);
+        } catch (org.json.JSONException invalid) { return; }
+        request("POST", MOBILE_PAIRING + "/" + id + (code == null ? "/reject" : "/approve"),
+            body.toString(), result -> { if (polling) showMobilePairing(); },
+            error -> { if (polling) message(error); });
     }
 
     private void editDepartments(JSONObject node) {
@@ -1077,6 +1169,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (com.fabrica.autolink.PairingUi.result(this, requestCode, resultCode, result, masterLink::connect)) return;
         if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
     }
 

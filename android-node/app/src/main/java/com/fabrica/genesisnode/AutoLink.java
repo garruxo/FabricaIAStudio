@@ -18,6 +18,7 @@ import android.widget.Button;
 import android.widget.TextView;
 
 import com.fabrica.autolink.LanLink;
+import com.fabrica.autolink.PairingUi;
 import com.fabrica.autolink.LanLink.Endpoint;
 
 import org.json.JSONObject;
@@ -60,7 +61,6 @@ final class AutoLink {
     private volatile int generation;
     private Endpoint endpoint;
     private byte[] secret;
-    private long deadline;
     private boolean linked;
     private long cpuAt, cpuConsumed;
     private Double cpuPercent;
@@ -91,7 +91,7 @@ final class AutoLink {
     void start() {
         active = true;
         updateResources();
-        if (preferences.contains("secret")) begin();
+        if (preferences.contains("secret") || preferences.getBoolean("pairing_in_progress", false)) begin();
     }
 
     void stop() {
@@ -106,6 +106,17 @@ final class AutoLink {
         network.shutdownNow();
     }
 
+    void connect(Endpoint selected) {
+        if (preferences.contains("secret")) return;
+        if (selected != null) {
+            SharedPreferences.Editor edit = preferences.edit().putString("pairing_address", PairingUi.address(selected))
+                .putString("fingerprint", selected.fingerprint).putBoolean("pairing_in_progress", true);
+            if (!selected.fingerprint.equals(preferences.getString("fingerprint", ""))) edit.remove("renew");
+            edit.apply();
+        }
+        begin();
+    }
+
     private void begin() {
         if (!active) return;
         int session = ++generation;
@@ -116,13 +127,14 @@ final class AutoLink {
             if (!current(session)) return;
             linked = preferences.contains("secret");
             try {
-                secret = linked ? LanLink.unseal(preferences.getString("secret", "")) : LanLink.randomBytes(32);
+                secret = linked ? LanLink.unseal(preferences.getString("secret", "")) : PairingUi.identity(preferences);
             } catch (Exception error) {
                 show(session, "No se pudo leer la vinculación. Pulsa Conectar para olvidarla.", true);
                 return;
             }
-            endpoint = null;
-            deadline = SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(5);
+            if (!linked) preferences.edit().putBoolean("pairing_in_progress", true).apply();
+            String address = preferences.getString("pairing_address", "");
+            endpoint = address.isEmpty() ? null : PairingUi.endpoint(address);
             attempt(session);
         }, 0, TimeUnit.SECONDS);
     }
@@ -133,24 +145,35 @@ final class AutoLink {
 
     private void attempt(int session) {
         if (!current(session)) return;
-        if (!linked && SystemClock.elapsedRealtime() >= deadline) {
-            show(session, "La solicitud ha caducado. Pulsa Conectar para intentarlo de nuevo.", true);
-            return;
-        }
         try {
             if (endpoint == null) {
                 String pin = preferences.getString("fingerprint", "");
                 endpoint = LanLink.discover(pin);
             }
-            String state = contact(endpoint);
+            JSONObject data = contact(endpoint, "");
             if (!current(session)) return;
-            if ("connected".equals(state)) {
+            if ("offered".equals(data.getString("status"))) {
+                preferences.edit().putString("fingerprint", endpoint.fingerprint)
+                    .putString("pairing_address", PairingUi.address(endpoint)).apply();
+                data = contact(endpoint, data.getString("challenge"));
+            }
+            if (!current(session)) return;
+            String state = data.getString("status");
+            String challenge = data.optString("challenge");
+            if ("connected".equals(state) || "maintenance".equals(state)) {
                 if (!linked) {
                     if (!preferences.edit().putString("secret", LanLink.seal(secret))
-                            .putString("fingerprint", endpoint.fingerprint).commit()) {
+                            .putString("fingerprint", endpoint.fingerprint)
+                            .putString("pairing_address", PairingUi.address(endpoint))
+                            .remove("pairing_in_progress").remove("renew").commit()) {
                         throw new IOException("No se pudo guardar la vinculación");
                     }
                     linked = true;
+                }
+                if ("maintenance".equals(state)) {
+                    show(session, "Vinculado. Autorización de producción pendiente en SENTINEL.", true);
+                    schedule(session, 8);
+                    return;
                 }
                 show(session, "● Conectado a la centralita", true);
                 updateResources();
@@ -162,10 +185,19 @@ final class AutoLink {
                 }
                 schedule(session, acceptsTasks ? 8 : 20);
             } else if ("pending".equals(state) && !linked) {
-                show(session, "Pendiente de aprobación. Comprueba en MASTER el código " +
-                        confirmationCode(secret, endpoint.fingerprint), false);
-                schedule(session, 3);
+                preferences.edit().putString("fingerprint", endpoint.fingerprint)
+                    .putString("pairing_address", PairingUi.address(endpoint)).remove("renew").apply();
+                String code = challenge.isEmpty() ? confirmationCode(secret, endpoint.fingerprint)
+                    : PairingUi.code(secret, endpoint.fingerprint, challenge, false);
+                show(session, "Pendiente de aprobación · " + code
+                    + (challenge.isEmpty() ? "" : " · " + PairingUi.time(data.optLong("remaining_ms"))), false);
+                schedule(session, 2);
+            } else if ("expired".equals(state) || "rejected".equals(state)) {
+                preferences.edit().putString("renew", challenge).remove("pairing_in_progress").apply();
+                show(session, "Solicitud " + ("expired".equals(state) ? "caducada" : "rechazada")
+                    + ". Pulsa Conectar para renovar el código.", true);
             } else {
+                preferences.edit().remove("pairing_in_progress").apply();
                 show(session, "Vinculación desconocida o revocada. Pulsa Conectar para olvidarla.", true);
             }
         } catch (Exception failure) {
@@ -417,22 +449,28 @@ final class AutoLink {
         return data;
     }
 
-    private String contact(Endpoint endpoint) throws Exception {
+    private JSONObject contact(Endpoint endpoint, String activation) throws Exception {
         HttpsURLConnection connection = LanLink.open(endpoint, "/api/autolink/connect");
         connection.setRequestMethod("POST");
         connection.setRequestProperty("Authorization", "Bearer " + LanLink.hex(secret));
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setDoOutput(true);
         String model = "Android · " + Build.MODEL;
-        byte[] body = new JSONObject().put("name", model.substring(0, Math.min(model.length(), 80))).put("enroll", !linked).put("telemetry", linked ? telemetry() : new JSONObject())
-                .toString().getBytes(StandardCharsets.UTF_8);
+        JSONObject payload = new JSONObject().put("name", model.substring(0, Math.min(model.length(), 80)))
+            .put("enroll", !linked).put("telemetry", linked ? telemetry() : new JSONObject()).put("protocol", 3);
+        if (!activation.isEmpty()) payload.put("activate", activation);
+        else if (!linked) {
+            String renewal = preferences.getString("renew", "");
+            if (!renewal.isEmpty()) payload.put("renew", renewal);
+        }
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
         connection.setFixedLengthStreamingMode(body.length);
         try {
             try (java.io.OutputStream output = connection.getOutputStream()) {
                 output.write(body);
             }
             int code = connection.getResponseCode();
-            if (code == 403 && linked) return "revoked";
+            if (code == 403 && linked) return new JSONObject().put("status", "revoked");
             if (code != 200) throw new IOException("HTTP " + code);
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream response = new ByteArrayOutputStream();
@@ -441,7 +479,7 @@ final class AutoLink {
                     if (response.size() + count > 2048) throw new IOException("Respuesta demasiado larga");
                     response.write(buffer, 0, count);
                 }
-                return new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8)).getString("status");
+                return new JSONObject(new String(response.toByteArray(), StandardCharsets.UTF_8));
             }
         } finally {
             connection.disconnect();

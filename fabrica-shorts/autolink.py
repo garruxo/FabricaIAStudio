@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 import cluster
 import sentinel
+import pairing
 from telemetry import measured_fields
 
 TTL = 300
@@ -21,6 +22,9 @@ SECRET = re.compile(r"[0-9a-f]{64}")
 class Enrollment(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     enroll: bool = True
+    protocol: int = Field(default=2, ge=2, le=3)
+    activate: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    renew: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=12)
 
 
@@ -30,6 +34,7 @@ def database():
         id TEXT PRIMARY KEY, digest TEXT NOT NULL, name TEXT NOT NULL,
         code TEXT NOT NULL, expires REAL NOT NULL, approved INTEGER NOT NULL DEFAULT 0
     )""")
+    pairing.schema(db)
     return db
 
 
@@ -60,7 +65,7 @@ def connect_node(body: Enrollment, request: Request, response: Response,
     now = time.time()
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("DELETE FROM autolink WHERE approved=0 AND expires<=?", (now,))
+        db.execute("DELETE FROM autolink WHERE approved=0 AND expires<=? AND id NOT IN (SELECT device FROM pairing WHERE role='node')", (now,))
         row = db.execute("SELECT * FROM autolink WHERE id=? AND digest=?", (node_id, digest)).fetchone()
         if row and row["approved"] < 0:
             raise HTTPException(403, "Vinculación revocada.")
@@ -77,8 +82,13 @@ def connect_node(body: Enrollment, request: Request, response: Response,
             return {"status": "connected", "node_id": node_id}
         if not body.enroll:
             raise HTTPException(403, "Vinculación desconocida.")
+        if body.protocol == 3:
+            return pairing.request(db, "node", node_id, body, secret, request.app.state.autolink_fingerprint,
+                                   now, TTL, MAX_PENDING)
+        if db.execute("SELECT 1 FROM pairing WHERE role='node' AND device=?", (node_id,)).fetchone():
+            raise HTTPException(409, "Utiliza AutoLink 3 para esta solicitud.")
         if row is None:
-            if db.execute("SELECT COUNT(*) FROM autolink WHERE approved=0").fetchone()[0] >= MAX_PENDING:
+            if db.execute("SELECT COUNT(*) FROM autolink WHERE approved=0 AND id NOT IN (SELECT device FROM pairing WHERE role='node')").fetchone()[0] >= MAX_PENDING:
                 raise HTTPException(429, "Hay demasiadas solicitudes pendientes.")
             code = confirmation_code(secret, request.app.state.autolink_fingerprint)
             db.execute("INSERT INTO autolink(id,digest,name,code,expires) VALUES(?,?,?,?,?)",
@@ -87,13 +97,20 @@ def connect_node(body: Enrollment, request: Request, response: Response,
 
 
 def pending_nodes():
-    with closing(database()) as db:
-        rows = db.execute("SELECT id,name,code FROM autolink WHERE approved=0 AND expires>? ORDER BY expires",
-                          (time.time(),)).fetchall()
-    return {"requests": [dict(row) for row in rows]}
+    with closing(database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        pairing.expire(db, "node", now)
+        rows = db.execute("""SELECT a.id,a.name,a.code,p.nonce AS challenge,a.expires
+                             FROM autolink a LEFT JOIN pairing p ON p.role='node' AND p.device=a.id
+                             WHERE a.approved=0 AND a.expires>? ORDER BY a.expires""", (now,)).fetchall()
+    return {"requests": [{"id":row["id"], "name":row["name"], "challenge":row["challenge"],
+                          "remaining_ms":max(0,int((row["expires"]-now)*1000))}
+                         if row["challenge"] else {"id":row["id"],"name":row["name"],"code":row["code"]}
+                         for row in rows]}
 
 
-def approve_node(node_id: str, *, code=None):
+def approve_node(node_id: str, *, code=None, challenge=None):
     now = time.time()
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -101,9 +118,16 @@ def approve_node(node_id: str, *, code=None):
         if not row:
             raise HTTPException(404, "La solicitud ha caducado.")
         if not row["approved"]:
+            attempt = db.execute("SELECT nonce FROM pairing WHERE role='node' AND device=?", (node_id,)).fetchone()
+            if attempt and (code is None or challenge != attempt["nonce"]):
+                raise HTTPException(409, "Revisa el código de la solicitud vigente.")
             if code is not None and not secrets.compare_digest(row["code"], code):
+                if attempt:
+                    pairing.failed_node_code(db, node_id, challenge, now)
+                    db.commit()
                 raise HTTPException(403, "El código no coincide.")
             db.execute("UPDATE autolink SET approved=1,code='' WHERE id=?", (node_id,))
+            pairing.finish(db, "node", node_id, "approved", now)
             db.execute("""INSERT INTO nodes(id,name,role,capabilities,last_seen,status,metadata)
                           VALUES(?,?,'junior','[]',?,'offline','{"platform":"Android","autolink":true}')""",
                        (node_id, row["name"], now))

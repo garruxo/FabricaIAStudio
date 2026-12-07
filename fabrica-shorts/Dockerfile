@@ -12,6 +12,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-RUN mkdir -p /app/salida
+RUN chmod 0644 /app/Dockerfile && mkdir -p /app/salida
 EXPOSE 8080
 CMD ["uvicorn", "maestro:app", "--host", "0.0.0.0", "--port", "8080"]

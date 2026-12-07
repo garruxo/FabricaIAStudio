@@ -205,14 +205,24 @@ function updateHistory(){
   const workflows=(topology.workflows||[]).slice(0,10).map(flow=>make("p",flow.stage+" · "+flow.status,"entry"));
   $("production").replaceChildren(...workflows,...stages,...tasks);
 }
+let requestsLoading = false;
+let pairingQr;
 async function loadRequests(){
-  approvals=await (await api("requests")).json();
+  if (!token || requestsLoading) return;
+  requestsLoading = true;
+  const session = token;
+  try {
+  const snapshot = await (await api("requests")).json();
+  if (session !== token) return;
+  approvals = snapshot;
   const root=$("requests");root.replaceChildren();
   for(const [kind,items] of [["master",approvals.masters],["node",approvals.nodes]]){
-    for(const device of items)root.append(button("Revisar "+device.name,()=>{
-      request={kind,id:device.id};$("approval-form").reset();
+    for(const device of items)root.append(button("Revisar "+device.name+
+      (device.remaining_ms == null ? "" : " · "+pairingTime(device.remaining_ms)),()=>{
+      request={kind,id:device.id,challenge:device.challenge};$("approval-form").reset();
       $("approval-status").textContent="";
       $("approval-title").textContent="Autorizar "+device.name;
+      $("reject-pairing").hidden=!device.challenge;
       $("grant-label").hidden=kind!=="master";
       $("approval-form").elements.grant.required=kind==="master";$("approval").showModal();
     }));
@@ -225,16 +235,44 @@ async function loadRequests(){
       }
     }));
   }
+  if ($("approval").open && request?.challenge &&
+      ![...approvals.masters,...approvals.nodes].some(row=>row.challenge===request.challenge)) {
+    $("approval-status").textContent="La solicitud ya no está pendiente.";
+  }
+  } finally { requestsLoading = false; }
+
 }
 $("approval-form").onsubmit=async event=>{
   event.preventDefault();const form=event.target;
   const submit=event.submitter;submit.disabled=true;
   try{
     await api("requests/"+request.kind+"/"+encodeURIComponent(request.id),"POST",
-      {code:form.elements.code.value,grant_master:form.elements.grant.checked});
+      {code:form.elements.code.value,grant_master:form.elements.grant.checked,challenge:request.challenge});
     $("approval").close();await loadRequests();
   }catch(e){$("approval-status").textContent=e.message;}finally{submit.disabled=false;}
 };
+function pairingTime(ms) {
+  const secs=Math.max(0,Math.ceil(ms/1000));
+  return Math.floor(secs/60)+":"+String(secs%60).padStart(2,"0");
+}
+$("reject-pairing").onclick=async()=>{
+  if (!request?.challenge || !confirm("¿Rechazar esta solicitud?")) return;
+  try {
+    await api("requests/"+request.kind+"/"+encodeURIComponent(request.id)+"/reject","POST",{challenge:request.challenge});
+    $("approval").close(); await loadRequests();
+  } catch (error) {$("approval-status").textContent=error.message;}
+};
+$("pairing-qr").onclick=async()=>{
+  try {
+    const response=await api("pairing/qr");
+    if (pairingQr) URL.revokeObjectURL(pairingQr);
+    pairingQr=URL.createObjectURL(await response.blob());
+    $("pairing-image").src=pairingQr;
+    $("pairing-image").hidden=false;
+    $("pairing-address").textContent=response.headers.get("X-Pairing-Address");
+  } catch (error) {report(error);}
+};
+setInterval(()=>{if(token&&!document.hidden)loadRequests().catch(report);},2000);
 $("cancel").onclick=()=>$("approval").close();
 $("refresh").onclick=()=>loadRequests().catch(report);
 $("order").onsubmit=async event=>{
@@ -250,7 +288,9 @@ $("login").onsubmit=async event=>{
   }catch(error){token="";report(error);}
 };
 $("logout").onclick=()=>{
-  stopLive();token="";topology={};transfers={active:[],history:[],production:[]};selected=null;$("detail").replaceChildren();
+  stopLive();token="";
+  if (pairingQr) URL.revokeObjectURL(pairingQr);
+  pairingQr=undefined;$("pairing-image").hidden=true;$("pairing-address").textContent="";topology={};transfers={active:[],history:[],production:[]};selected=null;$("detail").replaceChildren();
   $("console").hidden=true;$("logout").hidden=true;$("login").hidden=false;$("signal").textContent="Sesión cerrada";
 };
 $("reset").onclick=()=>{zoom=1;dx=dy=0;draw();};

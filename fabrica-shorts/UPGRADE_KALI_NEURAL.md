@@ -77,3 +77,29 @@ Los APK de CI se firman con una clave de depuración. Para actualizar una app
 instalada conservando sus datos, Android exige un APK firmado con la misma
 clave que la instalación anterior. Con una firma diferente hace falta una
 instalación limpia y una nueva vinculación.
+
+## AutoLink 3.0
+
+Actualiza CENTRAL antes de distribuir los APK nuevos. Usa el volumen de datos existente
+y conserva `.env`, el certificado TLS y su clave. Las tablas de solicitudes y auditoría
+se crean al usar AutoLink y no sustituyen las vinculaciones ni las autorizaciones existentes.
+
+1. Abre Neural Core en Kali y autentícate como operador. Comprueba que
+   `GENESIS_PORTAL_ORIGIN` apunta al origen HTTPS de CENTRAL accesible por los móviles.
+2. En MASTER o NODE, pulsa **Conectar** para descubrir CENTRAL. Si la red filtra
+   las difusiones UDP, elige el QR de Neural Core o introduce la IP, el puerto y
+   la huella SHA-256 publicada por Neural Core. Verifica la huella en Kali.
+3. Introduce el código que muestra el móvil en el panel. El plazo de cinco minutos
+   comienza cuando el móvil activa el desafío. Si vence o se rechaza, pulsa
+   **Conectar** para solicitar otro código con la misma identidad.
+4. La autorización del primer MASTER sigue requiriendo marcar el permiso de rol
+   explícitamente en Kali. Un MASTER vinculado puede revisar las peticiones de NODE
+   desde **Solicitudes AutoLink**. Con SENTINEL habilitado, autoriza la identidad
+   para producción por separado desde la administración local.
+
+El historial de AutoLink 3 se conserva en `pairing_audit` de la base de datos del
+clúster. Haz la copia mediante el procedimiento de respaldo de SQLite de SENTINEL.
+
+Git registra `fabrica-shorts/Dockerfile` como archivo regular. Para recuperar
+permisos de lectura si un checkout previo los restringió, ejecuta
+`chmod a+r fabrica-shorts/Dockerfile` como propietario del archivo.

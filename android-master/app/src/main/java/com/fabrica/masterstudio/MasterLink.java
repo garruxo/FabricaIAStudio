@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import com.fabrica.autolink.PairingUi;
 
 import com.fabrica.autolink.LanLink;
 import com.fabrica.autolink.LanLink.Endpoint;
@@ -37,7 +37,6 @@ final class MasterLink {
     private boolean active;
     private int generation;
     private byte[] enrollmentSecret;
-    private long deadline;
     private String pendingPin = "";
     private String confirmationCode = "";
     private String expectedServerProof = "";
@@ -61,6 +60,7 @@ final class MasterLink {
     void start() {
         active = true;
         if (hasCredential() || searching()) schedule(0);
+        else if (preferences.getBoolean("pairing_in_progress", false)) connect(null);
     }
 
     void stop() {
@@ -74,18 +74,37 @@ final class MasterLink {
         io.shutdownNow();
     }
 
-    void connect() {
-        if (searching()) return;
-        enrollmentSecret = LanLink.randomBytes(32);
-        deadline = SystemClock.elapsedRealtime() + 300_000;
-        listener.updated("Buscando la centralita en la LAN…", true);
-        schedule(0);
+    void connect() { connect(null); }
+
+    void connect(Endpoint selected) {
+        if (hasCredential() || (searching() && selected == null)) return;
+        try {
+            enrollmentSecret = PairingUi.identity(preferences);
+            if (selected != null) {
+                generation++;
+                if (!selected.fingerprint.equals(preferences.getString("pairing_pin", ""))) {
+                    preferences.edit().remove("pairing_proof").remove("renew").apply();
+                }
+                preferences.edit().putString("pairing_address", PairingUi.address(selected))
+                    .putString("pairing_pin", selected.fingerprint).apply();
+            }
+            String address = preferences.getString("pairing_address", "");
+            candidate = address.isEmpty() ? null : PairingUi.endpoint(address);
+            pendingPin = preferences.getString("pairing_pin", "");
+            expectedServerProof = preferences.getString("pairing_proof", "");
+            preferences.edit().putBoolean("pairing_in_progress", true).apply();
+            listener.updated("Buscando la centralita en la LAN…", true);
+            schedule(0);
+        } catch (Exception failure) {
+            clearRequest();
+            listener.updated("No se pudo leer la identidad de AutoLink.", false);
+        }
     }
 
     void forget() {
         generation++;
         ui.removeCallbacks(tick);
-        preferences.edit().remove("credential").apply();
+        preferences.edit().clear().apply();
         token = "";
         connectedEndpoint = null;
         clearRequest();
@@ -127,11 +146,6 @@ final class MasterLink {
             return;
         }
         if (!searching()) return;
-        if (SystemClock.elapsedRealtime() >= deadline) {
-            clearRequest();
-            listener.updated("La solicitud caducó. Pulsa Conectar para intentarlo de nuevo.", false);
-            return;
-        }
         Endpoint previous = candidate;
         String pin = pendingPin, proof = expectedServerProof;
         byte[] secret = enrollmentSecret;
@@ -143,13 +157,29 @@ final class MasterLink {
             JSONObject credentials = new JSONObject(new String(LanLink.unseal(saved), StandardCharsets.UTF_8));
             String pin = credentials.getString("pin");
             String credential = credentials.getString("token");
-            Endpoint endpoint = last == null ? LanLink.discover(pin) : last;
+            String address = preferences.getString("last_address", "");
+            Endpoint endpoint = last;
+            if (endpoint == null && !address.isEmpty()) {
+                Endpoint cached = PairingUi.endpoint(address);
+                if (pin.equals(cached.fingerprint)) {
+                    try {
+                        exchange(cached, "/master/api/session", credential, null);
+                        endpoint = cached;
+                    } catch (Rejected denied) {
+                        throw denied;
+                    } catch (Exception unavailable) {
+                        // Discover again if CENTRAL changed its address.
+                    }
+                }
+            }
+            if (endpoint == null) endpoint = LanLink.discover(pin);
+            Endpoint verified = endpoint;
             JSONObject identity = exchange(endpoint, "/master/api/session", credential, null);
             if (!"master".equals(identity.getString("role"))) throw new IOException("Rol inválido");
             ui.post(() -> {
                 if (!current(session)) return;
-                boolean changed = connectedEndpoint != endpoint;
-                connectedEndpoint = endpoint;
+                boolean changed = connectedEndpoint != verified;
+                connectedEndpoint = verified;
                 token = credential;
                 if (changed) listener.updated("● CONECTADO", false);
                 schedule(10_000);
@@ -174,51 +204,20 @@ final class MasterLink {
 
     private void enroll(int session, Endpoint previous, String pin, String expectedProof, byte[] secret) {
         try {
-            Endpoint endpoint = previous == null ? LanLink.discover(pin) : previous;
-            String name = "MASTER · " + Build.MODEL;
-            JSONObject data = exchange(endpoint, "/api/autolink/master/connect", LanLink.hex(secret),
-                    new JSONObject().put("name", name.substring(0, Math.min(80, name.length()))));
-            if ("pending".equals(data.getString("status"))) {
-                String code = confirmationCode(secret, endpoint.fingerprint);
-                String proof = data.getString("approval_commitment");
-                ui.post(() -> {
-                    if (!current(session)) return;
-                    candidate = endpoint;
-                    pendingPin = endpoint.fingerprint;
-                    confirmationCode = code;
-                    expectedServerProof = proof;
-                    listener.updated("En el panel de Kali, autoriza MASTER con el código " + code, true);
-                    schedule(2500);
-                });
-                return;
-            }
-            String proof = data.getString("approval_proof");
-            if (expectedProof.isEmpty() || !expectedProof.equals(LanLink.hex(LanLink.hash(LanLink.unhex(proof))))) {
-                throw new IOException("La aprobación no corresponde a esta solicitud");
-            }
-            String issuedToken = data.getString("token");
-            JSONObject identity = exchange(endpoint, "/master/api/session", issuedToken, null);
-            if (!"master".equals(identity.getString("role"))) throw new IOException("Rol inválido");
-            byte[] credentials = new JSONObject().put("pin", endpoint.fingerprint).put("token", issuedToken)
-                    .toString().getBytes(StandardCharsets.UTF_8);
-            String encrypted = LanLink.seal(credentials);
-            ui.post(() -> {
-                if (!current(session)) return;
-                if (!preferences.edit().putString("credential", encrypted).commit()) {
-                    listener.updated("No se pudo guardar la credencial. Reintentando…", true);
-                    schedule(3000);
-                    return;
+            Endpoint endpoint = previous;
+            if (endpoint == null) {
+                try {
+                    endpoint = LanLink.discover(pin);
+                } catch (IOException unavailable) {
+                    endpoint = PairingUi.endpoint(preferences.getString("pairing_address", ""));
                 }
-                clearRequest();
-                connectedEndpoint = endpoint;
-                token = issuedToken;
-                listener.updated("● CONECTADO", false);
-                schedule(10_000);
-            });
+            }
+            enrollAt(session, endpoint, expectedProof, secret);
         } catch (Rejected denied) {
             ui.post(() -> {
                 if (!current(session)) return;
                 clearRequest();
+                preferences.edit().remove("pairing_in_progress").apply();
                 listener.updated("La solicitud fue rechazada. Pulsa Conectar para volver a intentarlo.", false);
             });
         } catch (Exception unavailable) {
@@ -230,6 +229,81 @@ final class MasterLink {
                 schedule(3500);
             });
         }
+    }
+
+    private void enrollAt(int session, Endpoint endpoint, String expectedProof, byte[] secret) throws Exception {
+        String name = "MASTER · " + Build.MODEL;
+        JSONObject body = new JSONObject().put("name", name.substring(0, Math.min(80, name.length())))
+                .put("protocol", 3);
+        String renewal = preferences.getString("renew", "");
+        if (!renewal.isEmpty()) body.put("renew", renewal);
+        JSONObject data = exchange(endpoint, "/api/autolink/master/connect", LanLink.hex(secret), body);
+        if (!current(session)) return;
+        if ("offered".equals(data.getString("status"))) {
+            preferences.edit().putString("pairing_pin", endpoint.fingerprint)
+                .putString("pairing_address", PairingUi.address(endpoint))
+                .putString("pairing_proof", data.getString("approval_commitment")).commit();
+            body.remove("renew");
+            body.put("activate", data.getString("challenge"));
+            data = exchange(endpoint, "/api/autolink/master/connect", LanLink.hex(secret), body);
+        }
+        String state = data.getString("status");
+        String challenge = data.optString("challenge");
+        if ("expired".equals(state) || "rejected".equals(state)) {
+            ui.post(() -> {
+                if (!current(session)) return;
+                preferences.edit().putString("renew", challenge).remove("pairing_in_progress").apply();
+                clearRequest();
+                listener.updated("Solicitud " + ("expired".equals(state) ? "caducada" : "rechazada")
+                    + ". Pulsa Conectar para renovar el código.", false);
+            });
+            return;
+        }
+        if ("pending".equals(state)) {
+            String code = challenge.isEmpty() ? confirmationCode(secret, endpoint.fingerprint)
+                : PairingUi.code(secret, endpoint.fingerprint, challenge, true);
+            String proof = data.getString("approval_commitment");
+            long remaining = data.optLong("remaining_ms");
+            ui.post(() -> {
+                if (!current(session)) return;
+                preferences.edit().putString("pairing_pin", endpoint.fingerprint)
+                    .putString("pairing_address", PairingUi.address(endpoint))
+                    .putString("pairing_proof", proof).remove("renew").apply();
+                candidate = endpoint;
+                pendingPin = endpoint.fingerprint;
+                confirmationCode = code;
+                expectedServerProof = proof;
+                listener.updated("Autoriza MASTER en Kali con el código " + code
+                    + (challenge.isEmpty() ? "" : " · " + PairingUi.time(remaining)), true);
+                schedule(2000);
+            });
+            return;
+        }
+        if (expectedProof.isEmpty()) expectedProof = preferences.getString("pairing_proof", "");
+        String proof = data.getString("approval_proof");
+        if (expectedProof.isEmpty() || !expectedProof.equals(LanLink.hex(LanLink.hash(LanLink.unhex(proof))))) {
+            throw new IOException("La aprobación no corresponde a esta solicitud");
+        }
+        String issuedToken = data.getString("token");
+        JSONObject identity = exchange(endpoint, "/master/api/session", issuedToken, null);
+        if (!"master".equals(identity.getString("role"))) throw new IOException("Rol inválido");
+        byte[] credentials = new JSONObject().put("pin", endpoint.fingerprint).put("token", issuedToken)
+                .toString().getBytes(StandardCharsets.UTF_8);
+        String encrypted = LanLink.seal(credentials);
+        ui.post(() -> {
+            if (!current(session)) return;
+            if (!preferences.edit().putString("credential", encrypted)
+                    .putString("last_address", PairingUi.address(endpoint)).remove("pairing_in_progress").commit()) {
+                listener.updated("No se pudo guardar la credencial. Reintentando…", true);
+                schedule(3000);
+                return;
+            }
+            clearRequest();
+            connectedEndpoint = endpoint;
+            token = issuedToken;
+            listener.updated("● CONECTADO", false);
+            schedule(10_000);
+        });
     }
 
     static String confirmationCode(byte[] secret, String fingerprint) throws Exception {

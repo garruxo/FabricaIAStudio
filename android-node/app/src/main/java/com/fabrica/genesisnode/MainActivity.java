@@ -75,6 +75,8 @@ public class MainActivity extends Activity {
         TextView resources = label("Midiendo recursos locales…", 14, MUTED, false);
         hardware.addView(resources);
         autoLink = new AutoLink(this, connect, link, engines, activity, resources, evolution);
+        button(connection, "Descubrir, escanear QR o usar IP").setOnClickListener(v ->
+            com.fabrica.autolink.PairingUi.methods(this, () -> autoLink.connect(null), autoLink::connect));
         button(connection, "EVOLUTION").setOnClickListener(v -> evolution.open());
         boolean enabled = getPreferences(MODE_PRIVATE).getBoolean("accept_tasks", false);
         accept.setChecked(enabled);
@@ -104,6 +106,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (com.fabrica.autolink.PairingUi.result(this, requestCode, resultCode, result, autoLink::connect)) return;
         if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
         if (requestCode == EXPORT_MASTER && resultCode == RESULT_OK && result != null && result.getData() != null)
             exportDestination = result.getData();

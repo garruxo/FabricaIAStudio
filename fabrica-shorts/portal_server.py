@@ -65,9 +65,9 @@ app.add_api_route("/api/autolink/master/connect", master_link.enroll, methods=["
 
 # The mobile transport exposes only the routes used by MASTER.
 MOBILE_ROUTES = {
-    "GET": re.compile(r"/api/(estado|session|network|cluster/departments|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|impact/council/live/[^/]+)"),
+    "GET": re.compile(r"/api/(estado|session|network|cluster/departments|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
     "PUT": re.compile(r"/api/(cluster/nodes/[^/]+/departments|production/queue)"),
-    "POST": re.compile(r"/(crear-short-distribuido|api/(production/(queue|tasks/[^/]+/(retry|cancel))|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve))"),
+    "POST": re.compile(r"/(crear-short-distribuido|api/(production/(queue|tasks/[^/]+/(retry|cancel))|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
     "DELETE": re.compile(r"/api/autolink/nodes/[^/]+"),
 }
 
@@ -125,3 +125,7 @@ app.include_router(evolution.router)
 app.add_middleware(TransportAuthorization)
 app.mount("/master", maestro_app)
 app.mount("/agent", maestro_app)
+
+maestro_app.add_api_route("/api/autolink/mobile/nodes", neural_core.mobile_requests, methods=["GET"])
+maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/approve", neural_core.mobile_approve, methods=["POST"])
+maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/reject", neural_core.mobile_reject, methods=["POST"])

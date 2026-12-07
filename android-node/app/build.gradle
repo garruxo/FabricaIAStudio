@@ -11,3 +11,7 @@ android {
  useLibrary 'android.test.mock'
  defaultConfig { applicationId "com.fabrica.genesisnode"; minSdk 26; targetSdk 35; testInstrumentationRunner "android.test.InstrumentationTestRunner"; versionCode((project.findProperty("releaseBuild") ?: "2").toInteger()); versionName((project.findProperty("releaseVersion") ?: "2.0.0").toString()) }
 }
+
+dependencies {
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+}

@@ -14,3 +14,5 @@ button,input,textarea,select{font:inherit;border:1px solid #41627a;border-radius
 #ev-devices,#ev-history{display:grid;gap:8px;max-height:300px;overflow:auto}
 .ev-device{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:8px}
 .ev-device div{flex:1;min-width:190px}.ev-device small{display:block}.ev-device progress{width:125px;accent-color:var(--cyan)}
+
+#pairing-address{overflow-wrap:anywhere} #pairing-image{width:min(220px,100%);background:white}
