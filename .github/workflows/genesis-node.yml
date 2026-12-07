@@ -1,0 +1,41 @@
+name: Genesis NODE diagnostic APK
+on:
+  push:
+    branches: [feature/autolink]
+    paths: ['android-node/**', '.github/workflows/genesis-node.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build NODE
+        working-directory: android-node
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify signature and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android-node/app/build/outputs/apk/debug/app-debug.apk dist/genesis-node.apk
+          cd dist
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs genesis-node.apk | tee apk-signature.txt
+          sha256sum genesis-node.apk > apk-sha256.txt
+          sha256sum -c apk-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-node-diagnostic-apk
+          path: dist/
+          if-no-files-found: error
