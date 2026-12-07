@@ -26,6 +26,13 @@
       <p id="login-error" class="error" role="status"></p>
     </section>
     <div id="dashboard" class="hidden">
+<section class="panel"><h2>GENESIS · Deployment Center</h2>
+<form id="join-form"><label for="join-name">Nombre del colaborador</label><input id="join-name" required maxlength="80">
+<label for="join-minutes">Caducidad en minutos</label><input id="join-minutes" type="number" min="5" max="1440" value="60" required>
+<button class="button" type="submit">Crear invitación</button></form>
+<p id="join-feedback" role="status"></p><input id="join-link" readonly aria-label="Enlace de incorporación">
+<button id="join-revoke" class="button secondary" type="button" disabled>Revocar última invitación</button>
+</section>
       <section class="stats">
         <article class="stat panel"><span>Centralita</span><strong id="master-status">—</strong><small>API principal</small></article>
         <article class="stat panel"><span>Cola de trabajo</span><strong id="redis-status">—</strong><small>Redis / Celery</small></article>
