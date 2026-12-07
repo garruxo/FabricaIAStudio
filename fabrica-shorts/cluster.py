@@ -234,7 +234,7 @@ def submit_task(body: TaskSubmission):
         raise HTTPException(422, "Tipo de tarea no reconocido.")
     task_id, now = str(uuid.uuid4()), time.time()
     payload = dict(body.payload)
-    if os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true" and payload.get("ai_provider") == "cloud":
+    if payload.get("ai_provider") == "cloud":
         payload.update(ai_provider="local", ai_model="")
     payload["_priority"] = body.priority
     with connect() as db:
@@ -276,9 +276,8 @@ def claim_task(node_id: str):
         allowed = SENIOR_TASKS if node["role"] in {"senior", "auto"} else JUNIOR_TASKS
         department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
         allowed = (allowed & {"text", "review", "metadata", "node_setup"}) | department_tasks
-        if os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true":
-            db.execute("""UPDATE tasks SET payload=json_set(payload,'$.ai_provider','local','$.ai_model','') WHERE status='queued' AND json_extract(payload,'$.ai_provider')='cloud'""")
-            db.commit()
+        db.execute("""UPDATE tasks SET payload=json_set(payload,'$.ai_provider','local','$.ai_model','') WHERE status='queued' AND json_extract(payload,'$.ai_provider')='cloud'""")
+        db.commit()
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
@@ -521,7 +520,7 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
 def create_department_task(body: WorkTaskSubmission):
     if body.department not in DEPARTMENTS:
         raise HTTPException(422, "Departamento no reconocido.")
-    if os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true" and body.ai_provider == "cloud":
+    if body.ai_provider == "cloud":
         body = body.model_copy(update={"ai_provider": "local", "ai_model": ""})
     if body.ai_provider == "cloud" and body.department not in {"script", "marketing", "development", "rnd", "organization"}:
         raise HTTPException(422, "La selección de IA cloud solo se aplica a departamentos de texto; audio y render usan sus motores específicos.")
