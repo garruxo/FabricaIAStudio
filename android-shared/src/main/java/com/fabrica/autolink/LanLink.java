@@ -78,9 +78,8 @@ public final class LanLink {
         }
     }
 
-    public static HttpsURLConnection open(Endpoint endpoint, String path) throws Exception {
-        SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(null, new TrustManager[]{new X509TrustManager() {
+    public static X509TrustManager trustManager(Endpoint endpoint) {
+        return new X509TrustManager() {
             @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
 
             @Override public void checkClientTrusted(X509Certificate[] chain, String authType)
@@ -100,7 +99,12 @@ public final class LanLink {
                     throw new CertificateException(error);
                 }
             }
-        }}, null);
+        };
+    }
+
+    public static HttpsURLConnection open(Endpoint endpoint, String path) throws Exception {
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(null, new TrustManager[]{trustManager(endpoint)}, null);
         URL url = new URL("https", endpoint.host, endpoint.port, path);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setSSLSocketFactory(tls.getSocketFactory());

@@ -2,11 +2,12 @@
 from contextlib import asynccontextmanager
 import re
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
-from maestro import app as maestro_app, join_page, download_join_installer
+from maestro import app as maestro_app, join_page, download_join_installer, synapse_topology
 import master_link
+import synapse
 
 from autolink import connect_node
 from autolink_discovery import fingerprint
@@ -49,18 +50,44 @@ MOBILE_ROUTES = {
 }
 
 
-@app.middleware("http")
-async def authorize_mobile(request: Request, call_next):
-    path = request.scope["path"]
-    if path == "/master" or path.startswith("/master/"):
-        pattern = MOBILE_ROUTES.get(request.method)
-        if not pattern or not pattern.fullmatch(path.removeprefix("/master")):
-            return JSONResponse({"detail": "Ruta no disponible."}, status_code=404)
-        if request.url.scheme != "https" or not await run_in_threadpool(
-                master_link.authorized, request.headers.get("authorization")):
-            return JSONResponse({"detail": "Credencial MASTER no válida o revocada."}, status_code=403)
-        request.state.autolink_master = True
-    return await call_next(request)
+@app.websocket("/api/synapse/live")
+async def synapse_live(websocket: WebSocket):
+    await synapse.stream(websocket, master_link.authorized, synapse_topology)
 
 
+# The same authenticated agent handlers can be used through the HTTPS listener.
+AGENT_ROUTES = {
+    "GET": re.compile(r"/api/cluster/(files/[^/]+|nodes/[^/]+/tasks/next)"),
+    "PUT": re.compile(r"/api/cluster/files"),
+    "POST": re.compile(r"/api/(cluster/(nodes/register|nodes/[^/]+/heartbeat|tasks/[^/]+/(complete|fail))|intelligence/nodes/[^/]+/benchmark)"),
+}
+
+
+class TransportAuthorization:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        path = scope["path"]
+        mount = path.split("/", 2)[1]
+        if mount in {"master", "agent"}:
+            routes = MOBILE_ROUTES if mount == "master" else AGENT_ROUTES
+            pattern = routes.get(request.method)
+            if not pattern or not pattern.fullmatch(path.removeprefix("/" + mount)):
+                return await JSONResponse({"detail": "Ruta no disponible."}, status_code=404)(scope, receive, send)
+            if request.url.scheme != "https":
+                return await JSONResponse({"detail": "HTTPS requerido."}, status_code=403)(scope, receive, send)
+            if mount == "master":
+                if not await run_in_threadpool(master_link.authorized, request.headers.get("authorization")):
+                    return await JSONResponse({"detail": "Credencial MASTER no válida o revocada."},
+                                              status_code=403)(scope, receive, send)
+                request.state.autolink_master = True
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(TransportAuthorization)
 app.mount("/master", maestro_app)
+app.mount("/agent", maestro_app)

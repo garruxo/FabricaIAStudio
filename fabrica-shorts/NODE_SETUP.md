@@ -243,3 +243,30 @@ MASTER recibe su credencial individual por HTTPS y la guarda cifrada con
 Android Keystore. Se reconecta automáticamente, aunque cambie la IP. Puedes
 revocar el acceso desde **Dispositivos y autorizaciones**. Las instalaciones
 anteriores que ya tengan una URL y un token guardados siguen usando esos datos.
+
+### NEURAL LIVE NETWORK y SYNAPSE LIVE
+
+Actualiza la centralita y su portal HTTPS con los servicios Compose indicados
+arriba. En MASTER, abre **Nodos** tras vincularlo con AutoLink. Una instalación
+anterior puede usar **Ajustes → Conectar con AutoLink** sin borrar los datos
+guardados. SYNAPSE utiliza un WebSocket cifrado con el mismo certificado y
+credencial autorizados en la vinculación.
+
+Para que los agentes Python también transfieran por HTTPS, configura su URL
+base como `https://<centralita>:8443/agent` y usa un certificado válido para
+esa dirección. Si la CA es privada, configura `REQUESTS_CA_BUNDLE` con su
+certificado. La autorización del agente y las URLs anteriores siguen siendo
+válidas. Los agentes actualizados identifican la tarea y su registro al
+descargar archivos, de modo que SYNAPSE puede atribuir la ruta.
+
+El mapa coloca el pulso según el cociente entre bytes observados y bytes
+totales. Si falta el total, el flujo aparece en la lista de transferencias
+hasta que se conoce su tamaño. Las descargas miden bytes enviados al
+transporte HTTP, no una confirmación de persistencia en el dispositivo.
+Las copias de disco realmente realizadas se muestran como **Copia local**.
+El procesamiento y las señales de presencia se registran aparte. Un rango
+HTTP simple muestra los bytes del rango. Las respuestas multipartes siguen
+disponibles y quedan fuera de la visualización del progreso.
+
+Los sensores que el sistema no expone muestran **No disponible**. El historial
+de transferencias y etapas es acotado y se recupera al volver a abrir el mapa.

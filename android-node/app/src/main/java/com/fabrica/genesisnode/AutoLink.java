@@ -1,6 +1,12 @@
 package com.fabrica.genesisnode;
 
 import android.app.AlertDialog;
+import android.app.ActivityManager;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.TrafficStats;
+import android.os.BatteryManager;
+import android.os.StatFs;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -29,6 +35,7 @@ import java.util.concurrent.ScheduledFuture;
 import javax.net.ssl.HttpsURLConnection;
 
 final class AutoLink {
+    private final Context context;
     private final SharedPreferences preferences;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService network = Executors.newSingleThreadScheduledExecutor();
@@ -44,6 +51,7 @@ final class AutoLink {
     private boolean linked;
 
     AutoLink(Context context, Button connectButton, TextView status) {
+        this.context = context.getApplicationContext();
         this.preferences = context.getSharedPreferences("autolink", Context.MODE_PRIVATE);
         this.connectButton = connectButton;
         this.status = status;
@@ -161,6 +169,32 @@ final class AutoLink {
         });
     }
 
+    private JSONObject telemetry() throws Exception {
+        JSONObject data = new JSONObject();
+        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(memory);
+            data.put("ram_available_mb", memory.availMem / 1048576);
+        }
+        StatFs disk = new StatFs(context.getFilesDir().getAbsolutePath());
+        data.put("disk_free_gb", disk.getAvailableBytes() / 1073741824.0);
+        Intent battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery != null) {
+            int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 0);
+            if (level >= 0 && scale > 0) data.put("battery_percent", 100.0 * level / scale);
+            if (battery.hasExtra(BatteryManager.EXTRA_TEMPERATURE)) {
+                data.put("battery_temperature_c", battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0);
+            }
+        }
+        long received = TrafficStats.getTotalRxBytes();
+        long sent = TrafficStats.getTotalTxBytes();
+        if (received >= 0) data.put("network_rx_bytes", received);
+        if (sent >= 0) data.put("network_tx_bytes", sent);
+        return data;
+    }
+
     private String contact(Endpoint endpoint) throws Exception {
         HttpsURLConnection connection = LanLink.open(endpoint, "/api/autolink/connect");
         connection.setRequestMethod("POST");
@@ -168,7 +202,7 @@ final class AutoLink {
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setDoOutput(true);
         String model = "Android · " + Build.MODEL;
-        byte[] body = new JSONObject().put("name", model.substring(0, Math.min(model.length(), 80))).put("enroll", !linked)
+        byte[] body = new JSONObject().put("name", model.substring(0, Math.min(model.length(), 80))).put("enroll", !linked).put("telemetry", linked ? telemetry() : new JSONObject())
                 .toString().getBytes(StandardCharsets.UTF_8);
         connection.setFixedLengthStreamingMode(body.length);
         try {

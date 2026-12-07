@@ -5,6 +5,7 @@ central autenticada. SQLite conserva el estado de coordinación en SALIDA_DIR.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import ipaddress
 import json
@@ -18,7 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
+
+import synapse
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/cluster", tags=["cluster"])
@@ -393,6 +397,7 @@ def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(al
                    (json.dumps(body.result), time.time(), task_id))
         db.execute("UPDATE nodes SET active_tasks=MAX(0,active_tasks-1) WHERE id=?", (x_node_id,))
         db.commit()
+    synapse.production(task_id, row["kind"], "processed")
     return {"ok": True, "status": "completed"}
 
 
@@ -424,43 +429,67 @@ def task_status(task_id: str):
     return data
 
 
+def transfer_node(request, task_id, file_id=None):
+    """Use a running assignment as evidence of the node on this file request."""
+    if not task_id:
+        return None
+    with connect() as db:
+        task = db.execute("SELECT assigned_node,payload FROM tasks WHERE id=? AND status='running'",
+                          (task_id,)).fetchone()
+    if not task or not task["assigned_node"]:
+        return None
+    hint = request.headers.get("x-node-id")
+    if hint and hint != task["assigned_node"]:
+        return None
+    if file_id and (not hint or file_id not in (
+            json.loads(task["payload"]).get(key) for key in ("video_file_id", "audio_file_id"))):
+        return None
+    return task["assigned_node"]
+
+
 @router.put("/files", dependencies=[Depends(auth)])
 async def upload_file(request: Request, filename: str, task_id: str | None = None):
     safe_name = Path(filename).name
     if not safe_name or safe_name in {".", ".."} or len(safe_name) > 180:
         raise HTTPException(400, "Nombre de archivo no válido.")
     declared = request.headers.get("content-length")
-    if declared and int(declared) > MAX_UPLOAD:
-        raise HTTPException(413, "Archivo superior al límite configurado.")
-    FILES.mkdir(parents=True, exist_ok=True)
+    if declared and not declared.isdigit():
+        raise HTTPException(400, "Longitud no válida.")
+    total = int(declared) if declared else None
+    origin = await run_in_threadpool(transfer_node, request, task_id)
+    meter = await run_in_threadpool(synapse.Transfer, origin, synapse.CENTRAL, safe_name, total, task_id, request.url.scheme)
     file_id = str(uuid.uuid4())
     target = FILES / file_id
-    size, digest = 0, hashlib.sha256()
+    digest = hashlib.sha256()
     try:
+        if total is not None and total > MAX_UPLOAD:
+            raise HTTPException(413, "Archivo superior al límite configurado.")
+        FILES.mkdir(parents=True, exist_ok=True)
         with target.open("wb") as out:
             async for chunk in request.stream():
-                size += len(chunk)
-                if size > MAX_UPLOAD:
+                if meter.bytes + len(chunk) > MAX_UPLOAD:
                     raise HTTPException(413, "Archivo superior al límite configurado.")
                 digest.update(chunk)
-                out.write(chunk)
-    except Exception:
+                written = out.write(chunk)
+                await run_in_threadpool(meter.advance, written)
+        if not meter.bytes:
+            raise HTTPException(400, "Archivo vacío.")
+        with connect() as db:
+            db.execute("INSERT INTO files(id,name,path,size,sha256,created_at,task_id) VALUES(?,?,?,?,?,?,?)",
+                       (file_id, safe_name, str(target), meter.bytes, digest.hexdigest(), time.time(), task_id))
+            db.commit()
+    except BaseException as exc:
         target.unlink(missing_ok=True)
+        meter.finish("cancelled" if isinstance(exc, (asyncio.CancelledError, ClientDisconnect)) else "error")
         raise
-    if size == 0:
-        target.unlink(missing_ok=True)
-        raise HTTPException(400, "Archivo vacío.")
-    with connect() as db:
-        db.execute("""INSERT INTO files(id,name,path,size,sha256,created_at,task_id)
-                      VALUES(?,?,?,?,?,?,?)""",
-                   (file_id, safe_name, str(target), size, digest.hexdigest(), time.time(), task_id))
-        db.commit()
-    return {"file_id": file_id, "filename": safe_name, "size": size,
+    meter.total = meter.bytes
+    await run_in_threadpool(meter.finish, "complete")
+    return {"file_id": file_id, "filename": safe_name, "size": meter.bytes,
             "sha256": digest.hexdigest(), "task_id": task_id}
 
 
 @router.get("/files/{file_id}", dependencies=[Depends(auth)])
-def download_file(file_id: str):
+def download_file(file_id: str, request: Request, task_id: str | None = None):
     if not re.fullmatch(r"[a-f0-9-]{36}", file_id):
         raise HTTPException(400, "Identificador no válido.")
     with connect() as db:
@@ -470,8 +499,9 @@ def download_file(file_id: str):
     path = Path(row["path"]).resolve()
     if FILES not in path.parents or not path.is_file():
         raise HTTPException(404, "Archivo no disponible.")
-    return FileResponse(path, filename=row["name"], media_type="application/octet-stream")
-
+    return synapse.MeteredFile(path, filename=row["name"], media_type="application/octet-stream",
+                              origin=synapse.CENTRAL, destination=transfer_node(request, task_id, file_id),
+                              task_id=task_id, transport=request.url.scheme)
 
 
 class DepartmentAssignment(BaseModel):

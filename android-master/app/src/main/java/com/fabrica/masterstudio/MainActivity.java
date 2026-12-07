@@ -52,6 +52,14 @@ public class MainActivity extends Activity {
     private JSONObject lastNetwork = new JSONObject();
     private JSONArray aiNodes = new JSONArray();
     private boolean queuePaused = false;
+    private SynapseLive synapse;
+    private JSONObject liveTopology = new JSONObject();
+    private JSONArray activeTransfers = new JSONArray();
+    private JSONArray transferHistory = new JSONArray();
+    private JSONArray productionHistory = new JSONArray();
+    private TextView synapseStatus;
+    private boolean synapseConnected;
+    private String synapseLabel = "SYNAPSE · Conectando";
     private NeuralMap neuralMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
@@ -72,14 +80,14 @@ public class MainActivity extends Activity {
                     if (polling && "Nodos".equals(currentPage)) {
                         request("GET", "/api/network", null, network -> {
                             lastNetwork = network;
-                            if (neuralMap != null) neuralMap.setData(network.optJSONArray("nodes"));
-                        }, error -> { if (neuralMap != null) neuralMap.setStale(); });
+                            if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
+                        }, error -> {});
                     }
                 }, error -> {
                     reconnectPending = false;
                     connection.setText(error.endsWith("(401)") || error.endsWith("(403)") ? "● REVISAR AUTORIZACIÓN" : "● RECONECTANDO");
                     connection.setTextColor(Color.rgb(255,130,130));
-                    if (neuralMap != null) neuralMap.setStale();
+
                 });
             }
             if (polling) live.postDelayed(this, 10000);
@@ -89,11 +97,13 @@ public class MainActivity extends Activity {
         super.onStart();
         masterLink.start();
         polling = true;
+        syncSynapse();
         live.postDelayed(tick, 1000);
     }
     @Override protected void onStop(){
         masterLink.stop();
         polling = false;
+        syncSynapse();
         live.removeCallbacks(tick);
         super.onStop();
     }
@@ -111,6 +121,7 @@ public class MainActivity extends Activity {
 
     private void updateLink(String state, boolean searching) {
         linkStatus = state;
+        syncSynapse();
         if (enrollmentStatus != null && connectButton != null
                 && (searching || !masterLink.hasCredential())) {
             enrollmentStatus.setText(state);
@@ -132,6 +143,10 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        synapse = new SynapseLive(new SynapseLive.Listener() {
+            @Override public void data(JSONObject update) { updateSynapse(update); }
+            @Override public void status(String state, boolean connected) { showSynapseStatus(state, connected); }
+        });
         masterLink = new MasterLink(this, this::updateLink);
         buildShell();
         if (legacyConfigured() && !masterLink.hasCredential()) refreshAll();
@@ -180,10 +195,12 @@ public class MainActivity extends Activity {
     private void renderPage() {
         content.removeAllViews();
         neuralMap = null;
+        synapseStatus = null;
         enrollmentStatus = null;
         connectButton = null;
-        if (!legacyConfigured() && !masterLink.hasCredential()) {
+        if ((!legacyConfigured() || masterLink.searching()) && !masterLink.hasCredential()) {
             renderEnrollment();
+            syncSynapse();
             return;
         }
         nav.setVisibility(View.VISIBLE);
@@ -200,6 +217,7 @@ public class MainActivity extends Activity {
         else if ("IMPACT".equals(currentPage)) renderImpact();
         else renderSettings();
         renderNav();
+        syncSynapse();
     }
 
     private void renderEnrollment() {
@@ -355,9 +373,26 @@ public class MainActivity extends Activity {
 
     private void renderNodes() {
         LinearLayout c = card();
-        c.addView(text("NEURAL NETWORK / Topología", 18, TEXT, true));
-        neuralMap = new NeuralMap(this); neuralMap.setData(lastNetwork.optJSONArray("nodes")); c.addView(neuralMap, new LinearLayout.LayoutParams(-1, dp(360)));
-        c.addView(text("Pulsa un nodo en la lista para administrar departamentos. Las conexiones representan estado lógico, no tráfico medido.", 12, MUTED, false));
+        c.addView(text("NEURAL LIVE NETWORK", 21, TEXT, true));
+        synapseStatus = text(synapseLabel, 13, MUTED, false);
+        c.addView(synapseStatus);
+        neuralMap = new NeuralMap(this);
+        neuralMap.setListener((id, transfer) -> {
+            if (transfer == null) showLiveEntity(id);
+            else showTransfer(transfer);
+        });
+        JSONArray devices = liveTopology.optJSONArray("nodes");
+        neuralMap.setData(devices == null ? lastNetwork.optJSONArray("nodes") : devices);
+        neuralMap.setConnected(synapseConnected);
+        neuralMap.transfers(activeTransfers, transferHistory);
+        c.addView(neuralMap, new LinearLayout.LayoutParams(-1, dp(365)));
+        c.addView(text("Pellizca para ampliar. Arrastra el mapa y toca un nodo o pulso para ver su ficha.", 12, MUTED, false));
+        Button history = secondaryButton("Transferencias");
+        history.setOnClickListener(v -> showTransfers());
+        c.addView(history);
+        Button production = secondaryButton("Historial de producción");
+        production.setOnClickListener(v -> showProductionHistory());
+        c.addView(production);
         Button performance = secondaryButton("COMPARAR RENDIMIENTO"); performance.setOnClickListener(v -> showPerformance()); c.addView(performance);
         c.addView(text("Equipos registrados y tareas asignadas en la LAN.", 13, MUTED, false));
         Button refresh = actionButton("ACTUALIZAR NODOS");
@@ -413,6 +448,164 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void syncSynapse() {
+        if (synapse == null || masterLink == null) return;
+        Endpoint endpoint = masterLink.endpoint();
+        if (polling && "Nodos".equals(currentPage) && endpoint != null && !masterLink.token().isEmpty()) {
+            synapse.start(endpoint, masterLink.token());
+        } else {
+            synapse.stop();
+            showSynapseStatus(masterLink.hasCredential() ? "SYNAPSE · Sin conexión" :
+                "Vincula MASTER con AutoLink en Ajustes para activar SYNAPSE.", false);
+        }
+    }
+
+    private void showSynapseStatus(String status, boolean connected) {
+        synapseLabel = status;
+        synapseConnected = connected;
+        if (!connected) activeTransfers = new JSONArray();
+        if (synapseStatus != null) synapseStatus.setText(status);
+        if (neuralMap != null) neuralMap.setConnected(connected);
+    }
+
+    private void updateSynapse(JSONObject update) {
+        if ("topology".equals(update.optString("type"))) {
+            liveTopology = update;
+            if (neuralMap != null) neuralMap.setData(update.optJSONArray("nodes"));
+        } else if ("snapshot".equals(update.optString("type"))) {
+            if (update.has("active")) activeTransfers = update.optJSONArray("active");
+            if (update.has("history")) transferHistory = update.optJSONArray("history");
+            if (update.has("production")) productionHistory = update.optJSONArray("production");
+            if (neuralMap != null) neuralMap.transfers(update.optJSONArray("active"), update.optJSONArray("history"));
+        }
+    }
+
+    private String entityName(String id) {
+        if ("genesis-central".equals(id)) return "GENESIS CENTRAL";
+        if ("genesis-factory".equals(id)) return "FÁBRICA IA";
+        if ("production-client".equals(id)) return "Cliente web";
+        JSONObject node = liveNode(id);
+        return node == null ? id : node.optString("name", id);
+    }
+
+    private JSONObject liveNode(String id) {
+        JSONArray nodes = liveTopology.optJSONArray("nodes");
+        if (nodes == null) return null;
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.optJSONObject(i);
+            if (node != null && id.equals(node.optString("id"))) return node;
+        }
+        return null;
+    }
+
+    private String metric(JSONObject device, String name, String unit) {
+        return device == null || device.isNull(name) ? "No disponible" : device.optString(name) + " " + unit;
+    }
+
+    private void showLiveEntity(String id) {
+        JSONObject node = liveNode(id);
+        JSONObject metrics = node == null ? null : node.optJSONObject("telemetry");
+        if ("genesis-central".equals(id)) metrics = liveTopology.optJSONObject("central_telemetry");
+        StringBuilder text = new StringBuilder();
+        if (!synapseConnected) text.append("Última información recibida\n\n");
+        text.append("CPU: ").append(metric(metrics, "cpu_percent", "%"))
+            .append("\nGPU: ").append(metric(metrics, "gpu_percent", "%"))
+            .append("\nRAM disponible: ").append(metric(metrics, "ram_available_mb", "MiB"))
+            .append("\nAlmacenamiento libre: ").append(metric(metrics, "disk_free_gb", "GiB"))
+            .append("\nTemperatura CPU: ").append(metric(metrics, "cpu_temperature_c", "°C"))
+            .append("\nTemperatura batería: ").append(metric(metrics, "battery_temperature_c", "°C"))
+            .append("\nBatería: ").append(metric(metrics, "battery_percent", "%"))
+            .append("\nRed recibida: ").append(metric(metrics, "network_rx_bytes", "B"))
+            .append("\nRed enviada: ").append(metric(metrics, "network_tx_bytes", "B"));
+        if (node != null) {
+            text.append("\n\nEstado: ").append(node.optString("status"))
+                .append("\nDepartamentos: ").append(node.optJSONArray("departments"))
+                .append("\nTareas activas: ").append(node.optInt("active_tasks"));
+            JSONObject performance = liveTopology.optJSONObject("performance");
+            JSONObject stats = performance == null ? null : performance.optJSONObject(id);
+            if (stats != null) text.append("\nTareas completadas: ").append(stats.optInt("completed"))
+                .append("\nTiempo medio desde la creación: ")
+                .append(String.format(java.util.Locale.getDefault(), "%.1f s", stats.optDouble("mean_elapsed_seconds")));
+            JSONArray tasks = liveTopology.optJSONArray("tasks");
+            for (int i = 0; tasks != null && i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task != null && id.equals(task.optString("node_id"))) {
+                    text.append("\n").append(task.optString("kind")).append(" · ").append(task.optString("status"));
+                }
+            }
+        }
+        new AlertDialog.Builder(this).setTitle(entityName(id)).setMessage(text).setPositiveButton("Cerrar", null).show();
+    }
+
+    private String bytes(long value) {
+        return android.text.format.Formatter.formatShortFileSize(this, value);
+    }
+
+    private void showTransfer(JSONObject transfer) {
+        long total = transfer.optLong("total"), moved = transfer.optLong("bytes");
+        float progress = NeuralMap.progress(moved, total);
+        String now = progress < 0 ? "Tamaño total no disponible" : Math.round(100 * progress) + "% de " + bytes(total);
+        String description = entityName(transfer.optString("origin")) + " → " + entityName(transfer.optString("destination"))
+            + "\n" + bytes(moved) + " transferidos · " + now
+            + "\nVelocidad medida: " + bytes(transfer.optLong("rate")) + "/s"
+            + "\nTipo: " + transfer.optString("kind")
+            + "\nEstado: " + transferState(transfer.optString("state"))
+            + "\nTransporte: " + ("local".equals(transfer.optString("transport")) ? "Copia local" : transfer.optString("transport", "HTTP").toUpperCase(java.util.Locale.ROOT))
+            + "\nTarea: " + transfer.optString("task_id", "No disponible");
+        new AlertDialog.Builder(this).setTitle(transfer.optString("name")).setMessage(description)
+            .setPositiveButton("Cerrar", null).show();
+    }
+
+    private static String transferState(String state) {
+        switch (state) {
+            case "started": return "Iniciada";
+            case "progress": return "En curso";
+            case "complete": return "Finalizada";
+            case "cancelled": return "Cancelada";
+            case "interrupted": return "Interrumpida";
+            default: return "Error";
+        }
+    }
+
+    private void showTransfers() {
+        JSONArray active = activeTransfers;
+        JSONArray history = transferHistory;
+        int count = active.length() + history.length();
+        if (count == 0) { message("Todavía no hay transferencias registradas."); return; }
+        CharSequence[] labels = new CharSequence[count];
+        JSONObject[] entries = new JSONObject[count];
+        for (int i = 0; i < count; i++) {
+            JSONObject entry = i < active.length() ? active.optJSONObject(i) : history.optJSONObject(i - active.length());
+            entries[i] = entry;
+            android.text.SpannableString label = new android.text.SpannableString(
+                transferState(entry.optString("state")) + " · " + entry.optString("name"));
+            label.setSpan(new android.text.style.ForegroundColorSpan(NeuralMap.color(
+                "error".equals(entry.optString("state")) ? "error" : entry.optString("kind"))),
+                0, label.length(), 0);
+            labels[i] = label;
+        }
+        new AlertDialog.Builder(this).setTitle("Transferencias de SYNAPSE")
+            .setItems(labels, (dialog, index) -> showTransfer(entries[index])).setNegativeButton("Cerrar", null).show();
+    }
+
+    private void showProductionHistory() {
+        StringBuilder text = new StringBuilder();
+        JSONArray workflows = liveTopology.optJSONArray("workflows");
+        for (int i = 0; workflows != null && i < Math.min(20, workflows.length()); i++) {
+            JSONObject workflow = workflows.optJSONObject(i);
+            if (workflow != null) text.append(workflow.optString("stage")).append(" · ")
+                .append(workflow.optString("status")).append(" · ").append(workflow.optString("id")).append("\n");
+        }
+        for (int i = 0; i < Math.min(30, productionHistory.length()); i++) {
+            JSONObject stage = productionHistory.optJSONObject(i);
+            if (stage != null) text.append(stage.optString("stage")).append(" · ")
+                .append(stage.optString("state")).append(" · ").append(stage.optString("task_id")).append("\n");
+        }
+        new AlertDialog.Builder(this).setTitle("Historial de producción")
+            .setMessage(text.length() == 0 ? "Todavía no hay trabajos registrados." : text)
+            .setPositiveButton("Cerrar", null).show();
+    }
 
     private void showAutoLinkRequests() {
         request("GET", "/api/autolink/requests", null, data -> {
@@ -746,6 +939,14 @@ public class MainActivity extends Activity {
                 .show());
             c.addView(forget);
         }
+        if (!masterLink.hasCredential() && legacyConfigured()) {
+            Button connect = actionButton("Conectar con AutoLink");
+            connect.setOnClickListener(v -> {
+                masterLink.connect();
+                renderPage();
+            });
+            c.addView(connect);
+        }
         Button test = secondaryButton("Probar conexión");
         test.setOnClickListener(v -> refreshAll());
         c.addView(test);
@@ -865,5 +1066,5 @@ public class MainActivity extends Activity {
         if (!"Inicio".equals(currentPage)) { currentPage = "Inicio"; renderPage(); }
         else super.onBackPressed();
     }
-    @Override protected void onDestroy() { masterLink.close(); super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onDestroy() { synapse.stop(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }

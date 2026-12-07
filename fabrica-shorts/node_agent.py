@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
 import platform
 import socket
@@ -16,6 +15,8 @@ import time
 from pathlib import Path
 
 import requests
+
+import telemetry
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
@@ -115,18 +116,19 @@ def hardware_benchmark() -> dict:
         tools.append("edge-tts")
     if os.getenv("PEXELS_API_KEY", "").strip():
         tools.append("pexels")
-    gpu_name, vram, gpu = "", 0, False
+    gpu_name, vram, gpu, gpu_utilization = "", 0, False, None
     if shutil.which("nvidia-smi"):
         try:
             result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                ["nvidia-smi", "--query-gpu=name,memory.total,utilization.gpu", "--format=csv,noheader,nounits"],
                 capture_output=True, text=True, timeout=4, check=True,
             )
-            parts = result.stdout.strip().split(",", 1)
+            parts = result.stdout.splitlines()[0].split(",")
             gpu_name = parts[0].strip()
             vram = int(parts[1].strip()) if len(parts) > 1 else 0
             gpu = True
-        except (OSError, ValueError, subprocess.SubprocessError):
+            gpu_utilization = float(parts[2].strip()) if len(parts) > 2 and parts[2].strip().isdigit() else None
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
             pass
     try:
         load = os.getloadavg()[0] / max(1, cores) * 100
@@ -137,7 +139,11 @@ def hardware_benchmark() -> dict:
     audio_engines = []
     if importlib.util.find_spec("edge_tts"):
         audio_engines.append("edge-tts")
+    measured = telemetry.sample(WORK_DIR if WORK_DIR.exists() else Path.cwd())
+    measured.setdefault("disk_free_gb", disk_free_gb)
+    measured["gpu_percent"] = gpu_utilization
     return {
+        "telemetry": measured,
         "cpu_cores": cores, "cpu_score": float(cores * 1000),
         "ram_total_mb": total, "ram_available_mb": available,
         "gpu_available": gpu, "gpu_name": gpu_name, "vram_mb": vram,
@@ -183,16 +189,20 @@ def register():
     print(f"[NODE] {NAME} registrado como {ROLE}: {NODE_ID}", flush=True)
 
 
-def fetch_file(file_id: str, filename: str) -> Path:
+def fetch_file(file_id: str, filename: str, task_id: str) -> Path:
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     path = WORK_DIR / Path(filename).name
-    response = api("GET", f"/api/cluster/files/{file_id}", stream=True)
-    digest = hashlib.sha256()
-    with path.open("wb") as out:
-        for chunk in response.iter_content(1024 * 1024):
-            if chunk:
-                digest.update(chunk)
-                out.write(chunk)
+    partial = path.with_suffix(path.suffix + ".part")
+    try:
+        with api("GET", f"/api/cluster/files/{file_id}", stream=True,
+                 headers={"X-Node-ID": NODE_ID}, params={"task_id": task_id}) as response:
+            with partial.open("wb") as out:
+                for chunk in response.iter_content(1024 * 1024):
+                    if chunk:
+                        out.write(chunk)
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
     return path
 
 
@@ -200,7 +210,7 @@ def upload_file(path: Path, task_id: str) -> dict:
     with path.open("rb") as source:
         response = api("PUT", "/api/cluster/files",
                        params={"filename": path.name, "task_id": task_id},
-                       data=source, headers={"Content-Type": "application/octet-stream"})
+                       data=source, headers={"Content-Type": "application/octet-stream", "X-Node-ID": NODE_ID})
     return response.json()
 
 
@@ -494,8 +504,8 @@ def execute(task: dict) -> dict:
         video_id, audio_id = payload.get("video_file_id"), payload.get("audio_file_id")
         if not video_id or not audio_id:
             raise ValueError("Render requiere video_file_id y audio_file_id.")
-        video = fetch_file(video_id, "source.mp4")
-        audio = fetch_file(audio_id, "voice.mp3")
+        video = fetch_file(video_id, "source.mp4", task["task_id"])
+        audio = fetch_file(audio_id, "voice.mp3", task["task_id"])
         output = WORK_DIR / f"{task['task_id']}-render.mp4"
         subtitle_text = str(payload.get("subtitle_text", "")).strip()
         filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"

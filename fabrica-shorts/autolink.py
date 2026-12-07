@@ -1,4 +1,5 @@
 """Approval and heartbeat for Android NODE, using the existing central database."""
+import json
 import hashlib
 import re
 import time
@@ -8,6 +9,7 @@ from fastapi import Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import cluster
+from telemetry import measured_fields
 
 TTL = 300
 MAX_PENDING = 64
@@ -17,6 +19,7 @@ SECRET = re.compile(r"[0-9a-f]{64}")
 class Enrollment(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     enroll: bool = True
+    telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=12)
 
 
 def database():
@@ -60,7 +63,13 @@ def connect_node(body: Enrollment, request: Request, response: Response,
         if row and row["approved"] < 0:
             raise HTTPException(403, "Vinculación revocada.")
         if row and row["approved"] == 1:
-            db.execute("UPDATE nodes SET last_seen=?,status='online' WHERE id=?", (now, node_id))
+            if body.telemetry:
+                metadata = json.dumps({"platform":"Android", "autolink": True,
+                                       "telemetry": measured_fields(body.telemetry)})
+                db.execute("UPDATE nodes SET last_seen=?,status='online',metadata=? WHERE id=?",
+                           (now, metadata, node_id))
+            else:
+                db.execute("UPDATE nodes SET last_seen=?,status='online' WHERE id=?", (now, node_id))
             return {"status": "connected", "node_id": node_id}
         if not body.enroll:
             raise HTTPException(403, "Vinculación desconocida.")

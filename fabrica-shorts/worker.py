@@ -13,7 +13,8 @@ from urllib.parse import urlparse
 
 import edge_tts
 import requests
-from celery import Celery
+from celery import Celery, signals
+import synapse
 from faster_whisper import WhisperModel
 
 from utils import format_timestamp, parse_script
@@ -53,6 +54,22 @@ app.conf.update(
 )
 
 _whisper: WhisperModel | None = None
+
+
+@signals.task_prerun.connect
+def record_production_start(sender=None, task_id=None, args=None, **_):
+    if sender and sender.name.startswith("tareas.") and args:
+        job = args[0]
+        synapse.production(job.get("job_id") if isinstance(job, dict) else job,
+                           sender.name.removeprefix("tareas."), "processing")
+
+
+@signals.task_postrun.connect
+def record_production_end(sender=None, task_id=None, args=None, state=None, **_):
+    if sender and sender.name.startswith("tareas.") and args:
+        job = args[0]
+        synapse.production(job.get("job_id") if isinstance(job, dict) else job,
+                           sender.name.removeprefix("tareas."), "processed" if state == "SUCCESS" else "error")
 
 
 def job_dir(job_id: str) -> Path:

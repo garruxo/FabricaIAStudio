@@ -8,7 +8,6 @@ import time
 import tempfile
 import hashlib
 import ipaddress
-import shutil
 import requests
 from fastapi import BackgroundTasks
 from pathlib import Path
@@ -23,6 +22,8 @@ from pydantic import BaseModel, Field
 from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short, _find_video_url, PEXELS_MAX_DOWNLOAD_MB, TTS_VOICE
 import autolink
 import master_link
+import synapse
+import telemetry
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
@@ -637,7 +638,8 @@ def descargar_short(job_id: str):
     target = (SALIDA_DIR / job_id / "SHORT_FINAL.mp4").resolve()
     if SALIDA_DIR not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="El vídeo todavía no está disponible.")
-    return FileResponse(target, media_type="video/mp4", filename=f"short-{job_id}.mp4")
+    return synapse.MeteredFile(target, origin=synapse.CENTRAL, destination="production-client",
+                               task_id=job_id, media_type="video/mp4", filename=f"short-{job_id}.mp4")
 
 
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "").strip()
@@ -676,7 +678,7 @@ def _store_master_file(path: Path, task_id: str) -> str:
     cluster.FILES.mkdir(parents=True, exist_ok=True)
     file_id = str(uuid.uuid4())
     target = cluster.FILES / file_id
-    shutil.copyfile(path, target)
+    synapse.copy_to_production(path, target, task_id, origin=synapse.FACTORY, destination=synapse.CENTRAL)
     hasher = hashlib.sha256()
     with target.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
@@ -776,7 +778,7 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         output_dir = SALIDA_DIR / workflow_id
         output_dir.mkdir(parents=True, exist_ok=True)
         final_path = output_dir / "SHORT_FINAL.mp4"
-        shutil.copyfile(file_row["path"], final_path)
+        synapse.copy_to_production(file_row["path"], final_path, workflow_id)
         _workflow_update(workflow_id, status="COMPLETED", stage="FINALIZADO",
                          result={"job_id": workflow_id, "archivo": str(final_path),
                                  "titulo": script["titulo"]})
@@ -870,5 +872,25 @@ def descargar_short_distribuido(workflow_id: str):
     target = (SALIDA_DIR / workflow_id / "SHORT_FINAL.mp4").resolve()
     if SALIDA_DIR not in target.parents or not target.is_file():
         raise HTTPException(404, "El vídeo todavía no está disponible.")
-    return FileResponse(target, media_type="video/mp4",
-                        filename=f"short-{workflow_id}.mp4")
+    return synapse.MeteredFile(target, origin=synapse.CENTRAL, destination="production-client",
+                               task_id=workflow_id, media_type="video/mp4", filename=f"short-{workflow_id}.mp4")
+
+
+def synapse_topology():
+    network = network_overview()
+    for node in network["nodes"]:
+        metadata = node.pop("metadata")
+        benchmark = metadata.get("benchmark") or {}
+        node["telemetry"] = telemetry.measured_fields(metadata.get("telemetry") or benchmark.get("telemetry") or {})
+    for task in network["tasks"]:
+        task.pop("payload", None)
+    with cluster.connect() as db:
+        stats = db.execute("""SELECT assigned_node,COUNT(*) AS completed,
+                             AVG(updated_at-created_at) AS mean_elapsed_seconds
+                             FROM tasks WHERE status='completed' AND assigned_node IS NOT NULL
+                             GROUP BY assigned_node""").fetchall()
+        workflows = db.execute("""SELECT id,status,stage,created_at,updated_at FROM shorts_workflows
+                                  ORDER BY updated_at DESC LIMIT 50""").fetchall()
+    return {"type": "topology", **network, "workflows": [dict(row) for row in workflows],
+            "performance": {row["assigned_node"]: dict(row) for row in stats},
+            "central_telemetry": telemetry.measured_fields(telemetry.sample(SALIDA_DIR))}
