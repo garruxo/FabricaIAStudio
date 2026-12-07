@@ -31,13 +31,16 @@ LEASE_SECONDS = int(os.getenv("CLUSTER_TASK_LEASE_SECONDS", "180"))
 ALLOWED_ROLES = {"senior", "junior", "auto"}
 DEPARTMENTS = {
     "audio": {"label": "Audio y vídeo", "tasks": {"audio", "assets", "video", "render"}, "tier": "senior"},
-    "script": {"label": "Guion", "tasks": {"script"}, "tier": "junior"},
+    "script": {"label": "Guion y redacción", "tasks": {"script"}, "tier": "junior"},
     "marketing": {"label": "Marketing", "tasks": {"marketing"}, "tier": "junior"},
     "development": {"label": "Desarrollo", "tasks": {"development"}, "tier": "junior"},
     "rnd": {"label": "I + D", "tasks": {"rnd"}, "tier": "junior"},
+    "social": {"label": "SOCIAL · Redes sociales", "tasks": {"social"}, "tier": "junior"},
+    "quality": {"label": "SENTINEL · Calidad", "tasks": {"quality"}, "tier": "junior"},
+    "archive": {"label": "VAULT · Memoria creativa", "tasks": {"archive"}, "tier": "junior"},
     "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
 }
-JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "node_setup"}
+JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "social", "quality", "archive", "node_setup"}
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 
@@ -321,7 +324,7 @@ def claim_task(node_id: str):
             tools = set(hw.get("tools", []))
             required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                              "development": "ollama", "rnd": "ollama",
-                             "organization": "ollama", "audio": "edge-tts", "assets": "pexels",
+                             "organization": "ollama", "social": "ollama", "quality": "ollama", "archive": "ollama", "audio": "edge-tts", "assets": "pexels",
                              "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
             if required_tool == "ollama" and not hw.get("ollama_available", False):
                 # No asignar IA local a un nodo que solo tenga el binario instalado
@@ -466,7 +469,7 @@ def download_file(file_id: str):
 
 
 class DepartmentAssignment(BaseModel):
-    departments: list[str] = Field(default_factory=list, max_length=6)
+    departments: list[str] = Field(default_factory=list, max_length=9)
 
 
 class WorkTaskSubmission(BaseModel):
