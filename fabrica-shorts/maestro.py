@@ -167,7 +167,7 @@ _JOIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
 
 @app.get("/unirse/{code}", response_class=HTMLResponse, include_in_schema=False)
 def join_page(code: str, request: Request):
-    if request.url.scheme != "https":
+    if request.scope.get("scheme") != "https":
         raise HTTPException(403, "El portal requiere HTTPS")
     _, row = _join_lookup(code)
     name = escape(row["name"])
@@ -187,7 +187,7 @@ La instalación requiere tu confirmación. Descargar no concede acceso a la fáb
 
 @app.post("/unirse/{code}", include_in_schema=False)
 def download_join_installer(code: str, request: Request):
-    if request.url.scheme != "https":
+    if request.scope.get("scheme") != "https":
         raise HTTPException(403, "El portal requiere HTTPS")
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(403, "Solicitud externa no permitida")
