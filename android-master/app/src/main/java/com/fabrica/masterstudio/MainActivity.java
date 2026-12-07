@@ -50,7 +50,6 @@ public class MainActivity extends Activity {
     private JSONObject lastStatus = new JSONObject();
     private JSONObject lastNetwork = new JSONObject();
     private JSONArray aiNodes = new JSONArray();
-    private String cloudModel = "";
     private boolean queuePaused = false;
     private NeuralMap neuralMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -134,7 +133,7 @@ public class MainActivity extends Activity {
         String[] pages = {"Inicio", "Producción", "Nodos", "IA", "IMPACT", "Ajustes"};
         for (String p : pages) {
             Button b = navButton(p, p.equals(currentPage));
-            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p) || "Producción".equals(p)) refreshNetwork(); if ("Producción".equals(p)) loadQueueState(); if ("IA".equals(p)) loadCloudModel(); });
+            b.setOnClickListener(v -> { currentPage = p; renderPage(); if ("Nodos".equals(p) || "Producción".equals(p)) refreshNetwork(); if ("Producción".equals(p)) loadQueueState(); });
             nav.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
     }
@@ -165,22 +164,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
         ep.topMargin = dp(13); ep.bottomMargin = dp(12);
         order.addView(topic, ep);
-        Spinner aiProvider = new Spinner(this);
-        String[] providerLabels = {"IA local · Ollama en los nodos", "IA cloud · proveedor configurado"};
-        aiProvider.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, providerLabels));
-        LinearLayout.LayoutParams providerParams = new LinearLayout.LayoutParams(-1, -2);
-        providerParams.bottomMargin = dp(12);
-        order.addView(aiProvider, providerParams);
+        order.addView(text("Motor de IA local · Ollama",13,GREEN,true));
         Button send = actionButton("ENVIAR A PRODUCCIÓN");
         send.setOnClickListener(v -> {
             String value = topic.getText().toString().trim();
             if (value.length() < 3) { message("Escribe una orden de al menos 3 caracteres."); return; }
-            boolean useCloud = aiProvider.getSelectedItemPosition() == 1;
-            if (useCloud && cloudModel.isEmpty()) { message("Configura primero la IA cloud desde la pestaña IA."); return; }
             send.setEnabled(false); send.setText("ENVIANDO…");
             JSONObject orderBody = new JSONObject();
-            try { orderBody.put("tema", value); orderBody.put("ai_provider", useCloud ? "cloud" : "local");
-                  orderBody.put("ai_model", useCloud ? cloudModel : ""); }
+            try { orderBody.put("tema", value); orderBody.put("ai_provider", "local");
+                  orderBody.put("ai_model", ""); }
             catch (Exception ignored) {}
             request("POST", "/crear-short-distribuido", orderBody.toString(), result -> {
                 send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN");
@@ -370,72 +362,6 @@ public class MainActivity extends Activity {
         local.addView(active);
         content.addView(local);
 
-        LinearLayout bridge = card();
-        bridge.addView(text("GENESIS ACCOUNT BRIDGE", 18, TEXT, true));
-        bridge.addView(text("ZERO API COST · Acceso oficial asistido. No se realizan llamadas API externas.", 13, GREEN, true));
-        Button open = actionButton("ABRIR ACCOUNT BRIDGE");
-        open.setOnClickListener(v -> showAccountBridge("", null));
-        bridge.addView(open);
-        content.addView(bridge);
-    }
-
-    private void loadCloudModel() {
-        cloudModel = ""; // Centralita and distributed tasks are local-only.
-    }
-
-    private void showAccountBridge(String initialPrompt, EditText destination) {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16),dp(8),dp(16),dp(8));
-        panel.addView(text("Acceso oficial manual. Revisa el texto antes de compartirlo. No incluyas secretos ni datos privados.",13,TEXT,false));
-        EditText prompt = new EditText(this);
-        prompt.setHint("Consulta para el asistente");
-        prompt.setText(initialPrompt);
-        prompt.setMinLines(3);
-        panel.addView(prompt);
-        Button copy = secondaryButton("COPIAR CONSULTA");
-        copy.setOnClickListener(v -> {
-            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GENESIS consulta",prompt.getText().toString()));
-            message("Consulta copiada. Puedes pegarla en el servicio oficial.");
-        });
-        panel.addView(copy);
-        String[] names = {"ChatGPT","Gemini","Claude"};
-        String[] urls = {"https://chatgpt.com/","https://gemini.google.com/","https://claude.ai/"};
-        for(int i=0;i<names.length;i++){
-            final String url=urls[i];
-            Button launch=secondaryButton("Abrir "+names[i]);
-            launch.setOnClickListener(v -> {
-                try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url))); }
-                catch(android.content.ActivityNotFoundException e){message("No hay navegador disponible.");}
-            });
-            panel.addView(launch);
-        }
-        Spinner source = new Spinner(this);
-        source.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
-        panel.addView(source);
-        EditText response = new EditText(this);
-        response.setHint("Pega aquí la respuesta recibida");
-        response.setMinLines(4);
-        panel.addView(response);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        AlertDialog dialog = new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("ACCOUNT BRIDGE · ZERO API COST").setView(scroll)
-            .setNegativeButton("Cerrar",null).setPositiveButton("Importar borrador",null).create();
-        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w -> {
-            String answer=response.getText().toString().trim();
-            if(answer.isEmpty()||answer.length()>20000){message("Introduce una respuesta de 1 a 20000 caracteres.");return;}
-            String draft="["+source.getSelectedItem()+" · importación manual, pendiente de revisión]\n"+answer;
-            if(destination!=null && destination.isAttachedToWindow()) destination.append("\n\n"+draft);
-            else {
-                prefs().edit().putString("account_bridge_draft",draft).apply();
-                message("Borrador guardado en MASTER.");
-            }
-            dialog.dismiss();
-        }));
-        response.setText(destination==null?prefs().getString("account_bridge_draft",""):"");
-        dialog.show();
     }
 
     private void setupOllamaOnNode() {
@@ -527,51 +453,6 @@ public class MainActivity extends Activity {
             }).setNegativeButton("Cancelar", null).show();
     }
 
-    private void editCloudAI() {
-        request("GET", "/api/ai/cloud", null, config -> showCloudDialog(config), error -> message(error));
-    }
-
-    private void showCloudDialog(JSONObject config) {
-        LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(18), dp(6), dp(18), dp(4));
-        Spinner provider = new Spinner(this);
-        String[] providers = {"OpenAI · GPT", "Anthropic · Claude", "Google · Gemini", "Otro compatible con OpenAI"};
-        String[] providerIds = {"openai", "anthropic", "gemini", "openai_compatible"};
-        provider.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, providers));
-        String currentProvider = config.optString("provider", "openai_compatible");
-        for (int i=0; i<providerIds.length; i++) if (providerIds[i].equals(currentProvider)) provider.setSelection(i);
-        EditText base = new EditText(this); base.setSingleLine(true);
-        base.setText(config.optString("base_url", "https://api.openai.com/v1"));
-        base.setHint("URL HTTPS del proveedor compatible"); base.setTextColor(TEXT); base.setHintTextColor(MUTED);
-        EditText model = new EditText(this); model.setSingleLine(true); model.setText(config.optString("model", ""));
-        model.setHint("Identificador exacto del modelo"); model.setTextColor(TEXT); model.setHintTextColor(MUTED);
-        EditText key = new EditText(this); key.setSingleLine(true); key.setHint(config.optBoolean("api_key_configured") ? "Clave guardada; vacío conserva la actual" : "Clave API");
-        key.setTextColor(TEXT); key.setHintTextColor(MUTED); key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        Switch enabled = new Switch(this); enabled.setText("Activar proveedor cloud"); enabled.setTextColor(TEXT); enabled.setChecked(config.optBoolean("enabled"));
-        form.addView(text("Proveedor", 12, MUTED, true)); form.addView(provider);
-        form.addView(text("URL base HTTPS (automática en los proveedores principales)", 12, MUTED, true)); form.addView(base);
-        form.addView(text("Modelo exacto", 12, MUTED, true)); form.addView(model);
-        form.addView(text("Clave API", 12, MUTED, true)); form.addView(key); form.addView(enabled);
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Configurar IA cloud").setView(form)
-            .setPositiveButton("Guardar", (dialog, which) -> {
-                JSONObject body = new JSONObject();
-                String selected = providerIds[provider.getSelectedItemPosition()];
-                String url = base.getText().toString().trim();
-                if ("openai".equals(selected)) url = "https://api.openai.com/v1";
-                else if ("anthropic".equals(selected)) url = "https://api.anthropic.com";
-                else if ("gemini".equals(selected)) url = "https://generativelanguage.googleapis.com/v1beta";
-                try { body.put("provider", selected); body.put("base_url", url); body.put("model", model.getText().toString().trim());
-                      body.put("api_key", key.getText().toString()); body.put("enabled", enabled.isChecked()); }
-                catch (Exception ignored) {}
-                request("PUT", "/api/ai/cloud", body.toString(), result -> {
-                    cloudModel = result.optBoolean("enabled") ? result.optString("model", "") : "";
-                    message("Configuración de " + selected + " guardada en el servidor MASTER.");
-                    if (currentPage.equals("IA")) renderPage();
-                }, error -> message("No se pudo guardar: " + error));
-            }).setNegativeButton("Cancelar", null).show();
-    }
-
-
     private void renderImpact() {
         LinearLayout hero = card();
         hero.addView(text("IMPACT / SOCIAL INTELLIGENCE", 11, MUTED, true));
@@ -591,21 +472,13 @@ public class MainActivity extends Activity {
         String[] agentIds={"titles","description","hashtags","strategy"};
         agent.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"SEO · Títulos","Copywriter · Descripciones","Etiquetas · Hashtags","Director · Estrategia"}));
         form.addView(agent);
-        Spinner engine = new Spinner(this);
-        String[] engineIds={"ollama"};
-        engine.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ollama · Local"}));
-        form.addView(engine);
-        TextView costStatus=text("ZERO API COST · Consultando política del servidor",13,GREEN,true);
-        form.addView(costStatus);
-        engine.setEnabled(false);
-        request("GET","/api/genesis/cost-policy",null,policy->{boolean zero=policy.optBoolean("zero_api_cost",true);costStatus.setText(zero?"ZERO API COST · Ollama protegido":"API EXTERNAS · Permitidas por administrador");engine.setEnabled(!zero);if(zero)engine.setSelection(0);},error->{costStatus.setText("Política no verificada · Solo Ollama");engine.setSelection(0);});
-        form.addView(text("Los motores externos envían el tema al proveedor y pueden generar costes. No incluyas datos privados.",12,MUTED,false));
+        form.addView(text("Motor editorial local · Ollama",13,GREEN,true));
         Button generate=secondaryButton("GENERAR PROPUESTA IA");
         generate.setOnClickListener(v->{
             String topic=brief.getText().toString().trim();
             if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
             JSONObject body=new JSONObject();
-            try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("engine",engineIds[engine.getSelectedItemPosition()]);}catch(Exception e){return;}
+            try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("engine","ollama");}catch(Exception e){return;}
             generate.setEnabled(false);generate.setText("GENERANDO…");
             request("POST","/api/impact/generate",body.toString(),result->{
                 generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");
@@ -618,20 +491,16 @@ public class MainActivity extends Activity {
             },error->{generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");message(error);});
         });
         form.addView(generate);
-        Button external=secondaryButton("ACCOUNT BRIDGE · CONSULTA ASISTIDA");
-        external.setOnClickListener(v->showAccountBridge(brief.getText().toString(),description));
-        form.addView(external);
-
         Button council=secondaryButton("CONVOCAR CONSEJO EDITORIAL");
         council.setOnClickListener(v->{
             String topic=brief.getText().toString().trim();
             if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
             new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Consejo editorial")
-                .setMessage("Con ZERO API COST activo solo se utilizará Ollama. Si el administrador permite API externas, el tema y las propuestas podrán enviarse a Gemini y Claude (hasta seis consultas de IA, con posibles costes). No incluyas datos privados.")
+                .setMessage("El motor local preparará una propuesta editorial para revisión.")
                 .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->{
                     JSONObject body=new JSONObject();
-                    try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("cloud_consent",true);}catch(Exception e){return;}
+                    try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);}catch(Exception e){return;}
                     council.setEnabled(false);council.setText("CONSEJO DELIBERANDO…");
                     request("POST","/api/impact/council/live",body.toString(),result->{
                         String id=result.optString("job_id");
@@ -717,7 +586,7 @@ public class MainActivity extends Activity {
                 }
                 JSONObject result=data.optJSONObject("result");
                 if(result!=null){
-                    String winner="local_fallback".equals(result.optString("status"))?"Ollama · ZERO API COST (sin votación)":result.isNull("winner")?"Sin mayoría":result.optString("winner");
+                    String winner="local_fallback".equals(result.optString("status"))?"Ollama · propuesta local":result.isNull("winner")?"Sin mayoría":result.optString("winner");
                     events.addView(text("RESULTADO · "+winner,17,GREEN,true));
                     JSONObject proposals=result.optJSONObject("proposals");
                     if(proposals!=null)for(String engine:new String[]{"ollama","gemini","anthropic"})if(proposals.has(engine)){
@@ -831,7 +700,7 @@ public class MainActivity extends Activity {
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
                 conn = (HttpURLConnection)new URL(base + path).openConnection();
-                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : (path.contains("/cloud/test") ? 180000 : 20000));
+                conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : 20000);
                 conn.setRequestProperty("Accept", "application/json");
                 if (!auth.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + auth);
                 if (body != null) {
@@ -862,7 +731,6 @@ public class MainActivity extends Activity {
         connection.setText("CONECTANDO…");
         request("GET", "/api/estado", null, data -> {
             lastStatus = data; connection.setText("● ONLINE"); connection.setTextColor(GREEN);
-            loadCloudModel();
             renderPage();
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
