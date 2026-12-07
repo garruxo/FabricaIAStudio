@@ -19,7 +19,6 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
-      GENESIS_ALLOW_PAID_AI: "false"
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
@@ -45,7 +44,6 @@ services:
     command: ["celery", "-A", "worker", "worker", "--loglevel=INFO", "-Q", "cerebro", "-n", "cerebro@%h"]
     environment: &worker_env
       REDIS_URL: redis://redis:6379/0
-      GENESIS_ALLOW_PAID_AI: "false"
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
