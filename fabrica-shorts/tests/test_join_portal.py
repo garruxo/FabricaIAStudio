@@ -37,3 +37,12 @@ def test_expired_invitation():
     with pytest.raises(HTTPException) as exc:
         maestro.join_page(invitation["path"].split("/")[-1], Request({"type":"http","scheme":"https","path":"/","headers":[]}))
     assert exc.value.status_code == 404
+
+def test_https_public_routes_are_limited():
+    from portal_server import app as portal_app
+    routes = {(route.path, method) for route in portal_app.routes
+              for method in (route.methods or [])}
+    assert ("/unirse/{code}", "GET") in routes
+    assert ("/unirse/{code}", "POST") in routes
+    assert not any(path.startswith("/api/") or path.startswith("/static/")
+                   for path, _ in routes)
