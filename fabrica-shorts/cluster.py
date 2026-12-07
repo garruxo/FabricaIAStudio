@@ -47,6 +47,11 @@ DEPARTMENTS = {
 JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "social", "quality", "archive", "node_setup"}
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
+ANDROID_DEPARTMENTS = {"node_image": "audio", "node_video": "audio",
+                       "node_audio": "audio", "node_text": "script"}
+ANDROID_TASKS = frozenset(ANDROID_DEPARTMENTS)
+
+
 
 def device_token_valid(raw_token: str, client_ip: str | None = None, required_role: str | None = None) -> bool:
     if not raw_token:
@@ -241,7 +246,7 @@ def heartbeat(node_id: str, body: Heartbeat):
 @router.post("/tasks", status_code=202, dependencies=[Depends(auth_master)])
 def submit_task(body: TaskSubmission):
     kind = body.kind.lower()
-    if kind not in SENIOR_TASKS:
+    if kind not in SENIOR_TASKS | ANDROID_TASKS:
         raise HTTPException(422, "Tipo de tarea no reconocido.")
     task_id, now = str(uuid.uuid4()), time.time()
     payload = dict(body.payload)
@@ -257,13 +262,21 @@ def submit_task(body: TaskSubmission):
 
 
 @router.get("/nodes/{node_id}/tasks/next", dependencies=[Depends(auth)])
+def claim_order(node_id: str, request: Request):
+    return synapse.OrderResponse(claim_task(node_id), node_id, request.url.scheme)
+
+
 def claim_task(node_id: str):
+    return claim_for(node_id)
+
+
+def claim_for(node_id: str, *, android=False):
     now = time.time()
     with connect() as db:
         node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
         if not node:
             raise HTTPException(404, "Nodo desconocido.")
-        if node_id.startswith("android-"):
+        if node_id.startswith("android-") != android:
             return {"task": None}
         if now - node["last_seen"] > 90:
             raise HTTPException(409, "Nodo sin heartbeat reciente.")
@@ -292,8 +305,9 @@ def claim_task(node_id: str):
         db.execute("""UPDATE tasks SET payload=json_set(payload,'$.ai_provider','local','$.ai_model','') WHERE status='queued' AND json_extract(payload,'$.ai_provider')='cloud'""")
         db.commit()
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
+                             AND (kind IN ('node_image','node_video','node_audio','node_text'))=?
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
-                             LIMIT 100""").fetchall()
+                             LIMIT 100""", (android,)).fetchall()
         online_juniors = db.execute(
             "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.id NOT LIKE 'android-%' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
             (now - 90,),
@@ -310,10 +324,18 @@ def claim_task(node_id: str):
         # El nodo que consulta no gana por llegar primero: se compara con todos
         # los nodos vivos compatibles y se reserva el trabajo para el mejor perfil.
         live_nodes = db.execute(
-            "SELECT * FROM nodes WHERE id NOT LIKE 'android-%' AND status!='offline' AND last_seen>?",
-            (now - 90,),
+            "SELECT * FROM nodes WHERE (id LIKE 'android-%')=? AND status!='offline' AND last_seen>?",
+            (android, now - 90),
         ).fetchall()
         def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:
+            if android:
+                if candidate_node["active_tasks"] or kind not in json.loads(candidate_node["capabilities"]):
+                    return -1
+                if not db.execute("SELECT 1 FROM node_departments WHERE node_id=? AND department=?",
+                                  (candidate_node["id"], ANDROID_DEPARTMENTS[kind])).fetchone():
+                    return -1
+                metrics = json.loads(candidate_node["metadata"] or "{}").get("telemetry") or {}
+                return min(100, metrics.get("ram_available_mb", 0) / 128)
             if kind == "node_setup":
                 return 1000.0 if task_payload and task_payload.get("target_node_id") == candidate_node["id"] else -1
             role = candidate_node["role"]
@@ -357,10 +379,14 @@ def claim_task(node_id: str):
             kind = candidate["kind"]
             task_payload = json.loads(candidate["payload"])
             targeted = task_payload.get("target_node_id") == node_id
-            if (kind not in allowed and not (targeted and kind in caps)) or not can_run(kind, task_payload):
+            if android:
+                if kind not in caps or ANDROID_DEPARTMENTS[kind] not in assigned or (task_payload.get("target_node_id") and not targeted):
+                    continue
+            elif (kind not in allowed and not (targeted and kind in caps)) or not can_run(kind, task_payload):
                 continue
             if task_payload.get("target_node_id"):
-                ranked = [(1000.0 if other["id"] == task_payload.get("target_node_id") else -1,
+                ranked = [((routing_score(other, kind, task_payload) if android else 1000.0)
+                           if other["id"] == task_payload.get("target_node_id") else -1,
                            other["id"]) for other in live_nodes]
             else:
                 ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in live_nodes]
@@ -378,9 +404,12 @@ def claim_task(node_id: str):
         if not chosen:
             return {"task": None}
         lease = now + LEASE_SECONDS
-        db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
-                      updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'""",
-                   (node_id, lease, now, chosen["id"]))
+        claimed = db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
+                      updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'
+                      AND (?=0 OR NOT EXISTS (SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'))""",
+                   (node_id, lease, now, chosen["id"], android, node_id))
+        if not claimed.rowcount:
+            return {"task": None}
         db.execute("UPDATE nodes SET active_tasks=active_tasks+1 WHERE id=?", (node_id,))
         db.commit()
         return {"task": {"task_id": chosen["id"], "kind": chosen["kind"],
@@ -542,7 +571,7 @@ def assign_departments(node_id: str, body: DepartmentAssignment):
         node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
         if not node:
             raise HTTPException(404, "Nodo desconocido.")
-        if node["role"] == "junior" and "audio" in selected:
+        if node["role"] == "junior" and "audio" in selected and not node_id.startswith("android-"):
             raise HTTPException(422, "Audio requiere un nodo Senior.")
         db.execute("DELETE FROM node_departments WHERE node_id=?", (node_id,))
         db.executemany("INSERT INTO node_departments(node_id,department,assigned_at) VALUES(?,?,?)",

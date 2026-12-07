@@ -510,6 +510,7 @@ public class MainActivity extends Activity {
         StringBuilder text = new StringBuilder();
         if (!synapseConnected) text.append("Última información recibida\n\n");
         text.append("CPU: ").append(metric(metrics, "cpu_percent", "%"))
+            .append("\nCPU de la app: ").append(metric(metrics, "app_cpu_percent", "%"))
             .append("\nGPU: ").append(metric(metrics, "gpu_percent", "%"))
             .append("\nRAM disponible: ").append(metric(metrics, "ram_available_mb", "MiB"))
             .append("\nAlmacenamiento libre: ").append(metric(metrics, "disk_free_gb", "GiB"))

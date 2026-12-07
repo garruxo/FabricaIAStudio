@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GENESIS CENTRAL · Neural Core</title><link rel="stylesheet" href="/neural/neural.css">
+<script src="/neural/neural.js" defer></script></head>
+<body>
+<header><div class="brand"><span class="glyph" aria-hidden="true">◈</span><div><strong>GENESIS CENTRAL</strong><small>NEURAL CORE</small></div></div><output id="signal" aria-live="polite">Sesión cerrada</output><button type="button" id="logout" hidden>Cerrar sesión</button></header>
+<main>
+<section class="hero"><h1>Red neuronal</h1><p>Supervisión de dispositivos, transferencias y producción local.</p></section>
+<form id="login"><label>Token de la centralita <input id="token" type="password" required autocomplete="current-password"></label><button>Conectar</button></form>
+<p id="notice" role="status"></p>
+<div id="console" hidden>
+<section class="workspace"><div class="map"><div class="section-title"><h2>Topología</h2><button id="reset" type="button">Restablecer vista</button></div><canvas id="graph" aria-label="Mapa de transferencias observadas"></canvas><p id="traffic">Sin transferencias activas</p></div>
+<aside><h2>Dispositivos</h2><div id="devices"></div><section id="detail"></section></aside></section>
+<div class="grid">
+<section><h2>Vinculaciones AutoLink</h2><button id="refresh" type="button">Actualizar solicitudes</button><div id="requests"></div></section>
+<section><h2>Enviar una orden a NODE</h2><form id="order"><label>Motor <select name="kind"><option value="node_image">Imagen · tarjeta PNG</option><option value="node_video">Vídeo · tarjeta animada</option><option value="node_audio">Audio · voz sin conexión</option><option value="node_text">Texto · modelo local</option></select></label><label>Destino <select id="target" name="node_id"><option value="">Asignación automática</option></select></label><label>Instrucción <textarea name="instruction" required maxlength="1500"></textarea></label><button>Enviar orden</button></form></section>
+<section><h2>Transferencias</h2><div id="transfers"></div></section>
+<section><h2>Producción</h2><div id="production"></div></section>
+</div></div>
+</main>
+<dialog id="approval"><form id="approval-form"><h2 id="approval-title">Autorizar dispositivo</h2><label>Código del dispositivo <input name="code" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="off"></label><label id="grant-label"><input name="grant" type="checkbox"> Conceder control MASTER</label><p id="approval-status" role="status"></p><div class="row"><button id="cancel" type="button">Cancelar</button><button>Autorizar</button></div></form></dialog>
+</body></html>

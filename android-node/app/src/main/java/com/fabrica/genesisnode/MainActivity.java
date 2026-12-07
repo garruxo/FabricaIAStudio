@@ -1,112 +1,195 @@
 package com.fabrica.genesisnode;
+
 import android.app.Activity;
-import android.app.ActivityManager;
-import android.os.Bundle;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.os.StatFs;
-import android.graphics.Color;
-import android.widget.*;
-import android.view.View;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class MainActivity extends Activity {
-    private android.speech.tts.TextToSpeech tts;
-    private android.speech.tts.Voice offlineVoice;
-    private boolean busy;
+    private static final int EXPORT_MASTER = 17;
+    private static final int CYAN = 0xff71f5ea;
+    private static final int TEXT = 0xffe6f4ff;
+    private static final int MUTED = 0xffa4bad2;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private NodeEngines engines;
     private AutoLink autoLink;
+    private TextView status;
+    private android.net.Uri exportDestination;
 
     @Override protected void onStart() { super.onStart(); autoLink.start(); }
     @Override protected void onStop() { autoLink.stop(); super.onStop(); }
-    private java.io.File pendingAudio;
-    private void audioResult(java.io.File f,boolean success,String message){
-        handler.post(()->{if(pendingAudio!=f)return;pendingAudio=null;if(!success||f.length()<=44){f.delete();finishJob(success?"Audio vacío":message);}else finishJob("Guardado: "+f.getName());});
-    }
-    private final java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor();
-    private TextView status;
-    private java.io.File output;
-    private android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
-    private void finishJob(String message){if(!isDestroyed()){busy=false;status.setText(message);}}
-    private void render(boolean video,String title){
-        if(busy)return;
-        if(title.trim().isEmpty()){status.setText("Introduce un texto o título.");return;}
-        if(!output.isDirectory()){status.setText("Almacenamiento no disponible");return;}busy=true;status.setText("Generando...");
-        executor.execute(()->{
-            java.io.File f=new java.io.File(output,java.util.UUID.randomUUID()+(video?".mp4":".png"));
-            try{
-                if(video)LocalMedia.video(f,title);else LocalMedia.image(f,title);
-                runOnUiThread(()->finishJob("Guardado: "+f.getName()));
-            }catch(Exception e){f.delete();runOnUiThread(()->finishJob("Motor no disponible: "+e.getMessage()));}
-        });
-    }
-    private void speak(String title){
-        if(busy)return;
-        if(title.trim().isEmpty()){status.setText("Introduce un texto o título.");return;}
-        if(!output.isDirectory()){status.setText("Almacenamiento no disponible");return;}
-        if(offlineVoice==null){status.setText("Instala una voz española sin conexión en ajustes de Android.");return;}
-        busy=true;
-        java.io.File f=new java.io.File(output,java.util.UUID.randomUUID()+".wav");
-        String id=f.getName();
-        pendingAudio=f;
-        tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener(){
-            public void onStart(String u){}
-            public void onStop(String u,boolean interrupted){if(id.equals(u))audioResult(f,false,"Síntesis cancelada");}
-            public void onDone(String u){if(id.equals(u))audioResult(f,true,"");}
-            public void onError(String u){if(id.equals(u))audioResult(f,false,"Error de síntesis");}
-        });
-        if(tts.synthesizeToFile(title,new Bundle(),f,id)!=android.speech.tts.TextToSpeech.SUCCESS){pendingAudio=null;f.delete();finishJob("Error de síntesis");}
-        else {status.setText("Generando voz...");handler.postDelayed(()->{if(pendingAudio==f){pendingAudio=null;tts.stop();f.delete();finishJob("Tiempo de síntesis agotado");}},60000);}
-    }
-    @Override protected void onDestroy(){autoLink.close();executor.shutdownNow();if(tts!=null){tts.stop();tts.shutdown();}if(pendingAudio!=null){pendingAudio.delete();pendingAudio=null;}handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onDestroy() { autoLink.close(); executor.shutdownNow(); super.onDestroy(); }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        engines = new NodeEngines(this);
+        executor.execute(engines::probeAudio);
         ScrollView scroll = new ScrollView(this);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(32,48,32,48);
-        panel.setBackgroundColor(Color.rgb(10,17,32));
-        panel.setOnApplyWindowInsetsListener((v,i)-> {
-            v.setPadding(32,48+i.getSystemWindowInsetTop(),32,48+i.getSystemWindowInsetBottom());
-            return i;
+        panel.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff111a33, 0xff050b16}));
+        panel.setPadding(dp(20),dp(25),dp(20),dp(24));
+        panel.setOnApplyWindowInsetsListener((view,insets)->{
+            view.setPadding(dp(20),dp(25)+insets.getSystemWindowInsetTop(),dp(20),dp(24)+insets.getSystemWindowInsetBottom());
+            return insets;
         });
         scroll.addView(panel);
         setContentView(scroll);
-        add(panel,"GENESIS NODE",30,0xff81d8ff);
-        add(panel,"COLABORADOR · Motores locales",16,0xffb4a1ff);
-        TextView linkStatus = new TextView(this);
-        linkStatus.setText("Sin vincular");
-        linkStatus.setTextColor(0xffe6c27a);
-        panel.addView(linkStatus);
-        Button connect = new Button(this);
-        connect.setText("Conectar");
-        panel.addView(connect);
-        autoLink = new AutoLink(this, connect, linkStatus);
-        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-        ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
-        StatFs disk = new StatFs(getFilesDir().getAbsolutePath());
-        add(panel,"RECURSOS DEL DISPOSITIVO",18,0xff81d8ff);
-        add(panel,Build.MODEL+"\nAndroid "+Build.VERSION.RELEASE+"\nCPU: "+Runtime.getRuntime().availableProcessors()+" hilos disponibles\nRAM: "+memory.totalMem/1048576+" MiB\nRAM disponible: "+memory.availMem/1048576+" MiB\nDisco libre: "+disk.getAvailableBytes()/1073741824+" GiB",16,0xffe1efff);
-        output=new java.io.File(getFilesDir(),"media");
-        output.mkdirs();
-        add(panel,"MOTORES LOCALES",20,0xff81d8ff);
-        EditText input=new EditText(this);input.setHint("Texto o título");input.setSingleLine(true);input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});panel.addView(input);
-        status=new TextView(this);panel.addView(status);
-        Button audio=new Button(this);audio.setText("SOUND · Voz WAV");panel.addView(audio);
-        Button image=new Button(this);image.setText("VISION · Imagen PNG");panel.addView(image);
-        Button video=new Button(this);video.setText("CINEMA · Vídeo MP4 (3 s)");panel.addView(video);
-        audio.setOnClickListener(v->speak(input.getText().toString()));
-        image.setOnClickListener(v->render(false,input.getText().toString()));
-        video.setOnClickListener(v->render(true,input.getText().toString()));
-        tts=new android.speech.tts.TextToSpeech(this,result->handler.post(()->{
-            if(isDestroyed()||result!=android.speech.tts.TextToSpeech.SUCCESS)return;
-            java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();
-            if(voices!=null)for(android.speech.tts.Voice voice:voices){
-                if(!voice.isNetworkConnectionRequired()&&voice.getLocale().getLanguage().equals("es")&&(voice.getFeatures()==null||!voice.getFeatures().contains("notInstalled"))){
-                    if(tts.setVoice(voice)==android.speech.tts.TextToSpeech.SUCCESS){offlineVoice=voice;break;}
-                }
-            }
-        }));
-        add(panel,"Archivos privados de la aplicación.",15,0xffa5bdd6);
+
+        panel.addView(label("GENESIS NODE", 33, TEXT, true));
+        panel.addView(label("NEURAL AGENT · " + Build.MODEL, 15, CYAN, true));
+
+        LinearLayout connection = card(panel, "Vinculación y órdenes");
+        TextView link = label("Sin vincular", 15, MUTED, false);
+        connection.addView(link);
+        Button connect = button(connection, "Conectar");
+        Switch accept = new Switch(this);
+        accept.setText("Aceptar tareas de la centralita");
+        accept.setTextColor(TEXT);
+        connection.addView(accept);
+        TextView activity = label("Tareas remotas desactivadas", 14, MUTED, false);
+        connection.addView(activity);
+        button(connection, "Descargar GENESIS MASTER").setOnClickListener(v -> {
+            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/vnd.android.package-archive").putExtra(Intent.EXTRA_TITLE,"genesis-master.apk");
+            startActivityForResult(save, EXPORT_MASTER);
+        });
+
+        LinearLayout hardware = card(panel, "Recursos");
+        TextView resources = label("Midiendo recursos locales…", 14, MUTED, false);
+        hardware.addView(resources);
+        autoLink = new AutoLink(this, connect, link, engines, activity, resources);
+        boolean enabled = getPreferences(MODE_PRIVATE).getBoolean("accept_tasks", false);
+        accept.setChecked(enabled);
+        autoLink.acceptTasks(enabled);
+        if (enabled) activity.setText("Esperando tareas autorizadas.");
+        accept.setOnCheckedChangeListener((view, checked) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("accept_tasks", checked).apply();
+            autoLink.acceptTasks(checked);
+            activity.setText(checked ? "Esperando tareas autorizadas." : "Tareas remotas desactivadas.");
+        });
+
+        LinearLayout work = card(panel, "Motores locales");
+        EditText input = new EditText(this);
+        input.setHint("Texto, título o instrucción");
+        input.setTextColor(TEXT);
+        input.setHintTextColor(MUTED);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});
+        work.addView(input);
+        status = label("", 14, CYAN, false);
+        work.addView(status);
+        button(work,"VISION · Tarjeta PNG").setOnClickListener(v -> runEngine("node_image", input.getText().toString()));
+        button(work,"CINEMA · Tarjeta animada MP4").setOnClickListener(v -> runEngine("node_video", input.getText().toString()));
+        button(work,"SOUND · Voz WAV").setOnClickListener(v -> runEngine("node_audio", input.getText().toString()));
+        button(work,"Texto · Ollama local").setOnClickListener(v -> runEngine("node_text", input.getText().toString()));
+        button(work,"Gestionar modelos IA").setOnClickListener(v -> showModels());
     }
-    private void add(LinearLayout panel,String value,int size,int color){
-        TextView text=new TextView(this);text.setText(value);text.setTextSize(size);text.setTextColor(color);text.setPadding(0,12,0,12);panel.addView(text);
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == EXPORT_MASTER && resultCode == RESULT_OK && result != null && result.getData() != null)
+            exportDestination = result.getData();
     }
+
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        if (exportDestination != null) {
+            autoLink.download(exportDestination);
+            exportDestination = null;
+        }
+    }
+
+    private void update(String message) {
+        runOnUiThread(() -> { if (!isDestroyed()) status.setText(message); });
+    }
+
+    private void runEngine(String kind, String input) {
+        if (!engines.reserve()) { update("Otro motor está en uso."); return; }
+        update("Procesando…");
+        executor.execute(() -> {
+            try {
+                File file = engines.execute(kind, input);
+                update("Archivo guardado en la app · " + file.getName() + " · " + file.length() + " B");
+            } catch (Exception failure) {
+                update(failure.getMessage());
+            } finally { engines.release(); }
+        });
+    }
+
+    private void showModels() {
+        String model = engines.models.recommended();
+        new AlertDialog.Builder(this).setTitle("Modelos en el dispositivo")
+            .setMessage(model.isEmpty() ? "RAM o espacio insuficiente para el catálogo admitido."
+                : "Compatible según RAM y espacio libre: " + model + ". Necesita Ollama en 127.0.0.1. La descarga puede usar Internet.")
+            .setNegativeButton("Cerrar", null)
+            .setNeutralButton("Eliminar modelo", (dialog,which)->new AlertDialog.Builder(this)
+                .setTitle("Eliminar del motor local")
+                .setItems(new String[]{LocalModels.SMALL,LocalModels.MEDIUM}, (choice,index)->
+                    manage(index==0 ? LocalModels.SMALL : LocalModels.MEDIUM, false)).show())
+            .setPositiveButton("Autorizar descarga", (dialog,which)->{
+                if (!model.isEmpty()) manage(model, true);
+            }).show();
+    }
+
+    private void manage(String model, boolean download) {
+        if (!engines.reserve()) { update("Otro motor está en uso."); return; }
+        executor.execute(() -> {
+            try {
+                if (engines.thermalLimit()) { update("Temperatura elevada. Operación en pausa."); return; }
+                if (download) engines.models.pull(model, this::update);
+                else engines.models.remove(model);
+                update(download ? "Modelo disponible · " + model : "Modelo eliminado · " + model);
+            } catch (Exception failure) { update("Ollama local · " + failure.getMessage()); }
+            finally { engines.release(); }
+        });
+    }
+
+    private LinearLayout card(LinearLayout root, String title) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16),dp(14),dp(16),dp(14));
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(0xff102035);
+        surface.setCornerRadius(dp(18));
+        surface.setStroke(dp(1),0xff26495f);
+        card.setBackground(surface);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(14);
+        root.addView(card,params);
+        card.addView(label(title,19,TEXT,true));
+        return card;
+    }
+
+    private TextView label(String value, int size, int color, boolean bold) {
+        TextView view=new TextView(this);
+        view.setText(value); view.setTextSize(size); view.setTextColor(color);
+        view.setPadding(0,dp(5),0,dp(5));
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
+    private Button button(LinearLayout root, String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(CYAN);
+        root.addView(button);
+        return button;
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

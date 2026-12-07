@@ -12,7 +12,7 @@ import uuid
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
 LOG = logging.getLogger(__name__)
@@ -127,6 +127,27 @@ def production(task_id, stage, state):
         LOG.exception("No se pudo registrar el procesamiento")
 
 
+class OrderResponse(JSONResponse):
+    def __init__(self, content, node_id, transport):
+        super().__init__(content)
+        self.node_id = node_id
+        self.transport = transport
+        self.task = content.get("task")
+
+    async def __call__(self, scope, receive, send):
+        if not self.task:
+            return await super().__call__(scope, receive, send)
+        meter = Transfer(CENTRAL, self.node_id, "orden.json", len(self.body),
+                                 self.task["task_id"], self.transport)
+        try:
+            await super().__call__(scope, receive, send)
+        except BaseException:
+            meter.finish("cancelled")
+            raise
+        meter.advance(len(self.body))
+        meter.finish("complete")
+
+
 class MeteredFile(FileResponse):
     """Count body bytes handed to ASGI, retaining FileResponse range handling."""
     def __init__(self, path, *, origin, destination, task_id=None, transport="http", **options):
@@ -239,12 +260,13 @@ def events_since(cursor):
     return (rows[-1]["seq"] if rows else cursor), [dict(row) for row in rows]
 
 
-async def stream(websocket, authorized, topology):
-    credential = websocket.headers.get("authorization")
+async def stream(websocket, authorized, topology, *, browser_credential=None):
+    credential = browser_credential or websocket.headers.get("authorization")
     if websocket.url.scheme != "wss" or not await run_in_threadpool(authorized, credential):
         await websocket.close(code=1008)
         return
-    await websocket.accept()
+    if browser_credential is None:
+        await websocket.accept()
     previous = None
     cursor, _ = await run_in_threadpool(events_since, None)
     next_status = 0

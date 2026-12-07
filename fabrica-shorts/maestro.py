@@ -548,6 +548,13 @@ def panel_principal():
     return FileResponse(BASE_DIR / "static" / "index.html")
 
 
+@app.get("/neural-core", include_in_schema=False)
+def neural_core_redirect():
+    from fastapi.responses import RedirectResponse
+    origin = os.getenv("GENESIS_PORTAL_ORIGIN", "https://192.168.18.19:8443").rstrip("/")
+    return RedirectResponse(origin + "/neural")
+
+
 @app.get("/network", include_in_schema=False)
 def network_panel():
     """Panel opcional para visualizar nodos, servidor y fábrica."""

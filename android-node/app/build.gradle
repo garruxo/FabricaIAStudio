@@ -6,5 +6,5 @@ android {
  useLibrary 'android.test.runner'
  useLibrary 'android.test.base'
  useLibrary 'android.test.mock'
- defaultConfig { applicationId "com.fabrica.genesisnode"; minSdk 26; targetSdk 35; testInstrumentationRunner "android.test.InstrumentationTestRunner"; versionCode 1; versionName "0.1.0" }
+ defaultConfig { applicationId "com.fabrica.genesisnode"; minSdk 26; targetSdk 35; testInstrumentationRunner "android.test.InstrumentationTestRunner"; versionCode 2; versionName "2.0.0" }
 }

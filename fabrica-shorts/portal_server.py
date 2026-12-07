@@ -7,6 +7,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from maestro import app as maestro_app, join_page, download_join_installer, synapse_topology
 import master_link
+import neural_node
+import neural_core
 import synapse
 
 from autolink import connect_node
@@ -73,6 +75,8 @@ class TransportAuthorization:
         request = Request(scope)
         path = scope["path"]
         mount = path.split("/", 2)[1]
+        if (mount == "neural" or path.startswith("/api/core/")) and request.url.scheme != "https":
+            return await JSONResponse({"detail": "HTTPS requerido."}, status_code=403)(scope, receive, send)
         if mount in {"master", "agent"}:
             routes = MOBILE_ROUTES if mount == "master" else AGENT_ROUTES
             pattern = routes.get(request.method)
@@ -88,6 +92,8 @@ class TransportAuthorization:
         await self.app(scope, receive, send)
 
 
+app.include_router(neural_node.router)
+app.include_router(neural_core.router)
 app.add_middleware(TransportAuthorization)
 app.mount("/master", maestro_app)
 app.mount("/agent", maestro_app)

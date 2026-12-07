@@ -1,6 +1,7 @@
 """Approval and heartbeat for Android NODE, using the existing central database."""
 import json
 import hashlib
+import secrets
 import re
 import time
 from contextlib import closing
@@ -89,7 +90,7 @@ def pending_nodes():
     return {"requests": [dict(row) for row in rows]}
 
 
-def approve_node(node_id: str):
+def approve_node(node_id: str, *, code=None):
     now = time.time()
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -97,6 +98,8 @@ def approve_node(node_id: str):
         if not row:
             raise HTTPException(404, "La solicitud ha caducado.")
         if not row["approved"]:
+            if code is not None and not secrets.compare_digest(row["code"], code):
+                raise HTTPException(403, "El código no coincide.")
             db.execute("UPDATE autolink SET approved=1,code='' WHERE id=?", (node_id,))
             db.execute("""INSERT INTO nodes(id,name,role,capabilities,last_seen,status,metadata)
                           VALUES(?,?,'junior','[]',?,'offline','{"platform":"Android","autolink":true}')""",
