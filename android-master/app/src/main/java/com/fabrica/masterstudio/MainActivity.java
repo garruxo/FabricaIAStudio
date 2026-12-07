@@ -370,24 +370,72 @@ public class MainActivity extends Activity {
         local.addView(active);
         content.addView(local);
 
-        LinearLayout cloud = card();
-        cloud.addView(text("IA en la nube", 18, TEXT, true));
-        cloud.addView(text(cloudModel.isEmpty() ? "Proveedor cloud sin configurar." : "Modelo cloud autorizado: " + cloudModel, 13, MUTED, false));
-        Button configure = actionButton("CONFIGURAR PROVEEDOR CLOUD");
-        configure.setOnClickListener(v -> editCloudAI());
-        cloud.addView(configure);
-        Button test = secondaryButton("PROBAR CONEXIÓN CLOUD");
-        test.setOnClickListener(v -> request("POST", "/api/ai/cloud/test", "{}", data ->
-            message("Conexión correcta con " + data.optString("model") + "."), error -> message(error)));
-        cloud.addView(test);
-        content.addView(cloud);
+        LinearLayout bridge = card();
+        bridge.addView(text("GENESIS ACCOUNT BRIDGE", 18, TEXT, true));
+        bridge.addView(text("ZERO API COST · Acceso oficial asistido. No se realizan llamadas API externas.", 13, GREEN, true));
+        Button open = actionButton("ABRIR ACCOUNT BRIDGE");
+        open.setOnClickListener(v -> showAccountBridge("", null));
+        bridge.addView(open);
+        content.addView(bridge);
     }
 
     private void loadCloudModel() {
-        request("GET", "/api/ai/cloud", null, data -> {
-            cloudModel = data.optBoolean("enabled", false) ? data.optString("model", "") : "";
-            if (currentPage.equals("IA")) renderPage();
-        }, error -> { cloudModel = ""; });
+        cloudModel = ""; // Centralita and distributed tasks are local-only.
+    }
+
+    private void showAccountBridge(String initialPrompt, EditText destination) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16),dp(8),dp(16),dp(8));
+        panel.addView(text("Acceso oficial manual. Revisa el texto antes de compartirlo. No incluyas secretos ni datos privados.",13,TEXT,false));
+        EditText prompt = new EditText(this);
+        prompt.setHint("Consulta para el asistente");
+        prompt.setText(initialPrompt);
+        prompt.setMinLines(3);
+        panel.addView(prompt);
+        Button copy = secondaryButton("COPIAR CONSULTA");
+        copy.setOnClickListener(v -> {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GENESIS consulta",prompt.getText().toString()));
+            message("Consulta copiada. Puedes pegarla en el servicio oficial.");
+        });
+        panel.addView(copy);
+        String[] names = {"ChatGPT","Gemini","Claude"};
+        String[] urls = {"https://chatgpt.com/","https://gemini.google.com/","https://claude.ai/"};
+        for(int i=0;i<names.length;i++){
+            final String url=urls[i];
+            Button launch=secondaryButton("Abrir "+names[i]);
+            launch.setOnClickListener(v -> {
+                try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url))); }
+                catch(android.content.ActivityNotFoundException e){message("No hay navegador disponible.");}
+            });
+            panel.addView(launch);
+        }
+        Spinner source = new Spinner(this);
+        source.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));
+        panel.addView(source);
+        EditText response = new EditText(this);
+        response.setHint("Pega aquí la respuesta recibida");
+        response.setMinLines(4);
+        panel.addView(response);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        AlertDialog dialog = new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("ACCOUNT BRIDGE · ZERO API COST").setView(scroll)
+            .setNegativeButton("Cerrar",null).setPositiveButton("Importar borrador",null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w -> {
+            String answer=response.getText().toString().trim();
+            if(answer.isEmpty()||answer.length()>20000){message("Introduce una respuesta de 1 a 20000 caracteres.");return;}
+            String draft="["+source.getSelectedItem()+" · importación manual, pendiente de revisión]\n"+answer;
+            if(destination!=null && destination.isAttachedToWindow()) destination.append("\n\n"+draft);
+            else {
+                prefs().edit().putString("account_bridge_draft",draft).apply();
+                message("Borrador guardado en MASTER.");
+            }
+            dialog.dismiss();
+        }));
+        response.setText(destination==null?prefs().getString("account_bridge_draft",""):"");
+        dialog.show();
     }
 
     private void setupOllamaOnNode() {
@@ -544,8 +592,8 @@ public class MainActivity extends Activity {
         agent.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"SEO · Títulos","Copywriter · Descripciones","Etiquetas · Hashtags","Director · Estrategia"}));
         form.addView(agent);
         Spinner engine = new Spinner(this);
-        String[] engineIds={"ollama","gemini","anthropic"};
-        engine.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ollama · Local","Gemini · Google","Claude · Anthropic"}));
+        String[] engineIds={"ollama"};
+        engine.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ollama · Local"}));
         form.addView(engine);
         TextView costStatus=text("ZERO API COST · Consultando política del servidor",13,GREEN,true);
         form.addView(costStatus);
@@ -570,6 +618,9 @@ public class MainActivity extends Activity {
             },error->{generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");message(error);});
         });
         form.addView(generate);
+        Button external=secondaryButton("ACCOUNT BRIDGE · CONSULTA ASISTIDA");
+        external.setOnClickListener(v->showAccountBridge(brief.getText().toString(),description));
+        form.addView(external);
 
         Button council=secondaryButton("CONVOCAR CONSEJO EDITORIAL");
         council.setOnClickListener(v->{
