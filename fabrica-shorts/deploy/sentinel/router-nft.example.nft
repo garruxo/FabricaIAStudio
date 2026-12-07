@@ -1,0 +1,16 @@
+# Example for a dedicated routed gateway. Define these interfaces, sets and
+# the centralita address for your deployment. IPv6 and forwarding are denied
+# across these interfaces unless enabled explicitly in this chain.
+define agent_zones = { "genesis-audio", "genesis-script" }
+define central = 192.0.2.10
+
+table inet genesis_segments {
+    chain agent_forward {
+        type filter hook forward priority -10; policy accept;
+        iifname $agent_zones oifname $agent_zones drop
+        iifname $agent_zones ip daddr $central tcp dport { 8443, 9443 } accept
+        iifname $agent_zones drop
+        oifname $agent_zones ip saddr $central tcp sport { 8443, 9443 } ct state established accept
+        oifname $agent_zones drop
+    }
+}

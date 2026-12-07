@@ -1,0 +1,32 @@
+[Unit]
+Description=GENESIS SENTINEL agent (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=genesis-%i
+Group=genesis-%i
+EnvironmentFile=/etc/genesis/agents/%i.env
+WorkingDirectory=/var/lib/genesis-%i
+StateDirectory=genesis-%i
+UMask=0077
+ExecStart=/opt/genesis/agent-venv/bin/python /opt/genesis/agent/node_agent.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+TasksMax=96
+MemoryMax=2G
+CPUQuota=150%
+IPAddressDeny=any
+Restart=on-failure
+RestartSec=10

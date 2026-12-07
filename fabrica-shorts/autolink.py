@@ -10,6 +10,7 @@ from fastapi import Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import cluster
+import sentinel
 from telemetry import measured_fields
 
 TTL = 300
@@ -64,6 +65,8 @@ def connect_node(body: Enrollment, request: Request, response: Response,
         if row and row["approved"] < 0:
             raise HTTPException(403, "Vinculación revocada.")
         if row and row["approved"] == 1:
+            if sentinel.enabled() and not sentinel.active(db, node_id):
+                return {"status": "maintenance", "node_id": node_id}
             if body.telemetry:
                 metadata = json.dumps({"platform":"Android", "autolink": True,
                                        "telemetry": measured_fields(body.telemetry)})
@@ -113,5 +116,8 @@ def revoke_node(node_id: str):
         row = db.execute("UPDATE autolink SET approved=-1,code='' WHERE id=? AND approved=1", (node_id,))
         if not row.rowcount:
             raise HTTPException(404, "Vinculación desconocida.")
-        db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
+        if sentinel.enabled() and db.execute("SELECT 1 FROM sentinel_identities WHERE node=?", (node_id,)).fetchone():
+            sentinel.isolate(db, node_id, "revoked", "autolink_operator")
+        else:
+            db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
     return {"ok": True}

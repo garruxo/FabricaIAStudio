@@ -94,6 +94,9 @@ class Client:
         self.url = config["url"].rstrip("/") + "/api/evolution"
         self.headers = {"Authorization": "Bearer " + token}
         self.verify = config.get("ca") or True
+        self.session = requests.Session()
+        if config.get("client_cert") and config.get("client_key"):
+            self.session.cert = (config["client_cert"], config["client_key"])
         self.root = Path(config["root"]).absolute()
         self.current = self.root / "current"
         self.transaction = self.root / "transaction.json"
@@ -104,7 +107,7 @@ class Client:
             raise ValueError("Componente no gestionable con el cliente Linux.")
 
     def api(self, method, path, body=None):
-        response = requests.request(method, self.url + path, headers=self.headers, json=body,
+        response = self.session.request(method, self.url + path, headers=self.headers, json=body,
                                     verify=self.verify, allow_redirects=False, timeout=(6, 25))
         if response.status_code != 200:
             raise ValueError(f"EVOLUTION devolvió HTTP {response.status_code}.")
@@ -171,7 +174,7 @@ class Client:
                     with archive.open("wb") as target:
                         manifest.retrieve(self.url + f"/jobs/{job_id}/package", target,
                                           package["size"], package["sha256"],
-                                          verify=self.verify, headers=self.headers)
+                                          verify=self.verify, headers=self.headers, session=self.session)
                     self.stage(job_id, "prepared")
                     unpack(archive, destination)
                     write_json(destination / "evolution-build.json", {"build":package["build"],"tag":data["tag"]})

@@ -38,7 +38,7 @@ function openLive() {
     if (socket !== connection) return;
     const frame = JSON.parse(event.data);
     $("signal").textContent = "SYNAPSE · En directo";
-    if (frame.type === "topology") { topology = frame; updateDevices(); }
+    if (frame.type === "topology") { topology = frame; updateDevices(); updateSentinel(); }
     else if (frame.type === "snapshot") Object.assign(transfers, frame);
     else return;
     draw();
@@ -179,7 +179,7 @@ function updateDevices(){
   root.replaceChildren(...[CENTRAL,FACTORY].map(id=>button(id===CENTRAL?"GENESIS CENTRAL":"FÁBRICA IA",()=>details(id))));
   target.replaceChildren(new Option("Asignación automática",""));
   for(const node of nodes){
-    root.append(button(node.name+" · "+node.status,()=>details(node.id)));
+    root.append(button(node.name+" · "+(sentinelNames[node.sentinel_status] || node.status),()=>details(node.id)));
     if(node.id.startsWith("android-"))target.add(new Option(node.name,node.id));
   }
   target.value=[...target.options].some(option=>option.value===value)?value:"";
@@ -368,3 +368,15 @@ $("ev-refresh").onclick=async()=>{
   catch(error){$("ev-message").textContent=error.message;}finally{$("ev-refresh").disabled=false;}
 };
 setInterval(evolutionDashboard,10000);
+
+const sentinelNames = {quarantined:"En cuarentena", revoked:"Revocado", expired:"Caducado",
+  denied:"Acceso denegado"};
+function updateSentinel() {
+  const events = topology.sentinel_incidents;
+  $("sentinel-panel").hidden = !Array.isArray(events);
+  if (!Array.isArray(events)) return;
+  const rows = events.map(event => make("p", (sentinelNames[event.event] || event.event)
+    + " · " + (topology.nodes.find(node => node.id === event.node)?.name || event.node)
+    + " · " + new Date(event.at * 1000).toLocaleString(), "entry error"));
+  $("sentinel-incidents").replaceChildren(...(rows.length ? rows : [make("p", "Sin incidentes registrados.")]));
+}

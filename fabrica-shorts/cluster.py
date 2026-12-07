@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import math
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 import synapse
+import sentinel
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/cluster", tags=["cluster"])
@@ -79,6 +81,8 @@ def device_token_valid(raw_token: str, client_ip: str | None = None, required_ro
 
 
 def auth(request: Request, authorization: str | None = Header(default=None)):
+    if getattr(request.state, "sentinel_node", None):
+        return True
     if getattr(request.state, "autolink_master", False):
         return True
     if not TOKEN:
@@ -86,7 +90,7 @@ def auth(request: Request, authorization: str | None = Header(default=None)):
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
     if supplied and secrets.compare_digest(supplied, TOKEN):
         return True
-    if supplied and device_token_valid(supplied, request.client.host if request and request.client else None):
+    if not sentinel.enabled() and supplied and device_token_valid(supplied, request.client.host if request and request.client else None):
         return True
     raise HTTPException(401, "Token de dispositivo no válido o revocado.")
 
@@ -160,6 +164,7 @@ def connect() -> sqlite3.Connection:
     workflow_columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)").fetchall()}
     if "assets_task_id" not in workflow_columns:
         db.execute("ALTER TABLE shorts_workflows ADD COLUMN assets_task_id TEXT")
+    sentinel.schema(db)
     db.commit()
     return db
 
@@ -237,7 +242,11 @@ def register_node(body: NodeRegistration):
 @router.post("/nodes/{node_id}/heartbeat", dependencies=[Depends(auth)])
 def heartbeat(node_id: str, body: Heartbeat):
     with connect() as db:
-        if body.metadata:
+        if sentinel.enabled():
+            db.execute("BEGIN IMMEDIATE")
+            if not sentinel.active(db, node_id):
+                raise HTTPException(403, "Identidad sin autorización vigente.")
+        if body.metadata and not sentinel.enabled():
             cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?,metadata=?
                                 WHERE id=?""",
                              (time.time(), body.status, body.active_tasks,
@@ -292,6 +301,8 @@ def claim_for(node_id: str, *, android=False):
         node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
         if not node:
             raise HTTPException(404, "Nodo desconocido.")
+        if sentinel.enabled() and not sentinel.active(db, node_id):
+            return {"task": None}
         if node_id.startswith("android-") != android:
             return {"task": None}
         if now - node["last_seen"] > 90:
@@ -370,8 +381,14 @@ def claim_for(node_id: str, *, android=False):
             if kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
                 return -1
             meta = json.loads(candidate_node["metadata"] or "{}")
-            hw = meta.get("benchmark") or {}
-            tools = set(hw.get("tools", []))
+            hw = meta.get("benchmark") if isinstance(meta, dict) else None
+            hw = hw if isinstance(hw, dict) else {}
+            reported_tools = hw.get("tools", [])
+            tools = {tool for tool in reported_tools if isinstance(tool, str)} if isinstance(reported_tools, list) else set()
+
+            def measured(key, fallback):
+                value = hw.get(key)
+                return value if type(value) in {int, float} and -10000000 <= value <= 10000000 and math.isfinite(value) else fallback
             required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                              "development": "ollama", "rnd": "ollama",
                              "organization": "ollama", "social": "ollama", "quality": "ollama", "archive": "ollama", "audio": "edge-tts", "assets": "pexels",
@@ -382,11 +399,11 @@ def claim_for(node_id: str, *, android=False):
                 return -1
             if hw and required_tool and required_tool not in tools:
                 return -1
-            score = 50.0 + min(25.0, float(hw.get("ram_available_mb", 0)) / 1024 * 3)
-            score += min(20.0, int(hw.get("cpu_cores", 1)) * 2)
+            score = 50.0 + min(25.0, measured("ram_available_mb", 0) / 1024 * 3)
+            score += min(20.0, measured("cpu_cores", 1) * 2)
             if kind == "render" and hw.get("gpu_available"):
                 score += 15
-            score -= float(hw.get("load_percent", 0)) * 0.6
+            score -= measured("load_percent", 0) * 0.6
             score -= int(candidate_node["active_tasks"]) * 20
             score += min(10.0, float(candidate_node["capacity"]) * 2)
             if role == "junior" and kind in JUNIOR_TASKS:
@@ -394,6 +411,8 @@ def claim_for(node_id: str, *, android=False):
             return score
         chosen = None
         for candidate in rows:
+            if sentinel.enabled() and not sentinel.eligible(db, node_id, candidate):
+                continue
             kind = candidate["kind"]
             task_payload = json.loads(candidate["payload"])
             targeted = task_payload.get("target_node_id") == node_id
@@ -402,12 +421,14 @@ def claim_for(node_id: str, *, android=False):
                     continue
             elif (kind not in allowed and not (targeted and kind in caps)) or not can_run(kind, task_payload):
                 continue
+            candidates = ([other for other in live_nodes if sentinel.eligible(db, other["id"], candidate)]
+                          if sentinel.enabled() else live_nodes)
             if task_payload.get("target_node_id"):
                 ranked = [((routing_score(other, kind, task_payload) if android else 1000.0)
                            if other["id"] == task_payload.get("target_node_id") else -1,
-                           other["id"]) for other in live_nodes]
+                           other["id"]) for other in candidates]
             else:
-                ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in live_nodes]
+                ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in candidates]
             ranked = [(score, candidate_id) for score, candidate_id in ranked if score >= 0]
             # Si ningún nodo vivo cumple los requisitos (por ejemplo, Ollama
             # no está respondiendo), la tarea debe quedarse en cola. Antes,
@@ -422,6 +443,10 @@ def claim_for(node_id: str, *, android=False):
         if not chosen:
             return {"task": None}
         lease = now + LEASE_SECONDS
+        if sentinel.enabled():
+            db.execute("BEGIN IMMEDIATE")
+            if not sentinel.eligible(db, node_id, chosen):
+                return {"task": None}
         claimed = db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
                       updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'
                       AND (?=0 OR NOT EXISTS (SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'))
@@ -438,6 +463,32 @@ def claim_for(node_id: str, *, android=False):
 @router.post("/tasks/{task_id}/complete", dependencies=[Depends(auth)])
 def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(alias="X-Node-ID")):
     with connect() as db:
+        if sentinel.enabled():
+            db.execute("BEGIN IMMEDIATE")
+            task = sentinel.owned(db, x_node_id, task_id)
+            if not task:
+                raise HTTPException(403, "La asignación ya no está autorizada.")
+            if task["kind"] in sentinel.FILE_TYPES:
+                artifact = body.result.get("artifact")
+                file_id = artifact.get("file_id") if isinstance(artifact, dict) else None
+                file = (sentinel.output_file(db, x_node_id, task, file_id)
+                        if isinstance(file_id, str) and re.fullmatch(r"[a-f0-9-]{36}", file_id) else None)
+                if not file:
+                    raise HTTPException(422, "Resultado fuera del intento autorizado.")
+                body = TaskCompletion(result={"artifact":{"file_id":file["id"], "filename":file["name"],
+                                                            "sha256":file["sha256"], "size":file["size"]}})
+            else:
+                value = body.result.get("output")
+                if task["kind"] == "review" and isinstance(body.result.get("review"), dict):
+                    review = body.result["review"]
+                    value = json.dumps({key: v for key, v in review.items()
+                                        if key in {"length", "has_content", "contains_placeholder"}
+                                        and type(v) in {int, bool}})
+                if task["kind"] == "metadata":
+                    value = json.dumps({"node_id": x_node_id})
+                if not isinstance(value, str) or len(value) > 16000:
+                    raise HTTPException(422, "Resultado de texto no válido.")
+                body = TaskCompletion(result={"output":value})
         row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row or row["assigned_node"] != x_node_id or row["status"] != "running":
             raise HTTPException(409, "La tarea no pertenece a este nodo o ya no está activa.")
@@ -453,6 +504,11 @@ def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(al
 def fail_task(task_id: str, error: str = "worker_error",
               x_node_id: str = Header(alias="X-Node-ID")):
     with connect() as db:
+        if sentinel.enabled():
+            db.execute("BEGIN IMMEDIATE")
+            if not sentinel.owned(db, x_node_id, task_id):
+                raise HTTPException(403, "La asignación ya no está autorizada.")
+            error = "worker_error"
         row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row or row["assigned_node"] != x_node_id or row["status"] != "running":
             raise HTTPException(409, "La tarea no pertenece a este nodo o ya no está activa.")
@@ -504,7 +560,10 @@ async def upload_file(request: Request, filename: str, task_id: str | None = Non
     if declared and not declared.isdigit():
         raise HTTPException(400, "Longitud no válida.")
     total = int(declared) if declared else None
-    origin = await run_in_threadpool(transfer_node, request, task_id)
+    principal = getattr(request.state, "sentinel_node", None)
+    if principal and (filename != safe_name or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}", safe_name)):
+        raise HTTPException(400, "Nombre de archivo no permitido.")
+    origin = principal or await run_in_threadpool(transfer_node, request, task_id)
     meter = await run_in_threadpool(synapse.Transfer, origin, synapse.CENTRAL, safe_name, total, task_id, request.url.scheme)
     file_id = str(uuid.uuid4())
     target = FILES / file_id
@@ -523,12 +582,23 @@ async def upload_file(request: Request, filename: str, task_id: str | None = Non
         if not meter.bytes:
             raise HTTPException(400, "Archivo vacío.")
         with connect() as db:
+            if principal:
+                db.execute("BEGIN IMMEDIATE")
+                task = sentinel.owned(db, principal, task_id)
+                if not task:
+                    raise HTTPException(403, "La asignación ya no está autorizada.")
+                if (total is not None and total != meter.bytes) or not sentinel.media_valid(target, safe_name, task["kind"]):
+                    raise HTTPException(422, "Formato o tamaño no válido para esta tarea.")
+                db.execute("INSERT INTO sentinel_files VALUES(?,?,?,?,?)",
+                           (file_id, principal, task_id, task["attempts"], sentinel.department(task)))
             db.execute("INSERT INTO files(id,name,path,size,sha256,created_at,task_id) VALUES(?,?,?,?,?,?,?)",
                        (file_id, safe_name, str(target), meter.bytes, digest.hexdigest(), time.time(), task_id))
             db.commit()
     except BaseException as exc:
         target.unlink(missing_ok=True)
         meter.finish("cancelled" if isinstance(exc, (asyncio.CancelledError, ClientDisconnect)) else "error")
+        if principal and isinstance(exc, HTTPException) and exc.status_code == 422:
+            await run_in_threadpool(sentinel.deny, principal, "invalid_artifact", 422)
         raise
     meter.total = meter.bytes
     await run_in_threadpool(meter.finish, "complete")
@@ -547,6 +617,10 @@ def download_file(file_id: str, request: Request, task_id: str | None = None):
     path = Path(row["path"]).resolve()
     if FILES not in path.parents or not path.is_file():
         raise HTTPException(404, "Archivo no disponible.")
+    if sentinel.enabled():
+        with path.open("rb") as source:
+            if path.stat().st_size != row["size"] or hashlib.file_digest(source, "sha256").hexdigest() != row["sha256"]:
+                raise HTTPException(409, "La integridad del archivo no verifica.")
     return synapse.MeteredFile(path, filename=row["name"], media_type="application/octet-stream",
                               origin=synapse.CENTRAL, destination=transfer_node(request, task_id, file_id),
                               task_id=task_id, transport=request.url.scheme)

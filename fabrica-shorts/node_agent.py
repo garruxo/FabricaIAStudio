@@ -41,6 +41,8 @@ POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
 ACTIVE_TASKS = 0
 SESSION = requests.Session()
 SESSION.headers.update({"Authorization": f"Bearer {TOKEN}"})
+if os.getenv("GENESIS_CLIENT_CERT") and os.getenv("GENESIS_CLIENT_KEY"):
+    SESSION.cert = (os.environ["GENESIS_CLIENT_CERT"], os.environ["GENESIS_CLIENT_KEY"])
 
 
 def api(method: str, path: str, **kwargs):
@@ -373,6 +375,8 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
 def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
     if kind == "node_setup":
+        if TOKEN.startswith("GS1_"):
+            raise PermissionError("SENTINEL reserva la instalación para el operador.")
         if payload.get("target_node_id") != NODE_ID:
             raise PermissionError("La orden no está dirigida a este nodo.")
         return install_setup_action(payload, task["task_id"])
@@ -558,9 +562,12 @@ def execute(task: dict) -> dict:
 def heartbeat_loop():
     while True:
         try:
-            api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
-                json={"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online",
-                      "metadata": {"benchmark": hardware_benchmark()}})
+            body = {"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online"}
+            if TOKEN.startswith("GS1_"):
+                publish_benchmark()
+            else:
+                body["metadata"] = {"benchmark": hardware_benchmark()}
+            api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat", json=body)
         except requests.RequestException:
             pass
         time.sleep(20)

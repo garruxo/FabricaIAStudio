@@ -23,6 +23,7 @@ from worker import app as celery_app, generar_guion, generar_audio_y_subs, rende
 import autolink
 import master_link
 import synapse
+import sentinel
 import telemetry
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
@@ -112,6 +113,8 @@ def require_master_token(request: Request, authorization: str | None = Header(de
 def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
     """Solo el token maestro puede crear, consultar o revocar credenciales."""
     if getattr(request.state, "autolink_master", False):
+        if sentinel.enabled():
+            raise HTTPException(403, "Utiliza la consola de Kali para administrar credenciales.")
         return True
     if not MASTER_API_TOKEN:
         raise HTTPException(status_code=503, detail="Configura MASTER_API_TOKEN en el servidor.")
@@ -119,7 +122,7 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
     if authorization and secrets.compare_digest(authorization, expected):
         return True
     supplied = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
-    if supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
+    if not sentinel.enabled() and supplied and cluster.device_token_valid(supplied, request.client.host if request.client else None, required_role="master"):
         return True
     raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
@@ -911,6 +914,19 @@ def synapse_topology():
         node["telemetry"] = telemetry.measured_fields(metadata.get("telemetry") or benchmark.get("telemetry") or {})
     for task in network["tasks"]:
         task.pop("payload", None)
+    if sentinel.enabled():
+        with cluster.connect() as db:
+            identities = {row["node"]: row for row in db.execute("SELECT node,status,expires FROM sentinel_identities")}
+        for node in network["nodes"]:
+            identity = identities.get(node["id"])
+            if identity:
+                state = identity["status"]
+                if state == "active" and identity["expires"] <= time.time():
+                    state = "expired"
+                node["sentinel_status"] = state
+                if state != "active":
+                    node["status"] = "offline"
+        network["sentinel_incidents"] = sentinel.incidents()
     with cluster.connect() as db:
         stats = db.execute("""SELECT assigned_node,COUNT(*) AS completed,
                              AVG(updated_at-created_at) AS mean_elapsed_seconds

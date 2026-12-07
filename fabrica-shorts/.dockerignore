@@ -9,3 +9,9 @@ salida/*
 redis_data
 *.mp4
 *.mp3
+certificates/
+sentinel-secrets/
+*.key
+*.p12
+*.jks
+*.keystore

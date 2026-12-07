@@ -1,0 +1,64 @@
+# Apply with docker-compose.yml and docker-compose.https.yml, without legacy-local.
+x-sentinel-runtime: &sentinel-runtime
+  user: "${GENESIS_SENTINEL_UID:-1000}:${GENESIS_SENTINEL_GID:-1000}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=64m
+  pids_limit: 160
+  mem_limit: 1g
+  cpus: 2
+
+services:
+  redis:
+    user: "${GENESIS_SENTINEL_REDIS_UID:-999}:${GENESIS_SENTINEL_REDIS_GID:-999}"
+    command: ["redis-server", "/run/sentinel/redis.conf"]
+    volumes:
+      - ./sentinel-secrets/redis.conf:/run/sentinel/redis.conf:ro
+      - ./sentinel-secrets/redis-password:/run/sentinel/redis-password:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$(cat /run/sentinel/redis-password)" redis-cli ping | grep -qx PONG']
+    networks: !override [sentinel_data]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    pids_limit: 48
+    mem_limit: 512m
+    cpus: 1
+
+  maestro:
+    <<: *sentinel-runtime
+    networks: !override [sentinel_data, default]
+    environment:
+      GENESIS_SENTINEL: enforce
+      REDIS_URL: ${GENESIS_SENTINEL_REDIS_URL:-redis://redis:6379/0}
+    ports: !override
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+
+  portal_https:
+    <<: *sentinel-runtime
+    networks: !override [sentinel_data, default]
+    environment:
+      GENESIS_SENTINEL: enforce
+      REDIS_URL: ${GENESIS_SENTINEL_REDIS_URL:-redis://redis:6379/0}
+      GENESIS_SENTINEL_REQUIRE_MTLS: ${GENESIS_SENTINEL_REQUIRE_MTLS:-0}
+      GENESIS_SENTINEL_PROXY_SECRET_FILE: /run/sentinel/proxy-secret
+    volumes: !override
+      - ./salida:/app/salida
+      - ./certificates/server.crt:/certificates/server.crt:ro
+      - ./certificates/server.key:/certificates/server.key:ro
+      - ./certificates/evolution-public.pem:/certificates/evolution-public.pem:ro
+      - ./sentinel-secrets/proxy-secret:/run/sentinel/proxy-secret:ro
+
+  autolink_discovery:
+    <<: *sentinel-runtime
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 24
+
+networks:
+  sentinel_data:
+    internal: true

@@ -20,6 +20,7 @@ import maestro
 import master_link
 import neural_node
 import synapse
+import sentinel
 
 router = APIRouter(prefix="/api/evolution")
 operator = Depends(maestro.require_kali_operator)
@@ -160,6 +161,9 @@ def identify(request: Request, component: str, device: str, authorization):
     elif component in {"central", "production"}:
         maestro.require_kali_operator(authorization)
         if device == component:
+            return
+    elif component in {"linux-agent", "ps4-agent"} and sentinel.enabled():
+        if sentinel.authenticate(request) == device:
             return
     elif component in {"linux-agent", "ps4-agent"} and device != "self":
         ip = request.client.host if request.client else None

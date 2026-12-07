@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 import autolink
 import cluster
 import synapse
+import sentinel
 
 router = APIRouter(prefix="/api/node/v2")
 CAPABILITIES = cluster.ANDROID_TASKS
@@ -26,6 +27,7 @@ def identity(request: Request, authorization: str | None = Header(default=None))
         row = db.execute("SELECT approved FROM autolink WHERE id=? AND digest=?", (node_id, digest)).fetchone()
     if not row or row["approved"] != 1:
         raise HTTPException(403, "Nodo sin autorización.")
+    sentinel.android_identity(request, node_id, digest)
     return node_id
 
 
@@ -55,13 +57,20 @@ def next_task(node_id=Depends(identity)):
 def owned(task_id, node_id):
     with closing(cluster.connect()) as db:
         task = db.execute("SELECT * FROM tasks WHERE id=? AND assigned_node=?", (task_id, node_id)).fetchone()
-    if not task or task["kind"] not in CAPABILITIES or task["status"] != "running" or task["lease_until"] < time.time():
+    if not task or task["kind"] not in CAPABILITIES or task["status"] != "running" or not task["lease_until"] or task["lease_until"] < time.time():
+        if sentinel.enabled():
+            sentinel.deny(node_id, "foreign_task")
         raise HTTPException(409, "La tarea no está asignada a este dispositivo.")
     return task
 
 
 @router.put("/tasks/{task_id}/file")
 async def upload(task_id: str, request: Request, filename: str, node_id=Depends(identity)):
+    if sentinel.enabled():
+        with closing(cluster.connect()) as db:
+            permitted = sentinel.owned(db, node_id, task_id)
+        if not permitted:
+            sentinel.deny(node_id, "foreign_task")
     owned(task_id, node_id)
     return await cluster.upload_file(request, filename, task_id)
 

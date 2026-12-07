@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from maestro import app as maestro_app, join_page, download_join_installer, synapse_topology
@@ -14,6 +14,7 @@ import neural_node
 import neural_core
 import evolution
 import synapse
+import sentinel
 
 from autolink import connect_node
 from autolink_discovery import fingerprint
@@ -103,6 +104,13 @@ class TransportAuthorization:
                 return await JSONResponse({"detail": "Ruta no disponible."}, status_code=404)(scope, receive, send)
             if request.url.scheme != "https":
                 return await JSONResponse({"detail": "HTTPS requerido."}, status_code=403)(scope, receive, send)
+            if mount == "agent" and sentinel.enabled():
+                try:
+                    node = await run_in_threadpool(sentinel.linux_scope, request)
+                except HTTPException as error:
+                    return await JSONResponse({"detail":error.detail}, status_code=error.status_code)(scope, receive, send)
+                request.state.sentinel_node = node
+                scope["headers"] = [(k, v) for k, v in scope["headers"] if k != b"x-node-id"] + [(b"x-node-id", node.encode())]
             if mount == "master":
                 if not await run_in_threadpool(master_link.authorized, request.headers.get("authorization")):
                     return await JSONResponse({"detail": "Credencial MASTER no válida o revocada."},
