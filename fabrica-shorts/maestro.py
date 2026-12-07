@@ -115,6 +115,87 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
 
 
 
+# Independent, expiring invitations for locally hosted NODE installers.
+from fastapi.responses import HTMLResponse
+from html import escape
+
+class JoinInvitation(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    expires_minutes: int = Field(default=60, ge=5, le=1440)
+
+def _join_db():
+    db = cluster.connect()
+    db.execute("""CREATE TABLE IF NOT EXISTS join_invitations (
+        digest TEXT PRIMARY KEY, name TEXT NOT NULL, expires REAL NOT NULL,
+        accepted REAL, revoked REAL)""")
+    db.commit()
+    return db
+
+def _join_lookup(code):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
+        raise HTTPException(404, "Invitación no disponible")
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    with _join_db() as db:
+        row = db.execute("SELECT * FROM join_invitations WHERE digest=? AND expires>? AND revoked IS NULL",
+                         (digest, time.time())).fetchone()
+    if not row:
+        raise HTTPException(404, "Invitación no disponible")
+    return digest, row
+
+@app.post("/api/deployment/invitations", status_code=201, dependencies=[Depends(require_admin_token)])
+def create_join_invitation(body: JoinInvitation):
+    code = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(code.encode()).hexdigest()
+    expires = time.time() + body.expires_minutes * 60
+    with _join_db() as db:
+        db.execute("INSERT INTO join_invitations(digest,name,expires) VALUES(?,?,?)",
+                   (digest, body.name, expires))
+    return {"path": "/unirse/" + code, "expires": expires, "id": digest}
+
+@app.delete("/api/deployment/invitations/{invitation_id}", dependencies=[Depends(require_admin_token)])
+def revoke_join_invitation(invitation_id: str):
+    with _join_db() as db:
+        db.execute("UPDATE join_invitations SET revoked=? WHERE digest=?", (time.time(), invitation_id))
+    return {"ok": True}
+
+_JOIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+
+@app.get("/unirse/{code}", response_class=HTMLResponse, include_in_schema=False)
+def join_page(code: str):
+    _, row = _join_lookup(code)
+    name = escape(row["name"])
+    available = (SALIDA_DIR / "installers" / "genesis-node.apk").is_file()
+    action = ('<form method="post"><button>Aceptar y descargar GENESIS NODE</button></form>'
+              if available else '<p>El instalador aún no está disponible. Contacta con el administrador.</p>')
+    return HTMLResponse(f"""<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GENESIS · Incorporación</title><style>
+body{{background:#0a1120;color:#e1efff;font:17px system-ui;margin:0;padding:24px}}
+main{{max-width:480px;margin:8vh auto;background:#142239;padding:28px;border-radius:20px}}
+h1{{color:#81d8ff;letter-spacing:5px}}button{{background:#1764a0;color:white;border:0;border-radius:12px;padding:16px;width:100%;font:inherit}}
+</style><main><h1>GENESIS</h1><h2>Invitación de colaboración</h2>
+<p>Dispositivo invitado: {name}</p><p>Descarga el instalador Android alojado en esta centralita.
+La instalación requiere tu confirmación. Descargar no concede acceso a la fábrica.</p>
+{action}<p>Si no deseas colaborar, cierra esta página.</p></main></html>""", headers=_JOIN_HEADERS)
+
+@app.post("/unirse/{code}", include_in_schema=False)
+def download_join_installer(code: str):
+    digest, _ = _join_lookup(code)
+    root = (SALIDA_DIR / "installers").resolve()
+    target = (root / "genesis-node.apk").resolve()
+    if root not in target.parents or not target.is_file():
+        raise HTTPException(503, "Instalador NODE no disponible")
+    with _join_db() as db:
+        result = db.execute("UPDATE join_invitations SET accepted=? WHERE digest=? AND expires>? AND revoked IS NULL",
+                            (time.time(), digest, time.time()))
+        if not result.rowcount:
+            raise HTTPException(404, "Invitación no disponible")
+    return FileResponse(target, filename="genesis-node.apk",
+                        media_type="application/vnd.android.package-archive", headers=_JOIN_HEADERS)
+
+
 class ImpactRequest(BaseModel):
     engine: str = Field(default="ollama", pattern="^ollama$")
     topic: str = Field(min_length=3, max_length=1000)
