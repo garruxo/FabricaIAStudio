@@ -1,11 +1,10 @@
 services:
   portal_https:
-    image: caddy:2-alpine
-    ports:
+    extends:
+      file: docker-compose.yml
+      service: maestro
+    command: ["uvicorn", "maestro:app", "--host", "0.0.0.0", "--port", "8443", "--ssl-certfile", "/certificates/server.crt", "--ssl-keyfile", "/certificates/server.key", "--no-access-log", "--no-proxy-headers"]
+    ports: !override
       - "${GENESIS_HTTPS_BIND:-0.0.0.0}:${GENESIS_HTTPS_PORT:-8443}:8443"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./certificates:/certificates:ro
-    depends_on:
-      - maestro
-    restart: "no"
