@@ -111,7 +111,10 @@ def test_two_real_uploads_live_restart_and_download(live):
                 assert all(t["state"] == "complete" and t["bytes"] == t["total"] for t in complete["history"])
                 events = synapse.events_since(0)[1]
                 for transfer_id in ids:
-                    assert [e["state"] for e in events if e["transfer_id"] == transfer_id] == ["started", "progress", "complete"]
+                    seen = [e for e in events if e["transfer_id"] == transfer_id]
+                    assert seen[0]["state"] == "started" and seen[-1]["state"] == "complete"
+                    assert len(seen) >= 3 and all(e["state"] == "progress" for e in seen[1:-1])
+                    assert [e["bytes"] for e in seen] == sorted(e["bytes"] for e in seen)
         finally:
             release.set()
 

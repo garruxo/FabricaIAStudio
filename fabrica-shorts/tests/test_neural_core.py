@@ -70,9 +70,13 @@ def test_native_node_approval_capabilities_order_and_artifact(portal):
     upload = portal.put(path + "/file?filename=tarjeta.png", headers=auth(key), content=raw)
     assert upload.status_code == 200
     assert portal.post(path + "/complete", headers=auth(key), json={"file_id":upload.json()["file_id"]}).json()["status"] == "completed"
+    replay = portal.post(path + "/complete", headers=auth(key), json={"file_id":upload.json()["file_id"]})
+    assert replay.json()["status"] == "completed"
     download = portal.get(CORE + f"/tasks/{task['task_id']}/artifact", headers=operator)
     assert download.content == raw
-    assert {row["kind"] for row in synapse.snapshot()["history"]} == {"image","order"}
+    history = synapse.snapshot()["history"]
+    assert {row["kind"] for row in history} == {"image","order"}
+    assert any(row["destination"] == "production-client" and row["bytes"] == len(raw) for row in history)
     assert synapse.snapshot()["production"][0]["state"] == "processed"
     assert portal.delete(CORE + "/devices/" + node_id, headers=operator).status_code == 200
     assert portal.get(NODE + "/tasks/next", headers=auth(key)).status_code == 403

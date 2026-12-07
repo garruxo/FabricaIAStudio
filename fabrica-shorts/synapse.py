@@ -137,15 +137,15 @@ class OrderResponse(JSONResponse):
     async def __call__(self, scope, receive, send):
         if not self.task:
             return await super().__call__(scope, receive, send)
-        meter = Transfer(CENTRAL, self.node_id, "orden.json", len(self.body),
-                                 self.task["task_id"], self.transport)
+        meter = await run_in_threadpool(Transfer, CENTRAL, self.node_id, "orden.json", len(self.body),
+                                        self.task["task_id"], self.transport)
         try:
             await super().__call__(scope, receive, send)
         except BaseException:
             meter.finish("cancelled")
             raise
-        meter.advance(len(self.body))
-        meter.finish("complete")
+        meter.bytes = len(self.body)
+        await run_in_threadpool(meter.finish, "complete")
 
 
 class MeteredFile(FileResponse):

@@ -110,4 +110,7 @@ def artifact(task_id: str, request: Request):
     file_id = (data.get("result") or {}).get("artifact", {}).get("file_id")
     if not file_id:
         raise HTTPException(404, "La tarea todavía no tiene un resultado.")
-    return cluster.download_file(file_id, request)
+    response = cluster.download_file(file_id, request)
+    response.destination = "production-client"
+    response.task_id = task_id
+    return response
