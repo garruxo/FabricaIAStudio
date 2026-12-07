@@ -382,6 +382,8 @@ def execute(task: dict) -> dict:
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
         provider = payload.get("ai_provider", "local")
+        if provider == "cloud" and os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true":
+            provider = "local"
         if provider == "cloud":
             cloud_model = str(payload.get("ai_model", "")).strip()
             if not cloud_model:
