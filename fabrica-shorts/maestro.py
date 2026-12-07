@@ -169,7 +169,9 @@ def _run_impact_council(body, emit):
     emit("ollama", "generating")
     draft = impact_generate(ImpactRequest(topic=body.topic, platform=body.platform, agent=body.agent))["draft"]
     emit("ollama", "proposed", draft)
-        return {"proposals": {"ollama": draft}, "votes": {}, "winner": None, "draft": draft, "review_required": True, "status": "local_fallback", "live_trends": False}
+    return {"proposals": {"ollama": draft}, "votes": {}, "winner": None, "draft": draft, "review_required": True, "status": "local_fallback", "live_trends": False}
+
+
 # Bounded in-memory live sessions; no provider credentials in events.
 import threading
 _impact_live_lock = threading.Lock()
