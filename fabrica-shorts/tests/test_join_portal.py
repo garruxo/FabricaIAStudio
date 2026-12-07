@@ -13,10 +13,10 @@ def test_invitation_single_use(tmp_path, monkeypatch):
     monkeypatch.setenv("GENESIS_NODE_SHA256", hashlib.sha256(b"test fixture, not an installer").hexdigest())
     invitation = maestro.create_join_invitation(maestro.JoinInvitation(name="<test>"))
     code = invitation["path"].split("/")[-1]
-    page = maestro.join_page(code)
+    page = maestro.join_page(code, Request({"type":"http","scheme":"https","path":"/","headers":[]}))
     assert b"&lt;test&gt;" in page.body
     assert page.headers["cache-control"] == "no-store"
-    request = Request({"type":"http","headers":[]})
+    request = Request({"type":"http","scheme":"https","path":"/","headers":[]})
     response = maestro.download_join_installer(code, request)
     assert response.media_type == "application/vnd.android.package-archive"
     with pytest.raises(HTTPException) as exc:
@@ -27,7 +27,7 @@ def test_revoked_invitation():
     invitation = maestro.create_join_invitation(maestro.JoinInvitation(name="test"))
     maestro.revoke_join_invitation(invitation["id"])
     with pytest.raises(HTTPException) as exc:
-        maestro.join_page(invitation["path"].split("/")[-1])
+        maestro.join_page(invitation["path"].split("/")[-1], Request({"type":"http","scheme":"https","path":"/","headers":[]}))
     assert exc.value.status_code == 404
 
 def test_expired_invitation():
@@ -35,5 +35,5 @@ def test_expired_invitation():
     with maestro._join_db() as db:
         db.execute("UPDATE join_invitations SET expires=? WHERE digest=?", (time.time()-1, invitation["id"]))
     with pytest.raises(HTTPException) as exc:
-        maestro.join_page(invitation["path"].split("/")[-1])
+        maestro.join_page(invitation["path"].split("/")[-1], Request({"type":"http","scheme":"https","path":"/","headers":[]}))
     assert exc.value.status_code == 404
