@@ -192,8 +192,15 @@ def download_join_installer(code: str, request: Request):
     target = root / "genesis-node.apk"
     if root.is_symlink() or target.is_symlink() or not target.is_file():
         raise HTTPException(503, "Instalador NODE no disponible")
+    expected = os.getenv("GENESIS_NODE_SHA256", "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise HTTPException(503, "Instalador no aprobado por el administrador")
+    with target.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if not secrets.compare_digest(expected, actual):
+        raise HTTPException(503, "Integridad del instalador no válida")
     with closing(_join_db()) as db, db:
-        result = db.execute("UPDATE join_invitations SET accepted=? WHERE digest=? AND expires>? AND revoked IS NULL",
+        result = db.execute("UPDATE join_invitations SET accepted=? WHERE digest=? AND expires>? AND revoked IS NULL AND accepted IS NULL",
                             (time.time(), digest, time.time()))
         if not result.rowcount:
             raise HTTPException(404, "Invitación no disponible")
