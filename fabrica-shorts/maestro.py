@@ -151,7 +151,8 @@ def create_join_invitation(body: JoinInvitation):
     with closing(_join_db()) as db, db:
         db.execute("INSERT INTO join_invitations(digest,name,expires) VALUES(?,?,?)",
                    (digest, body.name, expires))
-    return {"path": "/unirse/" + code, "expires": expires, "id": digest}
+    return {"path": "/unirse/" + code, "expires": expires, "id": digest,
+            "portal_origin": os.getenv("GENESIS_PORTAL_ORIGIN", "https://192.168.18.19:8443").rstrip("/")}
 
 @app.delete("/api/deployment/invitations/{invitation_id}", dependencies=[Depends(require_admin_token)])
 def revoke_join_invitation(invitation_id: str):
