@@ -24,6 +24,11 @@ jobs:
         run: sdkmanager --list_installed
       - name: Check Python syntax
         run: python3 -m compileall -q fabrica-shorts
+      - name: Portal security tests
+        working-directory: fabrica-shorts
+        run: |
+          python3 -m pip install -r requirements.txt pytest
+          python3 -m pytest -q tests/test_join_portal.py
       - name: Build
         working-directory: android-master
         run: gradle --no-daemon :app:assembleDebug
