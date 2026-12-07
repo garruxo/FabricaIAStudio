@@ -24,6 +24,8 @@ jobs:
         run: sdkmanager --list_installed
       - name: Check Python syntax
         run: python3 -m compileall -q fabrica-shorts
+      - name: Validate HTTPS Compose
+        run: docker compose -f fabrica-shorts/docker-compose.yml -f fabrica-shorts/docker-compose.https.yml config --quiet
       - name: Portal security tests
         working-directory: fabrica-shorts
         run: |
