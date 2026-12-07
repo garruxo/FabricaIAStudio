@@ -547,6 +547,10 @@ public class MainActivity extends Activity {
         String[] engineIds={"ollama","gemini","anthropic"};
         engine.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Ollama · Local","Gemini · Google","Claude · Anthropic"}));
         form.addView(engine);
+        TextView costStatus=text("ZERO API COST · Consultando política del servidor",13,GREEN,true);
+        form.addView(costStatus);
+        engine.setEnabled(false);
+        request("GET","/api/genesis/cost-policy",null,policy->{boolean zero=policy.optBoolean("zero_api_cost",true);costStatus.setText(zero?"ZERO API COST · Ollama protegido":"API EXTERNAS · Permitidas por administrador");engine.setEnabled(!zero);if(zero)engine.setSelection(0);},error->{costStatus.setText("Política no verificada · Solo Ollama");engine.setSelection(0);});
         form.addView(text("Los motores externos envían el tema al proveedor y pueden generar costes. No incluyas datos privados.",12,MUTED,false));
         Button generate=secondaryButton("GENERAR PROPUESTA IA");
         generate.setOnClickListener(v->{
@@ -560,7 +564,7 @@ public class MainActivity extends Activity {
                 if(!"IMPACT".equals(currentPage)||!form.isAttachedToWindow())return;
                 String draft=result.optString("draft");
                 new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
-                    .setTitle("Propuesta IA · Revisar").setMessage(draft)
+                    .setTitle("Propuesta IA · "+result.optString("source","motor")+" · Revisar").setMessage(draft)
                     .setNegativeButton("Cerrar",null)
                     .setPositiveButton("Añadir a descripción",(d,w)->description.append((description.length()>0?"\n\n":"")+draft)).show();
             },error->{generate.setEnabled(true);generate.setText("GENERAR PROPUESTA IA");message(error);});
@@ -573,7 +577,7 @@ public class MainActivity extends Activity {
             if(topic.length()<3||topic.length()>1000){message("Introduce un tema de 3 a 1000 caracteres.");return;}
             new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Consejo editorial")
-                .setMessage("El tema y las propuestas se compartirán con Gemini y Claude. Se realizarán hasta seis consultas de IA, con posibles costes. No incluyas datos privados.")
+                .setMessage("Con ZERO API COST activo solo se utilizará Ollama. Si el administrador permite API externas, el tema y las propuestas podrán enviarse a Gemini y Claude (hasta seis consultas de IA, con posibles costes). No incluyas datos privados.")
                 .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->{
                     JSONObject body=new JSONObject();
                     try{body.put("topic",topic);body.put("platform",platform.getSelectedItem().toString());body.put("agent",agentIds[agent.getSelectedItemPosition()]);body.put("cloud_consent",true);}catch(Exception e){return;}
@@ -662,7 +666,7 @@ public class MainActivity extends Activity {
                 }
                 JSONObject result=data.optJSONObject("result");
                 if(result!=null){
-                    String winner=result.isNull("winner")?"Sin mayoría":result.optString("winner");
+                    String winner="local_fallback".equals(result.optString("status"))?"Ollama · ZERO API COST (sin votación)":result.isNull("winner")?"Sin mayoría":result.optString("winner");
                     events.addView(text("RESULTADO · "+winner,17,GREEN,true));
                     JSONObject proposals=result.optJSONObject("proposals");
                     if(proposals!=null)for(String engine:new String[]{"ollama","gemini","anthropic"})if(proposals.has(engine)){
