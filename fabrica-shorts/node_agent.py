@@ -23,9 +23,9 @@ NODE_ID = os.getenv("NODE_ID", "")
 NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
 ROLE = os.getenv("NODE_ROLE", "junior").lower()
 NAME = os.getenv("NODE_NAME", socket.gethostname())
-DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organization"
+DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organization,social,quality,archive"
                 if ROLE == "junior" else
-                "text,review,metadata,script,marketing,development,rnd,organization,audio,video,render")
+                "text,review,metadata,script,marketing,development,rnd,organization,social,quality,archive,audio,video,render")
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 AI_CONFIG_FILE = WORK_DIR / "node_ai.json"
@@ -366,7 +366,7 @@ def execute(task: dict) -> dict:
         if payload.get("target_node_id") != NODE_ID:
             raise PermissionError("La orden no está dirigida a este nodo.")
         return install_setup_action(payload, task["task_id"])
-    if kind in {"text", "script", "marketing", "development", "rnd", "organization"}:
+    if kind in {"text", "script", "marketing", "development", "rnd", "organization", "social", "quality", "archive"}:
         prompt = str(payload.get("instructions") or payload.get("text") or "").strip()
         if not prompt:
             raise ValueError(f"La tarea {kind} requiere instrucciones.")
@@ -378,6 +378,9 @@ def execute(task: dict) -> dict:
             "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
             "development": "Eres ingeniero de software. Propón soluciones mantenibles, seguras y comprobables.",
             "rnd": "Eres investigador de I+D. Formula hipótesis, experimentos seguros y criterios verificables.",
+            "social": "Prepara borradores y calendario editorial para revisión humana. No publiques ni inventes estadísticas.",
+            "quality": "Revisa coherencia, calidad editorial, derechos y riesgos. Señala incertidumbres y requiere aprobación humana.",
+            "archive": "Resume decisiones, personajes, estilos y continuidad del proyecto como ficha de memoria propuesta. No inventes datos.",
             "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
