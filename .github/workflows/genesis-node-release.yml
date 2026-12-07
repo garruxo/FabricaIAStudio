@@ -1,0 +1,36 @@
+name: Genesis NODE release candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build unsigned release
+        working-directory: android-node
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Prepare unsigned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android-node/app/build/outputs/apk/release/app-release-unsigned.apk dist/genesis-node-unsigned.apk
+          cd dist
+          sha256sum genesis-node-unsigned.apk > unsigned-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-node-unsigned-release
+          path: dist/
+          if-no-files-found: error
