@@ -1,8 +1,8 @@
-name: Genesis NODE release candidate
+name: Genesis Android release candidates
 on:
   push:
     branches: [feature/autolink, feature/genesis-2.0]
-    paths: ['android-node/**', 'android-shared/**', 'fabrica-shorts/**', '.github/workflows/genesis-node-release.yml']
+    paths: ['android-master/**', 'android-node/**', 'android-shared/**', 'fabrica-shorts/**', '.github/workflows/genesis-node-release.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,5 +67,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: genesis-node-unsigned-release
-          path: dist/
+          path: |
+            dist/genesis-node-unsigned.apk
+            dist/unsigned-sha256.txt
+          if-no-files-found: error
+      - name: Build unsigned MASTER candidate
+        working-directory: android-master
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify and package unsigned MASTER
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/master
+          cp android-master/app/build/outputs/apk/release/app-release-unsigned.apk dist/master/genesis-master-unsigned.apk
+          cd dist/master
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 genesis-master-unsigned.apk
+          sha256sum genesis-master-unsigned.apk > unsigned-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-master-unsigned-release
+          path: dist/master/
           if-no-files-found: error
