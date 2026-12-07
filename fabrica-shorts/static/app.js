@@ -153,3 +153,18 @@ async function setQueuePaused(paused){
 }
 $("#pause-queue")?.addEventListener("click",()=>setQueuePaused(true).catch(e=>alert(e.message)));
 $("#resume-queue")?.addEventListener("click",()=>setQueuePaused(false).catch(e=>alert(e.message)));
+
+let lastJoinId = "";
+$("#join-form")?.addEventListener("submit",async e=>{
+ e.preventDefault(); const button=e.submitter; button.disabled=true;
+ try {
+ const result=await api("/api/deployment/invitations",{method:"POST",body:JSON.stringify({name:$("#join-name").value.trim(),expires_minutes:Number($("#join-minutes").value)})});
+ lastJoinId=result.id; $("#join-link").value=new URL(result.path,location.origin).href;
+ $("#join-feedback").textContent="Comparte este enlace con el colaborador. Caduca: "+new Date(result.expires*1000).toLocaleString();
+ $("#join-revoke").disabled=false;
+ }catch(err){$("#join-feedback").textContent=err.message;}finally{button.disabled=false;}
+});
+$("#join-revoke")?.addEventListener("click",async()=>{
+ if(!lastJoinId)return;
+ try{await api("/api/deployment/invitations/"+encodeURIComponent(lastJoinId),{method:"DELETE"});lastJoinId="";$("#join-link").value="";$("#join-revoke").disabled=true;$("#join-feedback").textContent="Invitación revocada.";}catch(err){$("#join-feedback").textContent=err.message;}
+});
