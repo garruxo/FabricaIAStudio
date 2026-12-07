@@ -79,6 +79,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/evolution-assets" "$RUNNER_TEMP/evolution-keys" dist
           test -n "$MANIFEST_KEY"
           printf '%s\n' "$MANIFEST_KEY" > "$RUNNER_TEMP/evolution-keys/manifest.pem"
+          openssl rsa -in "$RUNNER_TEMP/evolution-keys/manifest.pem" -check -noout
           openssl pkey -in "$RUNNER_TEMP/evolution-keys/manifest.pem" -pubout -out "$RUNNER_TEMP/evolution-assets/evolution-public.pem"
           if [[ " $EVOLUTION_COMPONENTS " == *' master '* || " $EVOLUTION_COMPONENTS " == *' node '* ]]; then
             test -n "$ANDROID_STORE"

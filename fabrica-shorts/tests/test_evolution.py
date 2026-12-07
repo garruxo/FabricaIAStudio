@@ -207,3 +207,55 @@ def test_linux_deploy_and_health_rollback(tmp_path, keys, monkeypatch):
     assert client.apply(False)["installed"] == 12
     assert (client.current/"program").read_bytes() == b"ok"
     assert acknowledged[-1] == ("installed",12)
+
+
+def test_release_feed_keeps_independent_components_and_rejects_replaced_tags(tmp_path, keys, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setenv("GENESIS_EVOLUTION_PUBLIC_KEY", str(keys[1]))
+    monkeypatch.setenv("GENESIS_EVOLUTION_REPOSITORY", "garruxo/FabricaIAStudio")
+    feed = []
+    objects = {}
+
+    def publication(tag, target):
+        files = {"genesis-manifest.json", "genesis-manifest.sig", package(target)["file"]}
+        root = f"https://github.com/garruxo/FabricaIAStudio/releases/download/{tag}/"
+        payload, signature = signed_manifest(tmp_path, keys[0], [package(target)], tag)
+        objects[root+"genesis-manifest.json"] = payload
+        objects[root+"genesis-manifest.sig"] = signature
+        return {"tag_name":tag,"assets":[{"name":filename,"browser_download_url":root+filename}
+                                         for filename in sorted(files)]}
+
+    feed.extend([publication("v2.2.0", "node"), publication("v2.1.0", "linux-agent")])
+    monkeypatch.setattr(evolution, "github", lambda url, **_: (
+        json.dumps(feed).encode() if "?per_page=20" in url else objects[url]))
+    assert evolution.import_latest()["tag"] == "v2.2.0"
+    with closing(evolution.db_open()) as db:
+        assert evolution.available(db,"linux-agent","linux","aarch64",1)[1] == "v2.1.0"
+        assert evolution.available(db,"node","android","any",1)[1] == "v2.2.0"
+    raw, signature = signed_manifest(tmp_path, keys[0], [package("master")], "v2.2.0")
+    prefix = "https://github.com/garruxo/FabricaIAStudio/releases/download/v2.2.0/"
+    objects[prefix+"genesis-manifest.json"] = raw
+    objects[prefix+"genesis-manifest.sig"] = signature
+    feed[0]["assets"].append({"name":package("master")["file"],"browser_download_url":prefix+package("master")["file"]})
+    with pytest.raises(evolution.HTTPException) as error:
+        evolution.import_latest()
+    assert error.value.status_code == 502
+
+
+def test_linux_worker_binding_cannot_claim_another_device(stack):
+    admin = headers(maestro.MASTER_API_TOKEN)
+    old = cluster.register_node(cluster.NodeRegistration(name="Agente persistente",role="junior"))["node_id"]
+    token = "user-agent-individual"
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    with closing(cluster.connect()) as db, db:
+        db.execute("""INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role)
+            VALUES('worker-token','Agente','192.0.2.20',?,?,'worker')""", (token_hash,time.time()))
+    path = API+f"/devices/linux-agent/{old}/check"
+    profile = {"os":"linux","arch":"x86_64","build":1}
+    with TestClient(portal_server.app,base_url=ORIGIN,client=("192.0.2.20",1234)) as agent:
+        assert agent.post(path,headers=headers(token),json=profile).status_code == 403
+        assert stack.post(API+"/bindings",headers=admin,json={"credential_id":"worker-token","node_id":old}).status_code == 200
+        assert agent.post(path,headers=headers(token),json=profile).status_code == 200
+        assert agent.post(path+"/other",headers=headers(token),json=profile).status_code == 404
+        assert agent.post(path,headers=admin,json=profile).status_code == 403

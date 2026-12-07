@@ -137,7 +137,7 @@ public final class Evolution implements AutoCloseable {
     private void prepare(Session session, JSONObject job) throws Exception {
         if (!reserve.getAsBoolean()) throw new IOException("Espera a que termine el motor de producción.");
         String id = job.getString("id");
-        File temporary = new File(activity.getFilesDir(), APK + ".part");
+        File temporary = new File(activity.getFilesDir(), "genesis-evolution.part.apk");
         try {
             JSONObject envelope = json(session, "GET", "/jobs/" + id + "/manifest", null);
             JSONObject packageInfo = verify(envelope);
