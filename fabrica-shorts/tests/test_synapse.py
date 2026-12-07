@@ -174,3 +174,33 @@ def test_stream_disconnect_marks_transfer_cancelled(live, tmp_path):
     assert not snapshot["active"]
     assert snapshot["history"][0]["state"] == "cancelled"
     assert snapshot["history"][0]["bytes"] == 0
+
+
+def test_http_disconnect_after_final_body_is_completion(live, tmp_path):
+    path = tmp_path / "large.mp4"
+    raw = b"abcdef" * 55000
+    path.write_bytes(raw)
+
+    async def simulate():
+        disconnect = asyncio.Event()
+        body = bytearray()
+
+        async def receive():
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                body.extend(message["body"])
+                if not message.get("more_body"):
+                    disconnect.set()
+
+        await synapse.MeteredFile(path, origin="one", destination="two")(
+            {"type": "http", "method": "GET", "headers": []}, receive, send)
+        assert bytes(body) == raw
+
+    asyncio.run(simulate())
+    snapshot = synapse.snapshot()
+    assert not snapshot["active"]
+    assert snapshot["history"][0]["state"] == "complete"
+    assert snapshot["history"][0]["bytes"] == len(raw)

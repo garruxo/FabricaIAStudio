@@ -141,9 +141,10 @@ class MeteredFile(FileResponse):
         scope = {**scope, "extensions": {key: value for key, value in scope.get("extensions", {}).items()
                                          if key != "http.response.pathsend"}}
         transfer = None
+        final_body_sent = False
 
         async def measured(message):
-            nonlocal transfer
+            nonlocal transfer, final_body_sent
             if message["type"] == "http.response.start" and message["status"] in {200, 206}:
                 headers = dict(message["headers"])
                 if headers.get(b"content-type", b"").startswith(b"multipart/byteranges"):
@@ -153,19 +154,26 @@ class MeteredFile(FileResponse):
                 transfer = await run_in_threadpool(Transfer, self.origin, self.destination,
                                                    self.filename or Path(self.path).name,
                                                    int(raw) if raw.isdigit() else None, self.task_id, self.transport)
+            if watcher.done():
+                raise ClientDisconnect()
             await send(message)
-            if transfer and message["type"] == "http.response.body":
-                await run_in_threadpool(transfer.advance, len(message.get("body", b"")))
+            if message["type"] == "http.response.body":
+                final_body_sent = not message.get("more_body", False)
+                if transfer:
+                    # Account for the accepted body before yielding to the disconnect watcher.
+                    transfer.bytes += len(message.get("body", b""))
+                    if not final_body_sent and time.time() - transfer.updated >= 0.4:
+                        await run_in_threadpool(transfer.save, "progress")
 
         async def watch_disconnect():
             while (await receive())["type"] != "http.disconnect":
                 pass
 
-        response = asyncio.create_task(super().__call__(scope, receive, measured))
         watcher = asyncio.create_task(watch_disconnect())
+        response = asyncio.create_task(super().__call__(scope, receive, measured))
         try:
             await asyncio.wait((response, watcher), return_when=asyncio.FIRST_COMPLETED)
-            if not response.done():
+            if not response.done() and not final_body_sent:
                 response.cancel()
                 await asyncio.gather(response, return_exceptions=True)
                 if transfer:
