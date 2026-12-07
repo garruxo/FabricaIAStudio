@@ -1,10 +1,13 @@
 plugins { id "com.android.application" }
 android {
     sourceSets.main.java.srcDir("../../android-shared/src/main/java")
+    if (project.hasProperty("evolutionAssets")) {
+        sourceSets.main.assets.srcDir(project.property("evolutionAssets"))
+    }
  namespace "com.fabrica.genesisnode"
  compileSdk 35
  useLibrary 'android.test.runner'
  useLibrary 'android.test.base'
  useLibrary 'android.test.mock'
- defaultConfig { applicationId "com.fabrica.genesisnode"; minSdk 26; targetSdk 35; testInstrumentationRunner "android.test.InstrumentationTestRunner"; versionCode 2; versionName "2.0.0" }
+ defaultConfig { applicationId "com.fabrica.genesisnode"; minSdk 26; targetSdk 35; testInstrumentationRunner "android.test.InstrumentationTestRunner"; versionCode((project.findProperty("releaseBuild") ?: "2").toInteger()); versionName((project.findProperty("releaseVersion") ?: "2.0.0").toString()) }
 }

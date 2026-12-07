@@ -43,6 +43,7 @@ function openLive() {
     else return;
     draw();
     updateHistory();
+    evolutionProgress();
     if (selected) details(selected);
   };
   connection.onclose = event => {
@@ -104,6 +105,9 @@ function draw() {
       y:Math.sin(angle)*(h*.32+ring*65)-20,r:9,color:node.status==="offline" ? "#778ba5" : "#71f9cc"});
   });
   const all = [...transfers.history,...transfers.active];
+  if (!entities.has("github-releases") && all.some(t=>t.origin==="github-releases")) {
+    entities.set("github-releases",{name:"GitHub Releases",x:-w*.29,y:-h*.25,r:8,color:"#91aaff"});
+  }
   if (all.some(t=>t.destination==="production-client")) entities.set("production-client",{name:"CLIENTE WEB",x:w*.31,y:h*.36,r:8,color:"#91aaff"});
   ctx.strokeStyle="#17304f"; ctx.lineWidth=1;
   for(let i=0;i<8;i++){const y=35+i*24;ctx.beginPath();ctx.moveTo(-w*.5,y);ctx.lineTo(w*.5,y);ctx.stroke();}
@@ -242,7 +246,7 @@ $("login").onsubmit=async event=>{
   event.preventDefault();token=$("token").value.trim();
   try{
     await loadRequests();$("token").value="";$("login").hidden=true;$("logout").hidden=false;
-    $("console").hidden=false;report("");draw();openLive();
+    $("console").hidden=false;report("");draw();openLive();evolutionDashboard();
   }catch(error){token="";report(error);}
 };
 $("logout").onclick=()=>{
@@ -271,3 +275,96 @@ canvas.onpointerup=event=>{
   drag=null;
 };
 canvas.onpointercancel=()=>{drag=null;};
+
+
+const evStates={approved:"Autorizada",downloading:"En descarga",prepared:"Verificada",applying:"En instalación",
+    installed:"Instalada",failed:"Error",rolled_back:"Versión anterior restaurada",cancelled:"Cancelada"};
+const evModes={manual:"Manual",supervised:"Supervisada",automatic:"Automática"};
+const evBars = new Map();
+let evLoading = false;
+
+async function evolutionApi(path, method="GET", body) {
+  const response = await fetch("/api/evolution/"+path,{method,headers:{Authorization:"Bearer "+token,
+    ...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+  const data = await response.json();
+  if (!response.ok) throw Error(data.detail || "Error "+response.status);
+  return data;
+}
+
+function evolutionProgress() {
+  for (const [id, bar] of evBars) {
+    const row=transfers.active.find(transfer=>transfer.task_id===id);
+    if (!row?.total) continue;
+    bar.max=row.total;bar.value=row.bytes;
+    bar.title=row.bytes+" / "+row.total+" B";
+  }
+}
+
+async function evolutionDashboard() {
+  if (!token || document.hidden || evLoading || $("ev-devices").contains(document.activeElement)) return;
+  evLoading=true;
+  try {
+    const data=await evolutionApi("dashboard");
+    if (!token) return;
+    evBars.clear();
+    const root=$("ev-devices");
+    root.replaceChildren();
+    for(const device of data.devices) {
+      const row=make("article",undefined,"ev-device");
+      const summary=make("div");
+      const id=device.id, component=device.component;
+      const key="devices/"+encodeURIComponent(component)+"/"+encodeURIComponent(id);
+      summary.append(make("strong",component+" · "+name(id)),
+        make("small",device.os+" / "+device.arch+" · Instalada "+device.build+
+          " · Disponible "+(device.available?.tag??"—")));
+      const job=data.jobs.find(item=>item.device===id&&item.component===component);
+      if(job) {
+        summary.append(make("small",evStates[job.state]||job.state));
+        const active=job.state==="downloading";
+        if(active) {
+          const progress=make("progress");
+          progress.setAttribute("aria-label","Bytes de la actualización");
+          const measured=data.transfers.find(transfer=>transfer.task_id===job.id);
+          if(measured?.total){progress.max=measured.total;progress.value=measured.bytes;}
+          evBars.set(job.id,progress); summary.append(progress);
+        }
+      }
+      const select=make("select");
+      select.setAttribute("aria-label","Modo de actualización de "+component);
+      for(const [value,label] of Object.entries(evModes))select.add(new Option(label,value));
+      select.value=device.mode;
+      select.onchange=async()=>{
+        try{await evolutionApi(key+"/policy","PUT",{mode:select.value});}
+        catch(error){$("ev-message").textContent=error.message;}finally{select.blur();evolutionDashboard();}
+      };
+      row.append(summary,select);
+      if (device.available) row.append(button("Autorizar "+device.available.tag, async()=>{
+        try{await evolutionApi(key+"/approve","POST");$("ev-message").textContent="Actualización autorizada.";}
+        catch(error){$("ev-message").textContent=error.message;}finally{document.activeElement?.blur();evolutionDashboard();}
+      }));
+      if (job && ["approved","downloading","prepared"].includes(job.state)) {
+        row.append(button("Cancelar",async()=>{
+          await evolutionApi("jobs/"+encodeURIComponent(job.id)+"/cancel","POST");
+          document.activeElement?.blur();evolutionDashboard();
+        }));
+      }
+      root.append(row);
+    }
+    if(!root.childElementCount)root.append(make("p","El inventario aparecerá cuando los componentes busquen actualizaciones."));
+    const jobs=new Map(data.jobs.map(job=>[job.id,job]));
+    $("ev-history").replaceChildren(...data.history.slice(0,30).map(entry=>{
+      const job=jobs.get(entry.job);
+      return make("small",(job?job.component+" · "+job.tag+" · ":"")+
+        (evStates[entry.state]||entry.state)+" · "+new Date(entry.stamp*1000).toLocaleString(),"entry");
+    }));
+  }catch(error){$("ev-message").textContent=error.message;}
+  finally{evLoading=false;}
+}
+
+$("ev-status").onclick=()=>{document.activeElement?.blur();evolutionDashboard();};
+$("ev-refresh").onclick=async()=>{
+  $("ev-refresh").disabled=true;
+  try{const release=await evolutionApi("releases/refresh","POST");$("ev-message").textContent="Publicación verificada · "+release.tag;await evolutionDashboard();}
+  catch(error){$("ev-message").textContent=error.message;}finally{$("ev-refresh").disabled=false;}
+};
+setInterval(evolutionDashboard,10000);

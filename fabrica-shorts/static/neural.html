@@ -10,6 +10,10 @@
 <form id="login"><label>Token de la centralita <input id="token" type="password" required autocomplete="current-password"></label><button>Conectar</button></form>
 <p id="notice" role="status"></p>
 <div id="console" hidden>
+<section class="map" id="evolution" aria-labelledby="evolution-title">
+<div class="section-title"><h2 id="evolution-title">EVOLUTION</h2><div class="row"><button id="ev-refresh" type="button">Consultar GitHub Releases</button><button id="ev-status" type="button">Actualizar inventario</button></div></div>
+<p id="ev-message" role="status"></p><div id="ev-devices"></div><h3>Historial de actualizaciones</h3><div id="ev-history"></div>
+</section>
 <section class="workspace"><div class="map"><div class="section-title"><h2>Topología</h2><button id="reset" type="button">Restablecer vista</button></div><canvas id="graph" aria-label="Mapa de transferencias observadas"></canvas><p id="traffic">Sin transferencias activas</p></div>
 <aside><h2>Dispositivos</h2><div id="devices"></div><section id="detail"></section></aside></section>
 <div class="grid">

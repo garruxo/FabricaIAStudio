@@ -1,5 +1,8 @@
 """HTTPS entrypoint for invitations, AutoLink and authenticated MASTER mobile routes."""
 from contextlib import asynccontextmanager
+import asyncio
+import os
+from pathlib import Path
 import re
 
 from fastapi import FastAPI, Request, WebSocket
@@ -9,6 +12,7 @@ from maestro import app as maestro_app, join_page, download_join_installer, syna
 import master_link
 import neural_node
 import neural_core
+import evolution
 import synapse
 
 from autolink import connect_node
@@ -18,7 +22,22 @@ from autolink_discovery import fingerprint
 @asynccontextmanager
 async def lifespan(app):
     app.state.autolink_fingerprint = fingerprint()
-    yield
+
+    async def refresh_evolution():
+        while True:
+            if Path(os.getenv("GENESIS_EVOLUTION_PUBLIC_KEY", "/nonexistent")).is_file():
+                try:
+                    await asyncio.to_thread(evolution.import_latest)
+                except evolution.HTTPException:
+                    pass  # Existing verified releases remain available during network outages.
+            await asyncio.sleep(3600)
+
+    task = asyncio.create_task(refresh_evolution())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 app = FastAPI(
@@ -75,7 +94,7 @@ class TransportAuthorization:
         request = Request(scope)
         path = scope["path"]
         mount = path.split("/", 2)[1]
-        if (mount == "neural" or path.startswith("/api/core/")) and request.url.scheme != "https":
+        if (mount == "neural" or path.startswith(("/api/core/", "/api/evolution/"))) and request.url.scheme != "https":
             return await JSONResponse({"detail": "HTTPS requerido."}, status_code=403)(scope, receive, send)
         if mount in {"master", "agent"}:
             routes = MOBILE_ROUTES if mount == "master" else AGENT_ROUTES
@@ -94,6 +113,7 @@ class TransportAuthorization:
 
 app.include_router(neural_node.router)
 app.include_router(neural_core.router)
+app.include_router(evolution.router)
 app.add_middleware(TransportAuthorization)
 app.mount("/master", maestro_app)
 app.mount("/agent", maestro_app)

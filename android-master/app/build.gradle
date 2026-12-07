@@ -4,6 +4,9 @@ plugins {
 
 android {
     sourceSets.main.java.srcDir("../../android-shared/src/main/java")
+    if (project.hasProperty("evolutionAssets")) {
+        sourceSets.main.assets.srcDir(project.property("evolutionAssets"))
+    }
     namespace "com.fabrica.masterstudio"
     compileSdk 35
     useLibrary 'android.test.runner'
@@ -15,8 +18,8 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner "android.test.InstrumentationTestRunner"
-        versionCode 3
-        versionName "2.0.0"
+        versionCode((project.findProperty("releaseBuild") ?: "3").toInteger())
+        versionName((project.findProperty("releaseVersion") ?: "2.0.0").toString())
     }
 }
 

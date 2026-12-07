@@ -64,12 +64,14 @@ public class MainActivity extends Activity {
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
     private MasterLink masterLink;
+    private com.fabrica.autolink.Evolution evolution;
     private String linkStatus = "Pulsa Conectar para vincular MASTER.";
     private TextView enrollmentStatus;
     private Button connectButton;
     private boolean reconnectPending = false;
     private final Runnable tick = new Runnable() {
         public void run() {
+            if (polling) evolution.connected(masterLink.endpoint(), masterLink.token());
             if (polling && !server().isEmpty() && !token().isEmpty() && !reconnectPending) {
                 reconnectPending = true;
                 request("GET", "/api/estado", null, data -> {
@@ -96,6 +98,7 @@ public class MainActivity extends Activity {
     @Override protected void onStart(){
         super.onStart();
         masterLink.start();
+        evolution.connected(masterLink.endpoint(), masterLink.token());
         polling = true;
         syncSynapse();
         live.postDelayed(tick, 1000);
@@ -121,6 +124,7 @@ public class MainActivity extends Activity {
 
     private void updateLink(String state, boolean searching) {
         linkStatus = state;
+        evolution.connected(masterLink.endpoint(), masterLink.token());
         syncSynapse();
         if (enrollmentStatus != null && connectButton != null
                 && (searching || !masterLink.hasCredential())) {
@@ -147,6 +151,7 @@ public class MainActivity extends Activity {
             @Override public void data(JSONObject update) { updateSynapse(update); }
             @Override public void status(String state, boolean connected) { showSynapseStatus(state, connected); }
         });
+        evolution = new com.fabrica.autolink.Evolution(this, "master", () -> true, () -> {});
         masterLink = new MasterLink(this, this::updateLink);
         buildShell();
         if (legacyConfigured() && !masterLink.hasCredential()) refreshAll();
@@ -948,6 +953,9 @@ public class MainActivity extends Activity {
             });
             c.addView(connect);
         }
+        Button upgrades = secondaryButton("EVOLUTION");
+        upgrades.setOnClickListener(v -> evolution.open());
+        c.addView(upgrades);
         Button test = secondaryButton("Probar conexión");
         test.setOnClickListener(v -> refreshAll());
         c.addView(test);
@@ -1067,5 +1075,10 @@ public class MainActivity extends Activity {
         if (!"Inicio".equals(currentPage)) { currentPage = "Inicio"; renderPage(); }
         else super.onBackPressed();
     }
-    @Override protected void onDestroy() { synapse.stop(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
+    }
+
+    @Override protected void onDestroy() { synapse.stop(); evolution.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }

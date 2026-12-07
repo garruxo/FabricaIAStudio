@@ -119,6 +119,12 @@ def connect() -> sqlite3.Connection:
     token_columns = {row["name"] for row in db.execute("PRAGMA table_info(device_tokens)").fetchall()}
     if "role" not in token_columns:
         db.execute("ALTER TABLE device_tokens ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'")
+    db.execute("""CREATE TABLE IF NOT EXISTS evolution_bindings (
+        token TEXT PRIMARY KEY, device TEXT UNIQUE NOT NULL
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS evolution_holds (
+        job TEXT PRIMARY KEY, device TEXT NOT NULL
+    )""")
     db.execute("""CREATE TABLE IF NOT EXISTS nodes (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL,
         capabilities TEXT NOT NULL, capacity REAL NOT NULL DEFAULT 1,
@@ -198,6 +204,16 @@ def cluster_status():
 
 
 @router.post("/nodes/register", dependencies=[Depends(auth)])
+def register_http(body: NodeRegistration, request: Request, authorization: str | None = Header(default=None)):
+    result = register_node(body)
+    token = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    if request.url.scheme == "https" and request.client and device_token_valid(token, request.client.host, "worker"):
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        with connect() as db:
+            db.execute("INSERT OR IGNORE INTO evolution_bindings VALUES(?,?)", (digest, result["node_id"]))
+    return result
+
+
 def register_node(body: NodeRegistration):
     role = body.role.lower()
     if role not in ALLOWED_ROLES:
@@ -328,6 +344,8 @@ def claim_for(node_id: str, *, android=False):
             (android, now - 90),
         ).fetchall()
         def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:
+            if db.execute("SELECT 1 FROM evolution_holds WHERE device IN (?, '*')", (candidate_node["id"],)).fetchone():
+                return -1
             if android:
                 if candidate_node["active_tasks"] or kind not in json.loads(candidate_node["capabilities"]):
                     return -1
@@ -406,8 +424,9 @@ def claim_for(node_id: str, *, android=False):
         lease = now + LEASE_SECONDS
         claimed = db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
                       updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'
-                      AND (?=0 OR NOT EXISTS (SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'))""",
-                   (node_id, lease, now, chosen["id"], android, node_id))
+                      AND (?=0 OR NOT EXISTS (SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'))
+                      AND NOT EXISTS (SELECT 1 FROM evolution_holds WHERE device IN (?, '*'))""",
+                   (node_id, lease, now, chosen["id"], android, node_id, node_id))
         if not claimed.rowcount:
             return {"task": None}
         db.execute("UPDATE nodes SET active_tasks=active_tasks+1 WHERE id=?", (node_id,))

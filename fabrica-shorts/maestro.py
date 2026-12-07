@@ -406,6 +406,9 @@ def production_queue_state():
 @app.put("/api/production/queue", dependencies=[Depends(require_master_token)])
 def control_production_queue(body: QueueControlRequest):
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not body.paused and db.execute("SELECT 1 FROM evolution_holds WHERE device='*'").fetchone():
+            raise HTTPException(409, "Hay mantenimiento de EVOLUTION en curso.")
         db.execute("UPDATE system_settings SET value=?,updated_at=? WHERE key='queue_paused'",
                    ("true" if body.paused else "false", time.time()))
         db.commit()
@@ -608,10 +611,14 @@ def lanzar_produccion(request: ShortRequest):
         generar_audio_y_subs.s(),
         renderizar_short.s(),
     )
-    try:
-        result = workflow.apply_async()
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="No se pudo enviar el trabajo a la cola.") from exc
+    with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM evolution_holds WHERE device='*'").fetchone():
+            raise HTTPException(409, "Hay mantenimiento de EVOLUTION en curso.")
+        try:
+            result = workflow.apply_async()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="No se pudo enviar el trabajo a la cola.") from exc
     return {"job_id": job_id, "task_id": result.id, "estado": "EN_COLA"}
 
 
@@ -800,6 +807,9 @@ def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks)
         request = request.model_copy(update={"ai_provider": "local", "ai_model": ""})
     workflow_id, now = str(uuid.uuid4()), time.time()
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM evolution_holds WHERE device='*'").fetchone():
+            raise HTTPException(409, "Hay mantenimiento de EVOLUTION en curso.")
         db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at)
                       VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
                    (workflow_id, request.tema.strip(), now, now))
@@ -885,6 +895,16 @@ def descargar_short_distribuido(workflow_id: str):
 
 def synapse_topology():
     network = network_overview()
+    transfer_view = synapse.snapshot()
+    transfer_nodes = {t[key] for t in transfer_view["active"] + transfer_view["history"]
+                      for key in ("origin", "destination")}
+    if "github-releases" in transfer_nodes:
+        network["nodes"].append({"id":"github-releases","name":"GitHub Releases","status":"external","metadata":{}})
+    if any(device.startswith("master-") for device in transfer_nodes):
+        with cluster.connect() as db:
+            for device in db.execute("SELECT id,name FROM device_tokens WHERE role='master' AND revoked_at IS NULL"):
+                if device["id"] in transfer_nodes:
+                    network["nodes"].append({"id":device["id"],"name":device["name"],"status":"online","metadata":{}})
     for node in network["nodes"]:
         metadata = node.pop("metadata")
         benchmark = metadata.get("benchmark") or {}

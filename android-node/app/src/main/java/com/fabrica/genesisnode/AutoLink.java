@@ -48,6 +48,7 @@ final class AutoLink {
     private final Button connectButton;
     private final TextView status;
     private final NodeEngines engines;
+    private final com.fabrica.autolink.Evolution evolution;
     private final TextView activity;
     private final TextView resources;
     private volatile boolean acceptsTasks;
@@ -64,12 +65,13 @@ final class AutoLink {
     private long cpuAt, cpuConsumed;
     private Double cpuPercent;
 
-    AutoLink(Context context, Button connectButton, TextView status, NodeEngines engines, TextView activity, TextView resources) {
+    AutoLink(Context context, Button connectButton, TextView status, NodeEngines engines, TextView activity, TextView resources, com.fabrica.autolink.Evolution evolution) {
         this.context = context.getApplicationContext();
         this.preferences = context.getSharedPreferences("autolink", Context.MODE_PRIVATE);
         this.connectButton = connectButton;
         this.status = status;
         this.engines = engines;
+        this.evolution = evolution;
         this.activity = activity;
         this.resources = resources;
         connectButton.setOnClickListener(view -> {
@@ -152,6 +154,7 @@ final class AutoLink {
                 }
                 show(session, "● Conectado a la centralita", true);
                 updateResources();
+                evolution.connected(endpoint, LanLink.hex(secret));
                 try {
                     exchangeWork(session);
                 } catch (Exception failure) {
@@ -229,12 +232,12 @@ final class AutoLink {
             }
             pendingFile = pendingTask = null;
         }
-        org.json.JSONArray capabilities = engines.capabilities(acceptsTasks);
+        org.json.JSONArray capabilities = engines.capabilities(acceptsTasks && !evolution.held());
         JSONObject profile = json("POST", "/profile", new JSONObject().put("capabilities", capabilities));
         if (capabilities.length() == 0) return;
         if (!engines.reserve()) return;
         try {
-            if (!current(session) || !acceptsTasks) return;
+            if (!current(session) || !acceptsTasks || evolution.held()) return;
             JSONObject task = json("GET", "/tasks/next", null).optJSONObject("task");
             if (task == null) {
                 work("Disponible · " + profile.optJSONArray("departments"));

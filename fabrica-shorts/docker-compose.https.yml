@@ -4,6 +4,9 @@ services:
       file: docker-compose.yml
       service: maestro
     command: ["uvicorn", "portal_server:app", "--host", "0.0.0.0", "--port", "8443", "--ssl-certfile", "/certificates/server.crt", "--ssl-keyfile", "/certificates/server.key", "--no-access-log", "--no-proxy-headers"]
+    environment:
+      GENESIS_EVOLUTION_REPOSITORY: ${GENESIS_EVOLUTION_REPOSITORY:-garruxo/FabricaIAStudio}
+      GENESIS_EVOLUTION_PUBLIC_KEY: /certificates/evolution-public.pem
     ports: !override
       - "${GENESIS_HTTPS_BIND:-0.0.0.0}:${GENESIS_HTTPS_PORT:-8443}:8443"
     volumes:

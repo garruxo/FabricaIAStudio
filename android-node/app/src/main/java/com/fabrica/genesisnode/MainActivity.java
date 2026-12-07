@@ -26,16 +26,18 @@ public class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private NodeEngines engines;
     private AutoLink autoLink;
+    private com.fabrica.autolink.Evolution evolution;
     private TextView status;
     private android.net.Uri exportDestination;
 
     @Override protected void onStart() { super.onStart(); autoLink.start(); }
     @Override protected void onStop() { autoLink.stop(); super.onStop(); }
-    @Override protected void onDestroy() { autoLink.close(); executor.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { autoLink.close(); evolution.close(); executor.shutdownNow(); super.onDestroy(); }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         engines = new NodeEngines(this);
+        evolution = new com.fabrica.autolink.Evolution(this, "node", engines::reserve, engines::release);
         executor.execute(engines::probeAudio);
         ScrollView scroll = new ScrollView(this);
         LinearLayout panel = new LinearLayout(this);
@@ -72,7 +74,8 @@ public class MainActivity extends Activity {
         LinearLayout hardware = card(panel, "Recursos");
         TextView resources = label("Midiendo recursos locales…", 14, MUTED, false);
         hardware.addView(resources);
-        autoLink = new AutoLink(this, connect, link, engines, activity, resources);
+        autoLink = new AutoLink(this, connect, link, engines, activity, resources, evolution);
+        button(connection, "EVOLUTION").setOnClickListener(v -> evolution.open());
         boolean enabled = getPreferences(MODE_PRIVATE).getBoolean("accept_tasks", false);
         accept.setChecked(enabled);
         autoLink.acceptTasks(enabled);
@@ -101,6 +104,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
         if (requestCode == EXPORT_MASTER && resultCode == RESULT_OK && result != null && result.getData() != null)
             exportDestination = result.getData();
     }
@@ -118,6 +122,7 @@ public class MainActivity extends Activity {
     }
 
     private void runEngine(String kind, String input) {
+        if (evolution.held()) { update("EVOLUTION mantiene el nodo en mantenimiento."); return; }
         if (!engines.reserve()) { update("Otro motor está en uso."); return; }
         update("Procesando…");
         executor.execute(() -> {
@@ -146,6 +151,7 @@ public class MainActivity extends Activity {
     }
 
     private void manage(String model, boolean download) {
+        if (evolution.held()) { update("EVOLUTION mantiene el nodo en mantenimiento."); return; }
         if (!engines.reserve()) { update("Otro motor está en uso."); return; }
         executor.execute(() -> {
             try {
