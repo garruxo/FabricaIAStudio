@@ -166,8 +166,17 @@ El punto de control de peticiones reside en el portal y comparte la base
 SQLite del coordinador para aplicar las transiciones atómicas. La consola
 de seguridad y el proxy son procesos separados, pero una toma de control
 del portal, del host o del operador no se contiene mediante esta política.
-La cuarentena corta accesos nuevos. No recupera datos que un nodo ya haya
-recibido y una respuesta HTTP iniciada puede continuar hasta que termine.
+La cuarentena corta accesos nuevos y libera las tareas reasignables.
+La autorización del archivo se comprueba al abrir la descarga. El servidor
+no revalida cada bloque ni corta el flujo al cambiar el estado del nodo.
+El laboratorio confirmó que, tras entregar el primer bloque, una descarga
+ya abierta pudo entregar todo el resto del archivo y quedó registrada como
+completa, mientras otra solicitud del mismo nodo recibió HTTP 403. El riesgo
+residual incluye todos los bytes restantes de cada respuesta ya autorizada,
+además de los datos previamente recibidos. Reasignar una tarea no cierra
+esas conexiones. Si un incidente exige detenerlas, el operador debe
+interrumpir las conexiones activas desde el ingreso o aislar al equipo
+en la red.
 Los modelos reciben material no confiable como datos y resultados acotados.
 Esto reduce la capacidad de ejecutar acciones y no demuestra que un modelo
 ignore todas las instrucciones incrustadas. Usa revisión humana para

@@ -211,3 +211,72 @@ def test_retry_cannot_publish_artifact_from_previous_attempt(perimeter):
     assert perimeter.post(f"{AGENT}/tasks/{task}/complete", headers=legitimate,
                           json={"result":{"artifact":artifact}}).status_code == 422
     assert cluster.task_status(task)["status"] == "running"
+
+
+def test_quarantine_denies_new_requests_but_does_not_cancel_open_download(perimeter, monkeypatch):
+    import asyncio
+
+    producer, producer_headers = agent("Productor de prueba", ["audio"], ["audio"])
+    renderer, renderer_headers = agent("Receptor de prueba", ["render"], ["audio"])
+    task = cluster.submit_task(cluster.TaskSubmission(kind="audio", payload={"text": "hola"}))["task_id"]
+    assert claim(perimeter, producer, producer_headers).json()["task"]["task_id"] == task
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x00\x00" * 80000)
+    payload = out.getvalue()
+    response = perimeter.put(AGENT + "/files", headers=producer_headers,
+                             params={"filename": "voice.wav", "task_id": task}, content=payload)
+    assert response.status_code == 200
+    artifact = response.json()
+    assert perimeter.post(f"{AGENT}/tasks/{task}/complete", headers=producer_headers,
+                          json={"result": {"artifact": artifact}}).status_code == 200
+    render = cluster.submit_task(cluster.TaskSubmission(kind="render", payload={
+        "audio_file_id": artifact["file_id"]}))["task_id"]
+    assert claim(perimeter, renderer, renderer_headers).json()["task"]["task_id"] == render
+    file_path = f"{AGENT}/files/{artifact['file_id']}"
+    monkeypatch.setattr(synapse.MeteredFile, "chunk_size", 16384)
+
+    async def download():
+        from urllib.parse import urlencode
+
+        body = bytearray()
+        status = None
+        isolated_at = None
+        headers = [(key.lower().encode(), value.encode()) for key, value in renderer_headers.items()]
+        scope = {"type": "http", "method": "GET", "scheme": "https", "http_version": "1.1",
+                 "path": file_path, "root_path": "", "headers": headers,
+                 "query_string": urlencode({"task_id": render}).encode(), "server": ("centralita", 443),
+                 "client": ("127.0.0.1", 12345)}
+        disconnected = asyncio.Event()
+
+        async def receive():
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            nonlocal status, isolated_at
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            if message["type"] == "http.response.body":
+                body.extend(message.get("body", b""))
+                if isolated_at is None and body:
+                    assert message["more_body"]
+                    isolated_at = len(body)
+                    # Pause the response after its first chunk and trigger real policy denials.
+                    for _ in range(sentinel.THRESHOLD):
+                        denied = await asyncio.to_thread(claim, perimeter, producer, renderer_headers)
+                        assert denied.status_code == 403
+                    denied = await asyncio.to_thread(perimeter.get, file_path, headers=renderer_headers,
+                                                    params={"task_id": render})
+                    assert denied.status_code == 403
+
+        await portal_server.app(scope, receive, send)
+        assert status == 200 and body == payload
+        assert 0 < isolated_at < len(body)
+
+    asyncio.run(download())
+    assert cluster.task_status(render)["status"] == "queued"
+    assert any(event["event"] == "quarantined" and event["node"] == renderer for event in sentinel.incidents())
+    assert any(entry["state"] == "complete" and entry["bytes"] == len(payload)
+               for entry in synapse.snapshot()["history"] if entry["destination"] == renderer)

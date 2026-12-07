@@ -24,6 +24,23 @@ puntuaciones. Las comprobaciones de artefactos se revalidan en la
 transacción de finalización para impedir que un intento anterior publique
 el resultado de una tarea ya reasignada. Se repitió la suite tras esos cambios.
 
+## X.509 y cuarentena durante una descarga
+
+El laboratorio genera una CA con restricciones básicas críticas, uso de
+clave de firma de certificados y CRL, e identificador de clave. Las hojas
+tienen uso de firma digital, identificadores de clave y propósito TLS
+específico de servidor o cliente. La regresión valida las extensiones
+y la cadena con `openssl verify -x509_strict`, y rechaza el uso de una
+hoja cliente como servidor. El handshake mantiene la verificación TLS.
+
+La prueba HTTP de integración detiene la respuesta ASGI tras el primer
+bloque y aplica cuarentena mediante cinco denegaciones. Una solicitud
+nueva recibe HTTP 403, la tarea vuelve a la cola y la respuesta iniciada
+entrega todos sus bytes. SYNAPSE registra esa transferencia como completa.
+Es una prueba determinista del flujo del portal, sin un proxy externo.
+El riesgo y la actuación operativa se describen en
+[el procedimiento de SENTINEL](SENTINEL.md#límites-operativos).
+
 ## Cómo repetir
 
 Desde el directorio `fabrica-shorts` con los requisitos instalados:
