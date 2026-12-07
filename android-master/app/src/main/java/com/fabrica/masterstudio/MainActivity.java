@@ -54,8 +54,33 @@ public class MainActivity extends Activity {
     private NeuralMap neuralMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
-    private final Runnable tick = new Runnable() { public void run() { if (polling && "Nodos".equals(currentPage) && !server().isEmpty()) request("GET", "/api/network", null, data -> { lastNetwork=data; if (neuralMap!=null) neuralMap.setData(data.optJSONArray("nodes")); }, error -> { if(neuralMap!=null) neuralMap.setStale(); }); if(polling) live.postDelayed(this, 10000); } };
-    @Override protected void onStart(){super.onStart(); polling=true; live.postDelayed(tick,10000);}
+    private boolean reconnectPending = false;
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            if (polling && !server().isEmpty() && !token().isEmpty() && !reconnectPending) {
+                reconnectPending = true;
+                request("GET", "/api/estado", null, data -> {
+                    reconnectPending = false;
+                    lastStatus = data;
+                    connection.setText("● ONLINE");
+                    connection.setTextColor(GREEN);
+                    if (polling && "Nodos".equals(currentPage)) {
+                        request("GET", "/api/network", null, network -> {
+                            lastNetwork = network;
+                            if (neuralMap != null) neuralMap.setData(network.optJSONArray("nodes"));
+                        }, error -> { if (neuralMap != null) neuralMap.setStale(); });
+                    }
+                }, error -> {
+                    reconnectPending = false;
+                    connection.setText(error.endsWith("(401)") || error.endsWith("(403)") ? "● REVISAR AUTORIZACIÓN" : "● RECONECTANDO");
+                    connection.setTextColor(Color.rgb(255,130,130));
+                    if (neuralMap != null) neuralMap.setStale();
+                });
+            }
+            if (polling) live.postDelayed(this, 10000);
+        }
+    };
+    @Override protected void onStart(){super.onStart(); polling=true; live.removeCallbacks(tick); live.postDelayed(tick,1000);}
     @Override protected void onStop(){polling=false; live.removeCallbacks(tick); super.onStop();}
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
