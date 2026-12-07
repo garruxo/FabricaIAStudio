@@ -1,5 +1,8 @@
 name: Genesis NODE release candidate
 on:
+  push:
+    branches: [feature/autolink]
+    paths: ['android-node/**', '.github/workflows/genesis-node-release.yml']
   workflow_dispatch:
 permissions:
   contents: read
