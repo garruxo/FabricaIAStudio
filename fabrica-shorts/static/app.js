@@ -5,7 +5,7 @@ let token=localStorage.getItem(tokenKey)||"";
 let jobs=JSON.parse(localStorage.getItem(jobsKey)||"[]");
 let deferredInstall=null;
 let aiNodes=[];
-let cloudModel="";
+
 
 const headers=()=>({"Authorization":"Bearer "+token,"Content-Type":"application/json"});
 async function api(path,options={}){const r=await fetch(path,{...options,headers:{...headers(),...(options.headers||{})}});let data={};try{data=await r.json()}catch{}if(!r.ok)throw new Error(data.detail||"Error de conexión ("+r.status+")");return data}
@@ -13,11 +13,11 @@ function showDashboard(on){$("#login").classList.toggle("hidden",on);$("#dashboa
 function renderJobs(){const root=$("#jobs");if(!jobs.length){root.innerHTML='<p class="empty">Todavía no hay trabajos en esta sesión.</p>';return}root.innerHTML=jobs.map((j,i)=>{const people=(j.contributions||[]).map(x=>escapeHtml(x.node_name)+" ("+escapeHtml(x.kind)+")").join(", ");return '<div class="job"><div><strong>'+escapeHtml(j.topic)+'</strong><small>'+escapeHtml(j.distributed?(j.stage||"EN COLA"):(j.task_id||""))+'</small>'+(people?'<small>Nodos que aportan: '+people+'</small>':'')+'</div><div class="job-actions"><span class="job-state">'+escapeHtml(j.state||"EN_COLA")+'</span>'+(j.state==="SUCCESS"||j.state==="COMPLETED"?'<button class="button secondary" data-download="'+i+'">Descargar MP4</button>':"")+'</div></div>'}).join("");root.querySelectorAll("[data-download]").forEach(b=>b.addEventListener("click",()=>downloadJob(jobs[Number(b.dataset.download)])))}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function loadIntelligence(){const root=$("#factory-intelligence");if(!root)return;try{const [overview,render,script]=await Promise.all([api("/api/intelligence/overview"),api("/api/intelligence/recommend?kind=render"),api("/api/intelligence/recommend?kind=script")]);const nodes=overview.nodes||[];const bestRender=render.recommended,bestScript=script.recommended;root.innerHTML='<article class="module"><div class="module-top"><span class="module-icon">✦</span><span class="status">ACTIVA</span></div><h3>Factory Intelligence</h3><p>Motor de coordinación adaptativa · '+nodes.length+' dispositivos conocidos · '+Object.values(overview.task_counts||{}).reduce((a,b)=>a+b,0)+' tareas registradas</p></article><article class="module"><div class="module-top"><span class="module-icon">▣</span><span class="status '+(bestRender?"":"ready")+'">'+(bestRender?"RECOMENDADO":"SIN CANDIDATOS")+'</span></div><h3>Montaje y render</h3><p>'+(bestRender?escapeHtml(bestRender.name)+" · puntuación "+bestRender.score:"Conecta un equipo con FFmpeg y capacidad de vídeo")+'</p></article><article class="module"><div class="module-top"><span class="module-icon">✎</span><span class="status '+(bestScript?"":"ready")+'">'+(bestScript?"RECOMENDADO":"SIN CANDIDATOS")+'</span></div><h3>Guion e IA</h3><p>'+(bestScript?escapeHtml(bestScript.name)+" · puntuación "+bestScript.score:"Conecta un equipo con Ollama y memoria suficiente")+'</p></article>';}catch(e){root.innerHTML='<article class="module"><h3>IA de fábrica no disponible</h3><p>'+escapeHtml(e.message)+'</p></article>'}}
-async function refresh(){try{const d=await api("/api/estado");$("#connection").textContent="SERVIDOR CONECTADO";$("#connection").className="pill online";$("#master-status").textContent=d.centralita;$("#redis-status").textContent=d.redis;$("#node-count").textContent=d.nodos_conectados;await loadIntelligence();$("#modules").innerHTML=d.departamentos.map(m=>'<article class="module"><div class="module-top"><span class="module-icon">'+(m.id==="shorts"?"▶":m.id==="cine"?"✦":m.id==="guion"?"✎":m.id==="imagen"?"▧":"♫")+'</span><span class="status '+(m.estado==="PREPARADO"?"ready":"")+'">'+m.estado+'</span></div><h3>'+escapeHtml(m.nombre)+'</h3><p>'+(m.estado==="DISPONIBLE"?"Conectado a la centralita.":"Módulo previsto; se activará cuando se integre.")+'</p></article>').join("");await pollJobs();await Promise.all([loadTeam().catch(()=>{}),loadDepartmentTasks().catch(()=>{}),loadDevices().catch(()=>{}),loadAIManagement().catch(()=>{}),loadCloudAI().catch(()=>{}),loadQueueState().catch(()=>{})])}catch(e){$("#connection").textContent="SIN CONEXIÓN";$("#connection").className="pill muted";throw e}}
+async function refresh(){try{const d=await api("/api/estado");$("#connection").textContent="SERVIDOR CONECTADO";$("#connection").className="pill online";$("#master-status").textContent=d.centralita;$("#redis-status").textContent=d.redis;$("#node-count").textContent=d.nodos_conectados;await loadIntelligence();$("#modules").innerHTML=d.departamentos.map(m=>'<article class="module"><div class="module-top"><span class="module-icon">'+(m.id==="shorts"?"▶":m.id==="cine"?"✦":m.id==="guion"?"✎":m.id==="imagen"?"▧":"♫")+'</span><span class="status '+(m.estado==="PREPARADO"?"ready":"")+'">'+m.estado+'</span></div><h3>'+escapeHtml(m.nombre)+'</h3><p>'+(m.estado==="DISPONIBLE"?"Conectado a la centralita.":"Módulo previsto; se activará cuando se integre.")+'</p></article>').join("");await pollJobs();await Promise.all([loadTeam().catch(()=>{}),loadDepartmentTasks().catch(()=>{}),loadDevices().catch(()=>{}),loadAIManagement().catch(()=>{}),loadQueueState().catch(()=>{})])}catch(e){$("#connection").textContent="SIN CONEXIÓN";$("#connection").className="pill muted";throw e}}
 async function pollJobs(){for(const j of jobs){if(!j.task_id||["SUCCESS","FAILURE","COMPLETED","FAILED"].includes(j.state))continue;try{if(j.distributed){const d=await api("/trabajos-distribuidos/"+encodeURIComponent(j.workflow_id||j.job_id));j.state=d.status;if(d.stage)j.stage=d.stage;if(d.error)j.error=d.error;if(d.resultado)j.resultado=d.resultado;j.contributions=d.contributions||[]}else{const d=await api("/trabajos/"+encodeURIComponent(j.task_id));j.state=d.estado;if(d.resultado?.estado==="COMPLETADO")j.state="COMPLETED";if(d.error)j.state="FAILURE"}}catch(e){j.state=j.state||"PENDIENTE"}}localStorage.setItem(jobsKey,JSON.stringify(jobs));renderJobs()}
 async function downloadJob(j){try{const route=j.distributed?"/descargas-distribuidas/":"/descargas/";const r=await fetch(route+encodeURIComponent(j.workflow_id||j.job_id),{headers:{"Authorization":"Bearer "+token}});if(!r.ok)throw new Error("El MP4 aún no está disponible.");const blob=await r.blob();const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="short-"+j.job_id+".mp4";a.click();URL.revokeObjectURL(url)}catch(e){alert(e.message)}}
 $("#token-form").addEventListener("submit",async e=>{e.preventDefault();token=$("#token").value.trim();try{await refresh();localStorage.setItem(tokenKey,token);showDashboard(true);$("#login-error").textContent="";}catch(err){$("#login-error").textContent=err.message;token=""}});
-$("#short-form").addEventListener("submit",async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent="Enviando…";try{const topic=$("#topic").value.trim();const provider=$("#short-ai-provider").value;if(provider==="cloud"&&!cloudModel)throw new Error("Configura y prueba primero la IA cloud en el panel MASTER.");const d=await api("/crear-short-distribuido",{method:"POST",body:JSON.stringify({tema:topic,ai_provider:provider,ai_model:provider==="cloud"?cloudModel:""})});jobs.unshift({topic,job_id:d.job_id,workflow_id:d.workflow_id,distributed:true,task_id:d.workflow_id,state:d.estado,stage:"EN_COLA"});jobs=jobs.slice(0,12);localStorage.setItem(jobsKey,JSON.stringify(jobs));$("#topic").value="";renderJobs();await refresh()}catch(err){alert(err.message)}finally{button.disabled=false;button.textContent="Enviar a producción"}});
+$("#short-form").addEventListener("submit",async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent="Enviando…";try{const topic=$("#topic").value.trim();const provider="local";const d=await api("/crear-short-distribuido",{method:"POST",body:JSON.stringify({tema:topic,ai_provider:provider,ai_model:""})});jobs.unshift({topic,job_id:d.job_id,workflow_id:d.workflow_id,distributed:true,task_id:d.workflow_id,state:d.estado,stage:"EN_COLA"});jobs=jobs.slice(0,12);localStorage.setItem(jobsKey,JSON.stringify(jobs));$("#topic").value="";renderJobs();await refresh()}catch(err){alert(err.message)}finally{button.disabled=false;button.textContent="Enviar a producción"}});
 $("#refresh").addEventListener("click",()=>refresh().catch(e=>alert(e.message)));
 $("#logout").addEventListener("click",()=>{localStorage.removeItem(tokenKey);token="";showDashboard(false);$("#token").value=""});
 if(token){$("#token").value=token;refresh().then(()=>showDashboard(true)).catch(()=>{localStorage.removeItem(tokenKey);token="";showDashboard(false)})}
@@ -60,9 +60,8 @@ $("#load-tasks")?.addEventListener("click",()=>loadDepartmentTasks().catch(e=>al
 $("#task-form")?.addEventListener("submit",async e=>{
   e.preventDefault();const button=e.submitter;button.disabled=true;button.textContent="Creando…";
   try{
-    const provider=$("#task-ai-provider").value;
-    if(provider==="cloud"&&!cloudModel){throw new Error("Configura y prueba primero la IA cloud en el panel MASTER.");}
-    const body={department:$("#department").value,title:$("#task-title").value.trim(),instructions:$("#instructions").value.trim(),context:$("#context").value.trim(),priority:Number($("#priority").value),ai_provider:provider,ai_model:provider==="cloud"?cloudModel:""};
+    const provider="local";
+    const body={department:$("#department").value,title:$("#task-title").value.trim(),instructions:$("#instructions").value.trim(),context:$("#context").value.trim(),priority:Number($("#priority").value),ai_provider:provider,ai_model:""};
     const result=await api("/api/cluster/work/tasks",{method:"POST",body:JSON.stringify(body)});
     $("#task-title").value="";$("#instructions").value="";$("#context").value="";
     await loadDepartmentTasks();alert("Tarea creada y puesta en cola: "+result.task_id);
@@ -142,55 +141,6 @@ $("#activate-ai-model")?.addEventListener("click",async()=>{
   try{const result=await api("/api/ai/nodes/"+encodeURIComponent(node.node_id)+"/select-model",{method:"POST",body:JSON.stringify({model})});$("#ai-model-feedback").textContent="Selección enviada al nodo. Tarea: "+result.task_id;}
   catch(e){alert(e.message)}
 });
-const CLOUD_DEFAULTS={
-  openai:"https://api.openai.com/v1",
-  anthropic:"https://api.anthropic.com",
-  gemini:"https://generativelanguage.googleapis.com/v1beta",
-  openai_compatible:""
-};
-function updateCloudProviderFields(){
-  const provider=$("#cloud-provider").value,base=$("#cloud-base-url");
-  if(provider!=="openai_compatible"){
-    base.value=CLOUD_DEFAULTS[provider]||"";
-    base.readOnly=true;
-    base.placeholder=CLOUD_DEFAULTS[provider]||"";
-  }else{
-    base.readOnly=false;
-    if(!base.value||Object.values(CLOUD_DEFAULTS).includes(base.value))base.value="";
-    base.placeholder="https://tu-proveedor.example/v1";
-  }
-}
-$("#cloud-provider")?.addEventListener("change",updateCloudProviderFields);
-async function loadCloudAI(){
-  const data=await api("/api/ai/cloud");
-  $("#cloud-provider").value=data.provider||"openai_compatible";
-  $("#cloud-base-url").value=data.base_url||CLOUD_DEFAULTS[$("#cloud-provider").value]||"";
-  updateCloudProviderFields();
-  if(data.provider==="openai_compatible")$("#cloud-base-url").value=data.base_url||"";
-  $("#cloud-model").value=data.model||"";
-  $("#cloud-enabled").checked=!!data.enabled;
-  $("#cloud-api-key").placeholder=data.api_key_configured?"Clave guardada (déjala vacía para conservarla)":"Introduce la clave API";
-  cloudModel=data.enabled?(data.model||""):"";
-  const option=$("#task-ai-provider").querySelector('option[value="cloud"]');
-  if(option)option.disabled=!data.enabled;
-  $("#cloud-ai-feedback").textContent=data.enabled?"IA cloud conectada · "+(data.provider||"openai_compatible")+" · "+data.model:"IA cloud desactivada o sin configurar";
-}
-$("#cloud-ai-form")?.addEventListener("submit",async e=>{
-  e.preventDefault();const button=e.submitter;button.disabled=true;
-  try{
-    const body={provider:$("#cloud-provider").value,base_url:$("#cloud-base-url").value.trim(),model:$("#cloud-model").value.trim(),api_key:$("#cloud-api-key").value,enabled:$("#cloud-enabled").checked};
-    await api("/api/ai/cloud",{method:"PUT",body:JSON.stringify(body)});
-    $("#cloud-api-key").value="";await loadCloudAI();$("#cloud-ai-feedback").textContent="Configuración guardada en el servidor MASTER.";
-  }catch(err){$("#cloud-ai-feedback").textContent=err.message;}
-  finally{button.disabled=false;}
-});
-$("#cloud-test")?.addEventListener("click",async()=>{
-  const button=$("#cloud-test");button.disabled=true;$("#cloud-ai-feedback").textContent="Probando proveedor…";
-  try{const result=await api("/api/ai/cloud/test",{method:"POST"});$("#cloud-ai-feedback").textContent="Conexión correcta · "+result.model+" · "+result.response;}
-  catch(err){$("#cloud-ai-feedback").textContent=err.message;}
-  finally{button.disabled=false;}
-});
-
 async function loadQueueState(){
   const data=await api("/api/production/queue");
   $("#queue-state").textContent=data.paused?"PAUSADA · Los nodos no reclamarán nuevas tareas. Las tareas ya iniciadas seguirán ejecutándose.":"ACTIVA · Los nodos pueden reclamar nuevas tareas.";
