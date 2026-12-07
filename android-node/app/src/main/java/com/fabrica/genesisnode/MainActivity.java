@@ -11,6 +11,10 @@ public class MainActivity extends Activity {
     private android.speech.tts.TextToSpeech tts;
     private android.speech.tts.Voice offlineVoice;
     private boolean busy;
+    private AutoLink autoLink;
+
+    @Override protected void onStart() { super.onStart(); autoLink.start(); }
+    @Override protected void onStop() { autoLink.stop(); super.onStop(); }
     private java.io.File pendingAudio;
     private void audioResult(java.io.File f,boolean success,String message){
         handler.post(()->{if(pendingAudio!=f)return;pendingAudio=null;if(!success||f.length()<=44){f.delete();finishJob(success?"Audio vacío":message);}else finishJob("Guardado: "+f.getName());});
@@ -50,7 +54,7 @@ public class MainActivity extends Activity {
         if(tts.synthesizeToFile(title,new Bundle(),f,id)!=android.speech.tts.TextToSpeech.SUCCESS){pendingAudio=null;f.delete();finishJob("Error de síntesis");}
         else {status.setText("Generando voz...");handler.postDelayed(()->{if(pendingAudio==f){pendingAudio=null;tts.stop();f.delete();finishJob("Tiempo de síntesis agotado");}},60000);}
     }
-    @Override protected void onDestroy(){executor.shutdownNow();if(tts!=null){tts.stop();tts.shutdown();}if(pendingAudio!=null){pendingAudio.delete();pendingAudio=null;}handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onDestroy(){autoLink.close();executor.shutdownNow();if(tts!=null){tts.stop();tts.shutdown();}if(pendingAudio!=null){pendingAudio.delete();pendingAudio=null;}handler.removeCallbacksAndMessages(null);super.onDestroy();}
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -67,8 +71,14 @@ public class MainActivity extends Activity {
         setContentView(scroll);
         add(panel,"GENESIS NODE",30,0xff81d8ff);
         add(panel,"COLABORADOR · Motores locales",16,0xffb4a1ff);
-        add(panel,"Sin vincular",22,0xffe6c27a);
-        add(panel,"Este instalador no concede acceso a la fábrica. La vinculación autenticada todavía no está disponible.",16,0xffe1efff);
+        TextView linkStatus = new TextView(this);
+        linkStatus.setText("Sin vincular");
+        linkStatus.setTextColor(0xffe6c27a);
+        panel.addView(linkStatus);
+        Button connect = new Button(this);
+        connect.setText("Conectar");
+        panel.addView(connect);
+        autoLink = new AutoLink(this, connect, linkStatus);
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
         StatFs disk = new StatFs(getFilesDir().getAbsolutePath());
@@ -94,7 +104,7 @@ public class MainActivity extends Activity {
                 }
             }
         }));
-        add(panel,"Archivos privados de la aplicación. Sin conexión con la fábrica.",15,0xffa5bdd6);
+        add(panel,"Archivos privados de la aplicación.",15,0xffa5bdd6);
     }
     private void add(LinearLayout panel,String value,int size,int color){
         TextView text=new TextView(this);text.setText(value);text.setTextSize(size);text.setTextColor(color);text.setPadding(0,12,0,12);panel.addView(text);

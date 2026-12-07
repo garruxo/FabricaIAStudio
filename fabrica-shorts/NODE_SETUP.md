@@ -196,3 +196,34 @@ python node_agent.py
 El instalador de Ollama está habilitado para Linux, macOS con Homebrew y Windows con winget. Si el sistema no tiene el gestor o permisos necesarios, la app informa del paso manual; no intenta elevar privilegios sin autorización. Android no tiene un instalador Ollama oficial equivalente: el nodo puede participar en tareas compatibles, pero la IA local requiere un runtime Android específico antes de habilitar modelos.
 
 **Importante:** el perfilado del navegador es solo orientativo. La decisión final y la instalación se ejecutan en el agente del propio dispositivo. No se descargan modelos grandes sin pulsar el botón de instalación.
+
+## Vincular GENESIS NODE para Android con AutoLink 2.0
+
+Arranca la centralita con la configuración HTTPS existente:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+```
+
+El servicio de descubrimiento usa la red del anfitrión Linux. El teléfono y
+la centralita deben estar en la misma LAN IPv4 con difusión UDP al puerto
+38421. El teléfono también necesita acceso al puerto HTTPS de la centralita
+(8443 por defecto). Conserva el certificado instalado en
+`certificates/server.crt` y la configuración actual de MASTER.
+
+1. Abre GENESIS NODE y pulsa **Conectar**.
+2. En MASTER abre **Nodos → Aprobar nuevos nodos**. Comprueba el código de ocho
+   cifras en ambos dispositivos antes de pulsar **El código coincide**.
+3. NODE aparece en la topología y vuelve a conectarse al abrir la aplicación,
+   incluso si cambia la IP de la centralita. Mientras NODE está abierto,
+   envía señales de presencia; tras 90 segundos sin ellas aparece desconectado.
+
+Cada vinculación crea una credencial propia para la presencia del dispositivo.
+Android la guarda cifrada con Android Keystore y la centralita conserva su
+hash. Los motores Android siguen funcionando localmente. Los agentes de
+producción conservan su propio registro y reciben las tareas distribuidas.
+
+MASTER puede revocar el acceso desde la ficha del nodo. Para volver a
+vincularlo o para cambiar de certificado, selecciona **Conectar → Olvidar
+vinculación** y repite la aprobación. Tras renovar el certificado, reinicia
+`portal_https` y `autolink_discovery`.

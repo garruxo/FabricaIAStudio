@@ -44,5 +44,8 @@ def test_https_public_routes_are_limited():
               for method in (route.methods or [])}
     assert ("/unirse/{code}", "GET") in routes
     assert ("/unirse/{code}", "POST") in routes
-    assert not any(path.startswith("/api/") or path.startswith("/static/")
-                   for path, _ in routes)
+    assert routes == {
+        ("/unirse/{code}", "GET"),
+        ("/unirse/{code}", "POST"),
+        ("/api/autolink/connect", "POST"),
+    }

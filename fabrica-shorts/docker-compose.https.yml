@@ -8,3 +8,14 @@ services:
       - "${GENESIS_HTTPS_BIND:-0.0.0.0}:${GENESIS_HTTPS_PORT:-8443}:8443"
     volumes:
       - ./certificates:/certificates:ro
+
+  autolink_discovery:
+    build: .
+    command: ["python", "autolink_discovery.py"]
+    network_mode: host
+    environment:
+      GENESIS_HTTPS_PORT: ${GENESIS_HTTPS_PORT:-8443}
+    volumes:
+      - ./certificates/server.crt:/certificates/server.crt:ro
+    depends_on:
+      - portal_https

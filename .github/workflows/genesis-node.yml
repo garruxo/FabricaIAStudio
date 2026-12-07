@@ -1,8 +1,8 @@
 name: Genesis NODE diagnostic APK
 on:
   push:
-    branches: [feature/autolink]
-    paths: ['android-node/**', '.github/workflows/genesis-node.yml']
+    branches: [feature/autolink, feature/genesis-2.0]
+    paths: ['android-node/**', 'fabrica-shorts/**', '.github/workflows/genesis-node.yml']
   workflow_dispatch:
 permissions:
   contents: read

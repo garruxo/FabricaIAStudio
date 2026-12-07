@@ -301,6 +301,9 @@ public class MainActivity extends Activity {
         Button refresh = actionButton("ACTUALIZAR NODOS");
         refresh.setOnClickListener(v -> refreshNetwork());
         c.addView(refresh);
+        Button autoLink = actionButton("APROBAR NUEVOS NODOS");
+        autoLink.setOnClickListener(v -> showAutoLinkRequests());
+        c.addView(autoLink);
         content.addView(c);
         JSONArray nodes = lastNetwork.optJSONArray("nodes");
         if (nodes == null || nodes.length() == 0) {
@@ -320,6 +323,18 @@ public class MainActivity extends Activity {
                 JSONArray deps = n.optJSONArray("departments");
                 if (deps != null) item.addView(text("Departamentos: " + deps.toString(), 12, MUTED, false));
                 Button roles = secondaryButton("Administrar departamentos"); roles.setOnClickListener(v -> editDepartments(n)); item.addView(roles);
+                JSONObject metadata = n.optJSONObject("metadata");
+                if (metadata != null && metadata.optBoolean("autolink")) {
+                    Button revoke = secondaryButton("Revocar AutoLink");
+                    revoke.setOnClickListener(v -> new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setMessage("¿Revocar la vinculación de " + n.optString("name") + "?")
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Revocar", (dialog, which) ->
+                            request("DELETE", "/api/autolink/nodes/" + n.optString("id"), null,
+                                result -> refreshNetwork(), error -> message(error)))
+                        .show());
+                    item.addView(revoke);
+                }
                 content.addView(item);
             }
         }
@@ -336,6 +351,34 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void showAutoLinkRequests() {
+        request("GET", "/api/autolink/requests", null, data -> {
+            JSONArray requests = data.optJSONArray("requests");
+            if (requests == null || requests.length() == 0) {
+                message("No hay solicitudes pendientes. Pulsa Conectar en el dispositivo NODE.");
+                return;
+            }
+            String[] labels = new String[requests.length()];
+            for (int i = 0; i < labels.length; i++) {
+                JSONObject node = requests.optJSONObject(i);
+                labels[i] = node.optString("name") + " · " + node.optString("code");
+            }
+            new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Solicitudes AutoLink")
+                .setItems(labels, (dialog, index) -> {
+                    JSONObject node = requests.optJSONObject(index);
+                    new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Aprobar " + node.optString("name"))
+                        .setMessage("Comprueba que NODE muestra este mismo código: " + node.optString("code"))
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("El código coincide", (confirm, which) ->
+                            request("POST", "/api/autolink/requests/" + node.optString("id") + "/approve",
+                                null, result -> refreshNetwork(), error -> message(error)))
+                        .show();
+                }).setNegativeButton("Cerrar", null).show();
+        }, error -> message("No se pudieron cargar las solicitudes: " + error));
+    }
 
     private void editDepartments(JSONObject node) {
         String id=node.optString("id",node.optString("node_id",""));

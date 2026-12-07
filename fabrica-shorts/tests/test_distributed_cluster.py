@@ -9,7 +9,8 @@ def test_junior_gets_light_tasks_and_senior_gets_render(tmp_path, monkeypatch):
     monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
 
     junior = cluster.register_node(cluster.NodeRegistration(
-        name="junior-test", role="junior", capabilities=["text", "review", "metadata"]
+        name="junior-test", role="junior", capabilities=["text", "review", "metadata"],
+        metadata={"benchmark": {"ollama_available": True, "tools": ["ollama"]}}
     ))["node_id"]
     senior = cluster.register_node(cluster.NodeRegistration(
         name="senior-test", role="senior", capabilities=["text", "review", "metadata", "video", "render"]
@@ -57,7 +58,8 @@ def test_department_assignment_and_specialized_task_queue(tmp_path, monkeypatch)
 
     node_id = cluster.register_node(cluster.NodeRegistration(
         name="multi-role", role="junior",
-        capabilities=["text", "review", "metadata", "script", "marketing", "organization"]
+        capabilities=["text", "review", "metadata", "script", "marketing", "organization"],
+        metadata={"benchmark": {"ollama_available": True, "tools": ["ollama"]}}
     ))["node_id"]
     assigned = cluster.assign_departments(node_id, cluster.DepartmentAssignment(
         departments=["script", "marketing", "organization"]
@@ -274,7 +276,8 @@ def test_paused_production_queue_does_not_assign_new_tasks(tmp_path, monkeypatch
     monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
     monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
     node_id = cluster.register_node(cluster.NodeRegistration(
-        name="pause-worker", role="auto", capabilities=["text", "review", "metadata", "script"]
+        name="pause-worker", role="auto", capabilities=["text", "review", "metadata", "script"],
+        metadata={"benchmark": {"ollama_available": True, "tools": ["ollama"]}}
     ))["node_id"]
     cluster.assign_departments(node_id, cluster.DepartmentAssignment(departments=["script"]))
     task_id = cluster.submit_task(cluster.TaskSubmission(
@@ -290,7 +293,7 @@ def test_paused_production_queue_does_not_assign_new_tasks(tmp_path, monkeypatch
     assert cluster.claim_task(node_id)["task"]["task_id"] == task_id
 
 
-def test_cloud_task_can_route_to_node_without_local_ollama(tmp_path, monkeypatch):
+def test_legacy_cloud_request_requires_local_ollama(tmp_path, monkeypatch):
     monkeypatch.setattr(cluster, "ROOT", tmp_path)
     monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
     monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
@@ -307,9 +310,11 @@ def test_cloud_task_can_route_to_node_without_local_ollama(tmp_path, monkeypatch
         department="script", title="Guion cloud", instructions="Escribe un guion breve.",
         ai_provider="cloud", ai_model="demo-cloud"
     ))
-    claimed = cluster.claim_task(node_id)["task"]
-    assert claimed["task_id"] == task["task_id"]
-    assert claimed["payload"]["ai_provider"] == "cloud"
+    assert cluster.claim_task(node_id)["task"] is None
+    with cluster.connect() as db:
+        row = db.execute("SELECT status,payload FROM tasks WHERE id=?", (task["task_id"],)).fetchone()
+    assert row["status"] == "queued"
+    assert json.loads(row["payload"])["ai_provider"] == "local"
 
 
 def test_only_master_device_can_use_master_administration(tmp_path, monkeypatch):

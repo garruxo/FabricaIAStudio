@@ -255,6 +255,8 @@ def claim_task(node_id: str):
         node = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
         if not node:
             raise HTTPException(404, "Nodo desconocido.")
+        if node_id.startswith("android-"):
+            return {"task": None}
         if now - node["last_seen"] > 90:
             raise HTTPException(409, "Nodo sin heartbeat reciente.")
         queue_state = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
@@ -285,7 +287,7 @@ def claim_task(node_id: str):
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                              LIMIT 100""").fetchall()
         online_juniors = db.execute(
-            "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
+            "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.id NOT LIKE 'android-%' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
             (now - 90,),
         ).fetchall()
         def can_run(kind: str, payload: dict[str, Any]) -> bool:
@@ -300,7 +302,7 @@ def claim_task(node_id: str):
         # El nodo que consulta no gana por llegar primero: se compara con todos
         # los nodos vivos compatibles y se reserva el trabajo para el mejor perfil.
         live_nodes = db.execute(
-            "SELECT * FROM nodes WHERE status!='offline' AND last_seen>?",
+            "SELECT * FROM nodes WHERE id NOT LIKE 'android-%' AND status!='offline' AND last_seen>?",
             (now - 90,),
         ).fetchall()
         def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:

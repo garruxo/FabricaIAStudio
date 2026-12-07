@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from worker import app as celery_app, generar_guion, generar_audio_y_subs, renderizar_short, _find_video_url, PEXELS_MAX_DOWNLOAD_MB, TTS_VOICE
+import autolink
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
@@ -113,6 +114,14 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
         return True
     raise HTTPException(status_code=403, detail="Esta operación requiere un dispositivo con rol MASTER.")
 
+
+
+app.add_api_route("/api/autolink/requests", autolink.pending_nodes, methods=["GET"],
+                  dependencies=[Depends(require_admin_token)])
+app.add_api_route("/api/autolink/requests/{node_id}/approve", autolink.approve_node, methods=["POST"],
+                  dependencies=[Depends(require_admin_token)])
+app.add_api_route("/api/autolink/nodes/{node_id}", autolink.revoke_node, methods=["DELETE"],
+                  dependencies=[Depends(require_admin_token)])
 
 
 # Independent, expiring invitations for locally hosted NODE installers.
@@ -791,7 +800,7 @@ def network_overview():
         "factory": {"name": "Fábrica Shorts IA", "status": "online"},
         "nodes": [{
             "id": n["id"], "name": n["name"], "role": n["role"],
-            "status": "online" if now - n["last_seen"] < 90 else "offline",
+            "status": "online" if n["status"] != "offline" and now - n["last_seen"] < 90 else "offline",
             "last_seen": n["last_seen"], "active_tasks": n["active_tasks"],
             "departments": departments.get(n["id"], []),
             "metadata": json.loads(n["metadata"] or "{}")
