@@ -11,13 +11,19 @@ public class MainActivity extends Activity {
     private android.speech.tts.TextToSpeech tts;
     private android.speech.tts.Voice offlineVoice;
     private boolean busy;
+    private java.io.File pendingAudio;
+    private void audioResult(java.io.File f,boolean success,String message){
+        handler.post(()->{if(pendingAudio!=f)return;pendingAudio=null;if(!success||f.length()<=44){f.delete();finishJob(success?"Audio vacío":message);}else finishJob("Guardado: "+f.getName());});
+    }
     private final java.util.concurrent.ExecutorService executor=java.util.concurrent.Executors.newSingleThreadExecutor();
     private TextView status;
     private java.io.File output;
     private android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
     private void finishJob(String message){if(!isDestroyed()){busy=false;status.setText(message);}}
     private void render(boolean video,String title){
-        if(busy)return;busy=true;status.setText("Generando...");
+        if(busy)return;
+        if(title.trim().isEmpty()){status.setText("Introduce un texto o título.");return;}
+        if(!output.isDirectory()){status.setText("Almacenamiento no disponible");return;}busy=true;status.setText("Generando...");
         executor.execute(()->{
             java.io.File f=new java.io.File(output,java.util.UUID.randomUUID()+(video?".mp4":".png"));
             try{
@@ -28,19 +34,23 @@ public class MainActivity extends Activity {
     }
     private void speak(String title){
         if(busy)return;
+        if(title.trim().isEmpty()){status.setText("Introduce un texto o título.");return;}
+        if(!output.isDirectory()){status.setText("Almacenamiento no disponible");return;}
         if(offlineVoice==null){status.setText("Instala una voz española sin conexión en ajustes de Android.");return;}
         busy=true;
         java.io.File f=new java.io.File(output,java.util.UUID.randomUUID()+".wav");
         String id=f.getName();
+        pendingAudio=f;
         tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener(){
             public void onStart(String u){}
-            public void onDone(String u){if(id.equals(u))runOnUiThread(()->finishJob("Guardado: "+f.getName()));}
-            public void onError(String u){if(id.equals(u)){f.delete();runOnUiThread(()->finishJob("Error de síntesis"));}}
+            public void onStop(String u,boolean interrupted){if(id.equals(u))audioResult(f,false,"Síntesis cancelada");}
+            public void onDone(String u){if(id.equals(u))audioResult(f,true,"");}
+            public void onError(String u){if(id.equals(u))audioResult(f,false,"Error de síntesis");}
         });
-        if(tts.synthesizeToFile(title,new Bundle(),f,id)!=android.speech.tts.TextToSpeech.SUCCESS){f.delete();finishJob("Error de síntesis");}
-        else status.setText("Generando voz...");
+        if(tts.synthesizeToFile(title,new Bundle(),f,id)!=android.speech.tts.TextToSpeech.SUCCESS){pendingAudio=null;f.delete();finishJob("Error de síntesis");}
+        else {status.setText("Generando voz...");handler.postDelayed(()->{if(pendingAudio==f){pendingAudio=null;tts.stop();f.delete();finishJob("Tiempo de síntesis agotado");}},60000);}
     }
-    @Override protected void onDestroy(){executor.shutdownNow();if(tts!=null){tts.stop();tts.shutdown();}super.onDestroy();}
+    @Override protected void onDestroy(){executor.shutdownNow();if(tts!=null){tts.stop();tts.shutdown();}if(pendingAudio!=null){pendingAudio.delete();pendingAudio=null;}handler.removeCallbacksAndMessages(null);super.onDestroy();}
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -79,7 +89,7 @@ public class MainActivity extends Activity {
             if(isDestroyed()||result!=android.speech.tts.TextToSpeech.SUCCESS)return;
             java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();
             if(voices!=null)for(android.speech.tts.Voice voice:voices){
-                if(!voice.isNetworkConnectionRequired()&&voice.getLocale().getLanguage().equals("es")&&!voice.getFeatures().contains("notInstalled")){
+                if(!voice.isNetworkConnectionRequired()&&voice.getLocale().getLanguage().equals("es")&&(voice.getFeatures()==null||!voice.getFeatures().contains("notInstalled"))){
                     if(tts.setVoice(voice)==android.speech.tts.TextToSpeech.SUCCESS){offlineVoice=voice;break;}
                 }
             }
