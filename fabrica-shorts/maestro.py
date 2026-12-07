@@ -134,7 +134,7 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
 
 def zero_api_cost():
     # Fail closed: only explicit administrator environment opt-in allows paid AI.
-    return os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true"
+    return True  # Centralita never executes external AI requests.
 
 
 @app.get("/api/genesis/cost-policy", dependencies=[Depends(require_master_token)])
@@ -649,19 +649,7 @@ def test_cloud_ai_config():
 
 @app.post("/api/ai/chat", dependencies=[Depends(cluster.auth)])
 def cloud_ai_chat(body: CloudAIChatRequest):
-    with cluster.connect() as db:
-        row = db.execute("SELECT * FROM tasks WHERE id=?", (body.task_id,)).fetchone()
-    if not row or row["assigned_node"] != body.node_id or row["status"] != "running":
-        raise HTTPException(403, "La solicitud cloud no corresponde a una tarea activa de este nodo.")
-    payload = json.loads(row["payload"] or "{}")
-    if payload.get("ai_provider") != "cloud":
-        raise HTTPException(403, "Esta tarea no está autorizada para utilizar IA cloud.")
-    config = _read_cloud_ai()
-    requested_model = payload.get("ai_model") or config.get("model", "")
-    if body.model != requested_model:
-        raise HTTPException(403, "El modelo cloud no coincide con la autorización de la tarea.")
-    answer = _cloud_completion(config, body.model, body.system, body.prompt, body.context)
-    return {"output": answer, "model": body.model, "provider": "cloud"}
+    raise HTTPException(403, "Solo MASTER puede consultar IA externas; los nodos utilizan IA interna.")
 
 
 @app.get("/", include_in_schema=False)
