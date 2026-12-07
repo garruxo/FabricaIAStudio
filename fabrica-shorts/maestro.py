@@ -115,16 +115,6 @@ def require_admin_token(request: Request, authorization: str | None = Header(def
 
 
 
-def zero_api_cost():
-    # Fail closed: only explicit administrator environment opt-in allows paid AI.
-    return True  # Centralita never executes external AI requests.
-
-
-@app.get("/api/genesis/cost-policy", dependencies=[Depends(require_master_token)])
-def genesis_cost_policy():
-    return {"zero_api_cost": zero_api_cost(), "paid_ai_allowed": not zero_api_cost(), "fallback": "ollama"}
-
-
 class ImpactRequest(BaseModel):
     engine: str = Field(default="ollama", pattern="^ollama$")
     topic: str = Field(min_length=3, max_length=1000)
@@ -142,9 +132,9 @@ def impact_generate(body: ImpactRequest):
     }
     system = "Eres un editor de IMPACT. Responde en español. " + missions[body.agent] + " No inventes estadísticas, tendencias ni hechos. No propongas spam, engaños ni exposición de datos personales. Solo prepara borradores para revisión humana."
     prompt = json.dumps({"plataforma": body.platform, "tema": body.topic}, ensure_ascii=False)
-    engine = "ollama" if zero_api_cost() else body.engine
+    engine = "ollama"
     result = _impact_engine(engine, system, prompt)
-    return {"agent": body.agent, "draft": result, "review_required": True, "source": engine, "requested_engine": body.engine, "zero_api_cost": zero_api_cost(), "live_trends": False}
+    return {"agent": body.agent, "draft": result, "review_required": True, "source": engine, "requested_engine": body.engine, "live_trends": False}
 
 
 def _impact_engine(engine, system, prompt):
@@ -176,10 +166,9 @@ def impact_council(body: ImpactCouncilRequest):
 
 
 def _run_impact_council(body, emit):
-    if zero_api_cost():
-        emit("ollama", "generating")
-        draft = impact_generate(ImpactRequest(topic=body.topic, platform=body.platform, agent=body.agent))["draft"]
-        emit("ollama", "proposed", draft)
+    emit("ollama", "generating")
+    draft = impact_generate(ImpactRequest(topic=body.topic, platform=body.platform, agent=body.agent))["draft"]
+    emit("ollama", "proposed", draft)
         return {"proposals": {"ollama": draft}, "votes": {}, "winner": None, "draft": draft, "review_required": True, "status": "local_fallback", "live_trends": False}
 # Bounded in-memory live sessions; no provider credentials in events.
 import threading
@@ -670,7 +659,7 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
 @app.post("/crear-short-distribuido", status_code=202,
           dependencies=[Depends(require_master_token)])
 def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks):
-    if zero_api_cost() and request.ai_provider == "cloud":
+    if request.ai_provider == "cloud":
         request = request.model_copy(update={"ai_provider": "local", "ai_model": ""})
     workflow_id, now = str(uuid.uuid4()), time.time()
     with cluster.connect() as db:
