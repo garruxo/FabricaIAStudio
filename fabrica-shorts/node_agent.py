@@ -382,21 +382,8 @@ def execute(task: dict) -> dict:
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
         provider = payload.get("ai_provider", "local")
-        if provider == "cloud" and os.getenv("GENESIS_ALLOW_PAID_AI", "").strip().lower() != "true":
-            provider = "local"
         if provider == "cloud":
-            cloud_model = str(payload.get("ai_model", "")).strip()
-            if not cloud_model:
-                raise ValueError("La tarea cloud no tiene un modelo autorizado por MASTER.")
-            cloud_result = api("POST", "/api/ai/chat", json={
-                "task_id": task["task_id"], "node_id": NODE_ID, "model": cloud_model,
-                "system": system, "prompt": prompt, "context": context,
-            }).json()
-            answer = str(cloud_result.get("output", "")).strip()
-            if not answer:
-                raise RuntimeError("La IA cloud devolvió una respuesta vacía.")
-            return {"output": answer, "department": kind, "model": cloud_model,
-                    "provider": "cloud", "processed_by": NAME}
+            provider = "local"  # Workers never call external AI, even via centralita.
         if provider != "local":
             raise ValueError("Proveedor IA no reconocido.")
         request_body = {
