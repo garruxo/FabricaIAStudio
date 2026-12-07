@@ -19,6 +19,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       GENESIS_NODE_SHA256: ${GENESIS_NODE_SHA256:-}
+      GENESIS_PORTAL_ORIGIN: ${GENESIS_PORTAL_ORIGIN:-https://192.168.18.19:8443}
       MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
