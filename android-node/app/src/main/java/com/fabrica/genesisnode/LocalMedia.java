@@ -14,6 +14,8 @@ final class LocalMedia {
         c.drawCircle(w/2f,h/3f,Math.min(w,h)*(0.12f+0.025f*(float)Math.sin(frame/12.0)),p);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTextSize(w/15f);
+        float measured=p.measureText(title);
+        if(measured>w*0.9f)p.setTextSize(p.getTextSize()*w*0.9f/measured);
         c.drawText(title,w/2f,h/2f,p);
         p.setColor(0xffb4a1ff);
         p.setTextSize(w/25f);
@@ -33,7 +35,9 @@ final class LocalMedia {
         f.setInteger(MediaFormat.KEY_BIT_RATE,1000000);
         f.setInteger(MediaFormat.KEY_FRAME_RATE,15);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
-        MediaCodec codec=MediaCodec.createEncoderByType("video/avc");
+        String encoder=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(f);
+        if(encoder==null)throw new IOException("No compatible H.264 encoder");
+        MediaCodec codec=MediaCodec.createByCodecName(encoder);
         MediaMuxer mux=null; Bitmap bitmap=null; boolean started=false,muxStarted=false;
         try {
             codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -55,12 +59,13 @@ final class LocalMedia {
                             Image img=codec.getInputImage(index);
                             if(img==null) throw new IOException("YUV input unavailable");
                             Image.Plane[] planes=img.getPlanes();
+                            ByteBuffer[] buffers={planes[0].getBuffer(),planes[1].getBuffer(),planes[2].getBuffer()};
                             for(int y=0;y<640;y++)for(int x=0;x<480;x++){
                                 int rgb=pixels[y*480+x],r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
-                                put(planes[0],x,y,((66*r+129*g+25*b+128)>>8)+16);
+                                put(buffers[0],planes[0],x,y,((66*r+129*g+25*b+128)>>8)+16);
                                 if((x%2==0)&&(y%2==0)){
-                                    put(planes[1],x/2,y/2,((-38*r-74*g+112*b+128)>>8)+128);
-                                    put(planes[2],x/2,y/2,((112*r-94*g-18*b+128)>>8)+128);
+                                    put(buffers[1],planes[1],x/2,y/2,((-38*r-74*g+112*b+128)>>8)+128);
+                                    put(buffers[2],planes[2],x/2,y/2,((112*r-94*g-18*b+128)>>8)+128);
                                 }
                             }
                             codec.queueInputBuffer(index,0,480*640*3/2,frame*1000000L/15,0);frame++;
@@ -83,11 +88,11 @@ final class LocalMedia {
             mux.stop();muxStarted=false;
         } finally {
             if(bitmap!=null)bitmap.recycle();
-            try {if(started)codec.stop();} finally {codec.release();}
-            if(mux!=null){try{if(muxStarted)mux.stop();}finally{mux.release();}}
+            try {try {if(started)codec.stop();} finally {codec.release();}}
+            finally {if(mux!=null){try{if(muxStarted)mux.stop();}finally{mux.release();}}}
         }
     }
-    private static void put(Image.Plane p,int x,int y,int v){
-        p.getBuffer().put(y*p.getRowStride()+x*p.getPixelStride(),(byte)Math.max(0,Math.min(255,v)));
+    private static void put(ByteBuffer buffer,Image.Plane p,int x,int y,int v){
+        buffer.put(y*p.getRowStride()+x*p.getPixelStride(),(byte)Math.max(0,Math.min(255,v)));
     }
 }
