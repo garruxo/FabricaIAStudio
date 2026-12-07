@@ -10,6 +10,7 @@ def test_invitation_single_use(tmp_path, monkeypatch):
     folder = tmp_path / "installers"
     folder.mkdir()
     (folder / "genesis-node.apk").write_bytes(b"test fixture, not an installer")
+    monkeypatch.setenv("GENESIS_NODE_SHA256", hashlib.sha256(b"test fixture, not an installer").hexdigest())
     invitation = maestro.create_join_invitation(maestro.JoinInvitation(name="<test>"))
     code = invitation["path"].split("/")[-1]
     page = maestro.join_page(code)
