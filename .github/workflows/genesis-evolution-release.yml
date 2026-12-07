@@ -1,4 +1,4 @@
-name: GENESIS EVOLUTION stable release
+name: GENESIS EVOLUTION unsigned candidates
 
 on:
   push:
@@ -28,7 +28,6 @@ jobs:
   packages:
     if: github.ref_name == 'feature/genesis-2.0' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
-    environment: genesis-stable
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,43 +80,25 @@ jobs:
           done
           printf 'EVOLUTION_TAG=%s\nEVOLUTION_BUILD=%s\nEVOLUTION_COMPONENTS=%s\n' \
             "$TAG" "$BUILD" "${selected[*]}" >> "$GITHUB_ENV"
-      - name: Load authorized release keys
-        env:
-          MANIFEST_KEY: ${{ secrets.EVOLUTION_MANIFEST_PRIVATE_KEY }}
-          ANDROID_STORE: ${{ secrets.EVOLUTION_ANDROID_KEYSTORE_B64 }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$RUNNER_TEMP/evolution-assets" "$RUNNER_TEMP/evolution-keys" dist
-          test -n "$MANIFEST_KEY"
-          printf '%s\n' "$MANIFEST_KEY" > "$RUNNER_TEMP/evolution-keys/manifest.pem"
-          openssl rsa -in "$RUNNER_TEMP/evolution-keys/manifest.pem" -check -noout
-          openssl pkey -in "$RUNNER_TEMP/evolution-keys/manifest.pem" -pubout -out "$RUNNER_TEMP/evolution-assets/evolution-public.pem"
-          if [[ " $EVOLUTION_COMPONENTS " == *' master '* || " $EVOLUTION_COMPONENTS " == *' node '* ]]; then
-            test -n "$ANDROID_STORE"
-            printf '%s' "$ANDROID_STORE" | base64 --decode > "$RUNNER_TEMP/evolution-keys/android.keystore"
-          fi
-      - name: Build and verify selected packages
-        env:
-          KS_PASS: ${{ secrets.EVOLUTION_ANDROID_STORE_PASSWORD }}
-          KEY_PASS: ${{ secrets.EVOLUTION_ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.EVOLUTION_ANDROID_KEY_ALIAS }}
+      - name: Build unsigned candidates
         run: |
           set -euo pipefail
           TAG="$EVOLUTION_TAG"
           BUILD="$EVOLUTION_BUILD"
-          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p dist
+          assets="$RUNNER_TEMP/evolution-public-assets"
+          mkdir -p "$assets"
           read -ra selected <<< "$EVOLUTION_COMPONENTS"
           for component in "${selected[@]}"; do
             case "$component" in
               master|node)
-                test -n "$KEY_ALIAS" && test -n "$KS_PASS" && test -n "$KEY_PASS"
+                pinned="$GITHUB_WORKSPACE/fabrica-shorts/release/keys/evolution-public.pem"
+                openssl rsa -pubin -in "$pinned" -pubout -out "$assets/evolution-public.pem"
+                cmp "$pinned" "$assets/evolution-public.pem"
                 gradle -p "android-$component" --no-daemon :app:assembleRelease \
-                  -PreleaseBuild="$BUILD" -PreleaseVersion="${TAG#v}" -PevolutionAssets="$RUNNER_TEMP/evolution-assets"
-                "$sdk/apksigner" sign --ks "$RUNNER_TEMP/evolution-keys/android.keystore" --ks-key-alias "$KEY_ALIAS" \
-                  --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "dist/genesis-$component.apk" \
-                  "android-$component/app/build/outputs/apk/release/app-release-unsigned.apk"
-                "$sdk/apksigner" verify --verbose "dist/genesis-$component.apk"
+                  -PreleaseBuild="$BUILD" -PreleaseVersion="${TAG#v}" -PevolutionAssets="$assets"
+                cp "android-$component/app/build/outputs/apk/release/app-release-unsigned.apk" \
+                  "dist/genesis-$component-unsigned.apk"
                 ;;
               central|production)
                 git archive --format=tar.gz --output="dist/genesis-$component.tar.gz" "$GITHUB_SHA" fabrica-shorts
@@ -129,35 +110,10 @@ jobs:
                 ;;
             esac
           done
-          python fabrica-shorts/release/make_evolution_manifest.py --tag "$TAG" --commit "$GITHUB_SHA" --build "$BUILD" dist
-          openssl dgst -sha256 -sign "$RUNNER_TEMP/evolution-keys/manifest.pem" \
-            -out dist/genesis-manifest.sig dist/genesis-manifest.json
-          openssl dgst -sha256 -verify "$RUNNER_TEMP/evolution-assets/evolution-public.pem" \
-            -signature dist/genesis-manifest.sig dist/genesis-manifest.json
+          printf '%s\n' "$TAG" "$GITHUB_SHA" "$BUILD" > dist/candidate.txt
+          (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: evolution-verified-release
+          name: evolution-unsigned-candidates
           path: dist/
           if-no-files-found: error
-      - name: Remove signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/evolution-keys/manifest.pem" "$RUNNER_TEMP/evolution-keys/android.keystore"
-
-  publish:
-    needs: packages
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: evolution-verified-release
-          path: dist
-      - name: Publish stable GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          gh release create "$TAG" dist/* --verify-tag --title "GENESIS $TAG" --generate-notes --latest

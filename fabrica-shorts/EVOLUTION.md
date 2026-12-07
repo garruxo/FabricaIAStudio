@@ -9,42 +9,12 @@ reales. La caché verificada se reutiliza sin generar tráfico artificial.
 
 ## Publicar una versión estable
 
-1. Crea y guarda fuera de Git la clave privada RSA de publicación. Distribuye
-   su clave pública por un canal de confianza. El primer APK estable instala
-   esa clave pública en MASTER y NODE. En CENTRAL guárdala como
-   `certificates/evolution-public.pem`. En Linux configura `public_key`
-   con esa misma clave en un archivo protegido. Verifica su huella al
-   aprovisionar cada entorno.
-2. En GitHub crea el entorno protegido `genesis-stable` y configura
-   `EVOLUTION_MANIFEST_PRIVATE_KEY`. Para APK configura también
-   `EVOLUTION_ANDROID_KEYSTORE_B64`, `EVOLUTION_ANDROID_KEY_ALIAS`,
-   `EVOLUTION_ANDROID_STORE_PASSWORD` y `EVOLUTION_ANDROID_KEY_PASSWORD`.
-   Usa siempre la misma clave de firma de Android o el procedimiento oficial
-   de rotación. Los APK de depuración tienen una firma distinta y no pueden
-   convertirse en instalaciones estables conservando sus datos.
-3. En una revisión validada de `feature/genesis-2.0`, crea y sube una etiqueta
-   nueva `vMAJOR.MINOR.PATCH`. Esto inicia **GENESIS EVOLUTION stable release**
-   sin depender de que el workflow esté en `main`. El número de compilación
-   es `MAJOR × 1000000 + MINOR × 1000 + PATCH`. Para publicar únicamente ciertos
-   componentes, usa un tag anotado cuyo asunto sea, por ejemplo,
-   `components: node` o `components: central production`. Una vez habilitado
-   GitHub para despacho manual del workflow, también se puede elegir un tag
-   existente, el número de compilación y los componentes desde Actions.
-4. Actions prueba el backend, compila los APK seleccionados, verifica sus
-   firmas, empaqueta el código Linux, firma el manifiesto con SHA-256/RSA
-   y publica GitHub Release. La firma incluye el commit, componente, plataforma,
-   tamaño, huella y número de compilación. CENTRAL rechaza cambios de contenido
-   para un tag ya registrado y los clientes rechazan instalar versiones anteriores
-   por el canal normal de actualización.
-5. CENTRAL consulta las Releases públicas recientes aproximadamente cada
-   hora. También se puede pulsar **Consultar GitHub Releases**. Configura
-   `GENESIS_EVOLUTION_REPOSITORY` para otra fuente GitHub pública de confianza.
-   Una publicación independiente de NODE no reemplaza el catálogo previo de
-   CENTRAL o de los agentes.
-
-Si se pierde o se rota la clave del manifiesto, aprovisiona la clave nueva
-por un canal de confianza antes de seguir publicando. Cambiar la clave pública
-de un dispositivo es una operación de administración, separada del canal normal.
+GitHub Actions compila candidatos sin firmar. El operador firma los APK y el
+manifiesto en Kali y publica únicamente los paquetes y las firmas verificadas.
+El [procedimiento local](EVOLUTION_KALI_KEYS.md) incluye inventario de claves
+Android, publicación, validación y recuperación. CENTRAL descubre las Releases
+públicas recientes y solo distribuye las que verifican con su clave pública
+configurada.
 
 ## Modos y mantenimiento
 
