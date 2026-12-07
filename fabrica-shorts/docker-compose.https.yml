@@ -1,0 +1,11 @@
+services:
+  portal_https:
+    image: caddy:2-alpine
+    ports:
+      - "${GENESIS_HTTPS_BIND:-0.0.0.0}:${GENESIS_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certificates:/certificates:ro
+    depends_on:
+      - maestro
+    restart: "no"
