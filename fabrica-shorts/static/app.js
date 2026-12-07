@@ -159,7 +159,7 @@ $("#join-form")?.addEventListener("submit",async e=>{
  e.preventDefault(); const button=e.submitter; button.disabled=true;
  try {
  const result=await api("/api/deployment/invitations",{method:"POST",body:JSON.stringify({name:$("#join-name").value.trim(),expires_minutes:Number($("#join-minutes").value)})});
- lastJoinId=result.id; $("#join-link").value=(()=>{const u=new URL(result.path,location.origin);u.protocol="https:";u.port="8443";if(["localhost","127.0.0.1","[::1]"].includes(u.hostname)){u.hostname="192.168.18.19";}return u.href;})();
+ lastJoinId=result.id; const portal=new URL(result.portal_origin); if(portal.protocol!=="https:"||portal.username||portal.password||portal.pathname!=="/"||portal.search||portal.hash)throw new Error("Configura GENESIS_PORTAL_ORIGIN con un origen HTTPS válido."); $("#join-link").value=new URL(result.path,portal.origin).href;
  $("#join-feedback").textContent="Comparte este enlace con el colaborador. Caduca: "+new Date(result.expires*1000).toLocaleString();
  $("#join-revoke").disabled=false;
  }catch(err){$("#join-feedback").textContent=err.message;}finally{button.disabled=false;}
