@@ -1,6 +1,8 @@
 name: GENESIS EVOLUTION stable release
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -24,7 +26,7 @@ concurrency:
 
 jobs:
   packages:
-    if: github.ref_name == 'feature/genesis-2.0'
+    if: github.ref_name == 'feature/genesis-2.0' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment: genesis-stable
     steps:
@@ -57,8 +59,17 @@ jobs:
           COMPONENTS: ${{ inputs.components }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            TAG="$GITHUB_REF_NAME"
+            [[ "$TAG" =~ ^v([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]
+            BUILD=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 1000 + 10#${BASH_REMATCH[3]}))
+            subject="$(git for-each-ref --format='%(contents:subject)' "refs/tags/$TAG")"
+            if [[ "$subject" == 'components: '* ]]; then COMPONENTS="${subject#components: }"; else COMPONENTS=all; fi
+          fi
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$BUILD" =~ ^[0-9]+$ ]] && (( BUILD > 3 && BUILD <= 2100000000 ))
+          git fetch origin refs/heads/feature/genesis-2.0:refs/remotes/origin/feature/genesis-2.0
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/feature/genesis-2.0
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
           if [[ "$COMPONENTS" == all ]]; then COMPONENTS='central master node linux-agent ps4-agent production'; fi
           read -ra selected <<< "$COMPONENTS"
@@ -68,7 +79,8 @@ jobs:
               *) exit 1 ;;
             esac
           done
-          printf 'EVOLUTION_COMPONENTS=%s\n' "${selected[*]}" >> "$GITHUB_ENV"
+          printf 'EVOLUTION_TAG=%s\nEVOLUTION_BUILD=%s\nEVOLUTION_COMPONENTS=%s\n' \
+            "$TAG" "$BUILD" "${selected[*]}" >> "$GITHUB_ENV"
       - name: Load authorized release keys
         env:
           MANIFEST_KEY: ${{ secrets.EVOLUTION_MANIFEST_PRIVATE_KEY }}
@@ -87,13 +99,13 @@ jobs:
           fi
       - name: Build and verify selected packages
         env:
-          TAG: ${{ inputs.tag }}
-          BUILD: ${{ inputs.build }}
           KS_PASS: ${{ secrets.EVOLUTION_ANDROID_STORE_PASSWORD }}
           KEY_PASS: ${{ secrets.EVOLUTION_ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.EVOLUTION_ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          TAG="$EVOLUTION_TAG"
+          BUILD="$EVOLUTION_BUILD"
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           read -ra selected <<< "$EVOLUTION_COMPONENTS"
           for component in "${selected[@]}"; do
@@ -145,7 +157,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           gh release create "$TAG" dist/* --verify-tag --title "GENESIS $TAG" --generate-notes --latest

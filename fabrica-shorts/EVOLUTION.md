@@ -22,11 +22,14 @@ reales. La caché verificada se reutiliza sin generar tráfico artificial.
    Usa siempre la misma clave de firma de Android o el procedimiento oficial
    de rotación. Los APK de depuración tienen una firma distinta y no pueden
    convertirse en instalaciones estables conservando sus datos.
-3. En una revisión validada de `feature/genesis-2.0`, crea una etiqueta
-   nueva `vMAJOR.MINOR.PATCH`. Ejecuta **GENESIS EVOLUTION stable release**
-   en esa misma revisión de la rama. Indica el tag existente, un número
-   de compilación estrictamente creciente y los componentes que deseas
-   publicar. Por ejemplo `node`, `central production` o `all`.
+3. En una revisión validada de `feature/genesis-2.0`, crea y sube una etiqueta
+   nueva `vMAJOR.MINOR.PATCH`. Esto inicia **GENESIS EVOLUTION stable release**
+   sin depender de que el workflow esté en `main`. El número de compilación
+   es `MAJOR × 1000000 + MINOR × 1000 + PATCH`. Para publicar únicamente ciertos
+   componentes, usa un tag anotado cuyo asunto sea, por ejemplo,
+   `components: node` o `components: central production`. Una vez habilitado
+   GitHub para despacho manual del workflow, también se puede elegir un tag
+   existente, el número de compilación y los componentes desde Actions.
 4. Actions prueba el backend, compila los APK seleccionados, verifica sus
    firmas, empaqueta el código Linux, firma el manifiesto con SHA-256/RSA
    y publica GitHub Release. La firma incluye el commit, componente, plataforma,
