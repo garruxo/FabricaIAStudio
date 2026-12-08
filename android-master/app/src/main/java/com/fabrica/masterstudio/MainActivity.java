@@ -1110,6 +1110,8 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = null;
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
+                if (!autoLinked && !base.startsWith("https://"))
+                    throw new Exception("La conexión antigua por HTTP está deshabilitada. Vincula MASTER mediante AutoLink HTTPS.");
                 conn = autoLinked ? LanLink.open(endpoint, "/master" + path)
                     : (HttpURLConnection)new URL(base + path).openConnection();
                 conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : 20000);
