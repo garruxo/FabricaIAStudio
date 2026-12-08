@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
                     lastStatus = data;
                     connection.setText("● ONLINE");
                     connection.setTextColor(GREEN);
-                    if (polling && "Nodos".equals(currentPage)) {
+                    if (polling && ("Nodos".equals(currentPage) || "Inicio".equals(currentPage))) {
                         request("GET", "/api/network", null, network -> {
                             lastNetwork = network;
                             if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
@@ -353,61 +353,148 @@ public class MainActivity extends Activity {
         content.addView(panel);
     }
 
-    private void renderHome() {
-        LinearLayout hero = card();
-        TextView label = text("CENTRALITA", 10, MUTED, true);
-        hero.addView(label);
-        hero.addView(text("Centro de dirección", 21, TEXT, true));
-        hero.addView(text("Envía instrucciones al PC. La producción y los modelos se ejecutan en los equipos de la red.", 13, MUTED, false));
-        LinearLayout stats = new LinearLayout(this);
-        stats.setOrientation(LinearLayout.HORIZONTAL);
-        stats.addView(statBox("SERVIDOR", value(lastStatus, "centralita", "—")), new LinearLayout.LayoutParams(0, -2, 1));
-        stats.addView(statBox("RED / COLA", value(lastStatus, "redis", "—")), new LinearLayout.LayoutParams(0, -2, 1));
-        stats.addView(statBox("NODOS", value(lastStatus, "nodos_conectados", "0")), new LinearLayout.LayoutParams(0, -2, 1));
-        hero.addView(stats);
-        content.addView(hero);
-        renderStudioLauncher();
+    // HOME: node-first workspace. Tapping a node expands its work inside the same card.
+    private String expandedHomeNode = null;
+    private JSONArray homeTasks = new JSONArray();
+    private boolean homeTasksLoading = false;
 
-        LinearLayout order = card();
-        order.addView(text("Nueva orden", 18, TEXT, true));
-        order.addView(text("Describe qué quieres producir. MASTER enviará el trabajo al flujo de fábrica disponible.", 13, MUTED, false));
-        EditText topic = new EditText(this);
-        topic.setHint("Ej. Crear un vídeo sobre la historia de GTA VI");
-        topic.setTextColor(TEXT); topic.setHintTextColor(MUTED);
-        topic.setTextSize(14); topic.setMinLines(2); topic.setGravity(Gravity.TOP);
-        topic.setPadding(dp(12), dp(12), dp(12), dp(12));
-        topic.setBackground(round(PANEL2, 12));
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
-        ep.topMargin = dp(13); ep.bottomMargin = dp(12);
-        order.addView(topic, ep);
-        order.addView(text("Motor de IA local · Ollama",13,GREEN,true));
-        Button send = actionButton("ENVIAR A PRODUCCIÓN");
-        send.setOnClickListener(v -> {
-            String value = topic.getText().toString().trim();
-            if (value.length() < 3) { message("Escribe una orden de al menos 3 caracteres."); return; }
-            send.setEnabled(false); send.setText("ENVIANDO…");
-            JSONObject orderBody = new JSONObject();
-            try { orderBody.put("tema", value); orderBody.put("ai_provider", "local");
-                  orderBody.put("ai_model", ""); }
-            catch (Exception ignored) {}
-            request("POST", "/crear-short-distribuido", orderBody.toString(), result -> {
-                send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN");
-                message("Orden recibida por la centralita. ID: " + result.optString("workflow_id", result.optString("job_id", "creado")));
-                topic.setText(""); currentPage = "Producción"; renderPage(); refreshNetwork(); loadQueueState();
-            }, error -> { send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN"); message(error); });
+    private void loadHomeData() {
+        request("GET", "/api/network", null, data -> {
+            lastNetwork = data;
+            if ("Inicio".equals(currentPage)) renderPage();
+        }, error -> {
+            if ("Inicio".equals(currentPage)) message("No se pudieron cargar los nodos: " + error);
         });
-        order.addView(send);
-        content.addView(order);
+        if (!homeTasksLoading) {
+            homeTasksLoading = true;
+            request("GET", "/api/cluster/work/tasks?limit=100", null, data -> {
+                homeTasksLoading = false;
+                homeTasks = data.optJSONArray("tasks");
+                if (homeTasks == null) homeTasks = new JSONArray();
+                if ("Inicio".equals(currentPage)) renderPage();
+            }, error -> { homeTasksLoading = false; });
+        }
+    }
 
-        LinearLayout quick = card();
-        quick.addView(text("Acceso rápido", 17, TEXT, true));
-        Button nodes = secondaryButton("Ver nodos conectados");
-        nodes.setOnClickListener(v -> { currentPage = "Nodos"; renderPage(); refreshNetwork(); });
-        quick.addView(nodes);
-        Button refresh = secondaryButton("Actualizar estado");
-        refresh.setOnClickListener(v -> refreshAll());
-        quick.addView(refresh);
-        content.addView(quick);
+    private String firstField(JSONObject object, String... names) {
+        if (object == null) return "";
+        for (String name : names) {
+            String value = object.optString(name, "").trim();
+            if (!value.isEmpty() && !"null".equals(value)) return value;
+        }
+        return "";
+    }
+
+    private void showNodeText(LinearLayout card, String title, String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        card.addView(text(title, 12, GREEN, true));
+        TextView body = text(value.length() > 9000 ? value.substring(0, 9000) + "…" : value, 13, TEXT, false);
+        body.setTextIsSelectable(true);
+        card.addView(body);
+    }
+
+    private void showNodeMedia(LinearLayout card, JSONObject data) {
+        if (data == null) return;
+        String imageUrl = firstField(data, "image_url", "image", "thumbnail_url", "preview_url");
+        String videoUrl = firstField(data, "video_url", "video", "render_url");
+        String script = firstField(data, "script", "guion", "screenplay", "text", "content");
+        String marketing = firstField(data, "marketing", "marketing_copy", "caption", "description", "hashtags");
+        showNodeText(card, "GUION / TEXTO", script);
+        showNodeText(card, "MARKETING", marketing);
+        if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
+            card.addView(text("IMAGEN", 12, GREEN, true));
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            image.setAdjustViewBounds(true);
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            card.addView(image, new LinearLayout.LayoutParams(-1, dp(220)));
+            final String imageSource = imageUrl;
+            io.execute(() -> {
+                try {
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(imageSource).openConnection();
+                    conn.setConnectTimeout(7000);
+                    conn.setReadTimeout(12000);
+                    conn.setInstanceFollowRedirects(false);
+                    if (conn.getResponseCode() != 200) { conn.disconnect(); return; }
+                    String type = conn.getContentType();
+                    if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) { conn.disconnect(); return; }
+                    android.graphics.Bitmap bitmap;
+                    try (InputStream stream = conn.getInputStream()) {
+                        bitmap = android.graphics.BitmapFactory.decodeStream(stream);
+                    } finally { conn.disconnect(); }
+                    if (bitmap != null) runOnUiThread(() -> image.setImageBitmap(bitmap));
+                } catch (Exception ignored) { }
+            });
+        }
+        if (videoUrl.startsWith("https://") || videoUrl.startsWith("http://")) {
+            card.addView(text("VÍDEO", 12, GREEN, true));
+            android.widget.VideoView video = new android.widget.VideoView(this);
+            video.setVideoURI(android.net.Uri.parse(videoUrl));
+            android.widget.MediaController controls = new android.widget.MediaController(this);
+            controls.setAnchorView(video);
+            video.setMediaController(controls);
+            card.addView(video, new LinearLayout.LayoutParams(-1, dp(210)));
+            Button play = secondaryButton("Reproducir vídeo");
+            play.setOnClickListener(v -> video.start());
+            card.addView(play);
+        }
+    }
+
+    private void renderHome() {
+        nav.setVisibility(View.GONE);
+        JSONArray nodes = lastNetwork.optJSONArray("nodes");
+        if (nodes == null || nodes.length() == 0) {
+            LinearLayout empty = card();
+            empty.addView(text("NODOS", 22, TEXT, true));
+            empty.addView(text("Todavía no hay nodos conectados o no se ha actualizado la red.", 13, MUTED, false));
+            Button reload = actionButton("Actualizar nodos");
+            reload.setOnClickListener(v -> loadHomeData());
+            empty.addView(reload);
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.optJSONObject(i);
+            if (node == null) continue;
+            String id = node.optString("id", "node-" + i);
+            boolean expanded = id.equals(expandedHomeNode);
+            LinearLayout nodeCard = card();
+            String name = node.optString("name", "Nodo");
+            TextView heading = text((expanded ? "▾  " : "▸  ") + name, 19, TEXT, true);
+            nodeCard.addView(heading);
+            nodeCard.addView(text(node.optString("status", "desconocido").toUpperCase(java.util.Locale.ROOT)
+                + " · " + node.optString("role", "worker"), 12, MUTED, true));
+            heading.setOnClickListener(v -> {
+                expandedHomeNode = expanded ? null : id;
+                renderPage();
+            });
+            if (expanded) {
+                showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
+                JSONObject metadata = node.optJSONObject("metadata");
+                showNodeMedia(nodeCard, metadata);
+                int shown = 0;
+                for (int t = 0; t < homeTasks.length(); t++) {
+                    JSONObject task = homeTasks.optJSONObject(t);
+                    if (task == null) continue;
+                    String owner = firstField(task, "assigned_node", "node_id", "worker_id");
+                    if (!id.equals(owner)) continue;
+                    shown++;
+                    nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
+                        + " · " + task.optString("status", ""), 12, GREEN, true));
+                    JSONObject result = task.optJSONObject("result");
+                    JSONObject payload = task.optJSONObject("payload");
+                    showNodeMedia(nodeCard, result);
+                    if (result == null) showNodeMedia(nodeCard, payload);
+                    if (shown >= 12) break;
+                }
+                if (shown == 0) nodeCard.addView(text("No hay resultados de tareas asociados a este nodo.", 12, MUTED, false));
+                Button close = secondaryButton("Cerrar información");
+                close.setOnClickListener(v -> { expandedHomeNode = null; renderPage(); });
+                nodeCard.addView(close);
+            } else {
+                nodeCard.setOnClickListener(v -> { expandedHomeNode = id; renderPage(); });
+            }
+            content.addView(nodeCard);
+        }
     }
 
     private LinearLayout statBox(String title, String value) {
@@ -1247,6 +1334,7 @@ public class MainActivity extends Activity {
         request("GET", "/api/estado", null, data -> {
             lastStatus = data; connection.setText("● ONLINE"); connection.setTextColor(GREEN);
             renderPage();
+            if ("Inicio".equals(currentPage)) loadHomeData();
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
             if (currentPage.equals("Inicio")) renderPage();
@@ -1257,7 +1345,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNetwork() {
-        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción")) renderPage(); },
+        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción") || currentPage.equals("Inicio")) renderPage(); },
             error -> message("No se pudo cargar la red: " + error));
     }
 
