@@ -361,6 +361,7 @@ public class MainActivity extends Activity {
     // HOME: node-first workspace. Tapping a node expands its work inside the same card.
     private String expandedHomeNode = null;
     private JSONArray homeTasks = new JSONArray();
+    private JSONArray homeReviews = new JSONArray();
     private boolean homeTasksLoading = false;
 
     private void loadHomeData() {
@@ -378,6 +379,11 @@ public class MainActivity extends Activity {
                 if (homeTasks == null) homeTasks = new JSONArray();
                 if ("Inicio".equals(currentPage)) renderPage();
             }, error -> { homeTasksLoading = false; });
+            request("GET", "/api/cluster/work/reviews", null, data -> {
+                homeReviews = data.optJSONArray("reviews");
+                if (homeReviews == null) homeReviews = new JSONArray();
+                if ("Inicio".equals(currentPage)) renderPage();
+            }, error -> {});
         }
     }
 
@@ -444,6 +450,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String reviewDecision(String taskId) {
+        for (int i = 0; i < homeReviews.length(); i++) {
+            JSONObject review = homeReviews.optJSONObject(i);
+            if (review != null && taskId.equals(review.optString("task_id"))) return review.optString("decision");
+        }
+        return "";
+    }
+
+    private void submitHomeReview(String taskId, String decision, String feedback) {
+        JSONObject body = new JSONObject();
+        try { body.put("decision", decision); body.put("feedback", feedback); }
+        catch (Exception ignored) { return; }
+        request("POST", "/api/cluster/work/tasks/" + taskId + "/review", body.toString(),
+            result -> { message("Decisión guardada."); loadHomeData(); },
+            error -> message("No se pudo guardar la decisión: " + error));
+    }
+
+    private void promptHomeReview(String taskId, String decision) {
+        EditText reason = new EditText(this);
+        reason.setHint("Indica el error y cómo corregirlo");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("revise".equals(decision) ? "Solicitar revisión" : "Rechazar resultado")
+            .setView(reason)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar", (dialog, which) -> {
+                String feedback = reason.getText().toString().trim();
+                if (feedback.isEmpty()) { message("Debes indicar el motivo para que el nodo pueda aprender."); return; }
+                submitHomeReview(taskId, decision, feedback);
+            }).show();
+    }
+
     private void renderHome() {
         nav.setVisibility(View.GONE);
         JSONArray nodes = lastNetwork.optJSONArray("nodes");
@@ -475,6 +512,8 @@ public class MainActivity extends Activity {
             if (expanded) {
                 showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
                 JSONObject metadata = node.optJSONObject("metadata");
+                JSONArray departments = node.optJSONArray("departments");
+                if (departments != null) showNodeText(nodeCard, "DEPARTAMENTOS ASIGNADOS", departments.toString());
                 showNodeMedia(nodeCard, metadata);
                 int shown = 0;
                 for (int t = 0; t < homeTasks.length(); t++) {
@@ -489,6 +528,24 @@ public class MainActivity extends Activity {
                     JSONObject payload = task.optJSONObject("payload");
                     showNodeMedia(nodeCard, result);
                     if (result == null) showNodeMedia(nodeCard, payload);
+                    if ("completed".equals(task.optString("status"))) {
+                        String taskId = task.optString("id");
+                        String decision = reviewDecision(taskId);
+                        if (!decision.isEmpty()) {
+                            nodeCard.addView(text("DECISIÓN MASTER: " + decision.toUpperCase(java.util.Locale.ROOT), 12, GREEN, true));
+                        } else if (!taskId.isEmpty()) {
+                            nodeCard.addView(text("RESULTADO PENDIENTE DE TU APROBACIÓN", 12, GREEN, true));
+                            Button approve = actionButton("APROBAR");
+                            approve.setOnClickListener(v -> submitHomeReview(taskId, "approved", ""));
+                            nodeCard.addView(approve);
+                            Button revise = secondaryButton("SOLICITAR REVISIÓN");
+                            revise.setOnClickListener(v -> promptHomeReview(taskId, "revise"));
+                            nodeCard.addView(revise);
+                            Button reject = secondaryButton("RECHAZAR");
+                            reject.setOnClickListener(v -> promptHomeReview(taskId, "rejected"));
+                            nodeCard.addView(reject);
+                        }
+                    }
                     if (shown >= 12) break;
                 }
                 if (shown == 0) nodeCard.addView(text("No hay resultados de tareas asociados a este nodo.", 12, MUTED, false));
