@@ -762,3 +762,92 @@ def node_review_memory(node_id: str):
             feedback TEXT NOT NULL, created_at REAL NOT NULL)""")
         rows = db.execute("SELECT task_id,decision,feedback,created_at FROM node_review_memory WHERE node_id=? ORDER BY created_at DESC LIMIT 50", (node_id,)).fetchall()
     return {"node_id": node_id, "lessons": [dict(row) for row in rows]}
+
+
+# Consejo previo al render: registra evaluaciones, sin conceder privilegios ni iniciar render.
+class PreRenderPolicy(BaseModel):
+    reviewer: str = "local"
+    external_provider: str | None = None
+
+class CouncilVote(BaseModel):
+    node_id: str
+    verdict: str
+    reasoning: str = Field(min_length=8, max_length=4000)
+
+class RewardProposal(BaseModel):
+    node_id: str
+    requested_capability: str = Field(min_length=3, max_length=160)
+    justification: str = Field(min_length=8, max_length=2000)
+
+def _ensure_council_tables(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS prerender_reviews (
+        task_id TEXT PRIMARY KEY, reviewer TEXT NOT NULL, provider TEXT,
+        status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS council_votes (
+        task_id TEXT NOT NULL, node_id TEXT NOT NULL, verdict TEXT NOT NULL,
+        reasoning TEXT NOT NULL, created_at REAL NOT NULL,
+        PRIMARY KEY(task_id,node_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS reward_proposals (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, node_id TEXT NOT NULL,
+        requested_capability TEXT NOT NULL, justification TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL)""")
+
+@router.post("/work/tasks/{task_id}/prerender", dependencies=[Depends(auth_master)])
+def configure_prerender_review(task_id: str, body: PreRenderPolicy):
+    if body.reviewer not in {"local", "external", "both", "none"}:
+        raise HTTPException(422, "Revisor no válido.")
+    if body.reviewer in {"external", "both"} and not body.external_provider:
+        raise HTTPException(422, "Selecciona un proveedor externo.")
+    with connect() as db:
+        _ensure_council_tables(db)
+        task = db.execute("SELECT id FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(404, "Tarea inexistente.")
+        db.execute("""INSERT INTO prerender_reviews(task_id,reviewer,provider,status,created_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET reviewer=excluded.reviewer,
+            provider=excluded.provider,status='pending'""",
+            (task_id, body.reviewer, body.external_provider, "pending", time.time()))
+        db.commit()
+    return {"task_id": task_id, "status": "pending", "render_authorized": False}
+
+@router.post("/work/tasks/{task_id}/council/votes", dependencies=[Depends(auth_master)])
+def record_council_vote(task_id: str, body: CouncilVote):
+    if body.verdict not in {"pass", "revise", "reject"}:
+        raise HTTPException(422, "Dictamen no válido.")
+    with connect() as db:
+        _ensure_council_tables(db)
+        if not db.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
+            raise HTTPException(404, "Tarea inexistente.")
+        if not db.execute("SELECT 1 FROM nodes WHERE id=?", (body.node_id,)).fetchone():
+            raise HTTPException(404, "Nodo inexistente.")
+        db.execute("""INSERT INTO council_votes(task_id,node_id,verdict,reasoning,created_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(task_id,node_id) DO UPDATE SET
+            verdict=excluded.verdict,reasoning=excluded.reasoning,created_at=excluded.created_at""",
+            (task_id,body.node_id,body.verdict,body.reasoning,time.time()))
+        db.commit()
+    return {"recorded": True, "render_authorized": False}
+
+@router.get("/work/tasks/{task_id}/council", dependencies=[Depends(auth_master)])
+def council_report(task_id: str):
+    with connect() as db:
+        _ensure_council_tables(db)
+        policy = db.execute("SELECT * FROM prerender_reviews WHERE task_id=?", (task_id,)).fetchone()
+        votes = db.execute("SELECT * FROM council_votes WHERE task_id=? ORDER BY created_at", (task_id,)).fetchall()
+    return {"review": dict(policy) if policy else None, "votes": [dict(v) for v in votes],
+            "render_authorized": False, "master_decision_required": True}
+
+@router.post("/work/tasks/{task_id}/rewards", dependencies=[Depends(auth_master)])
+def propose_node_reward(task_id: str, body: RewardProposal):
+    with connect() as db:
+        _ensure_council_tables(db)
+        approved = db.execute("SELECT 1 FROM master_task_reviews WHERE task_id=? AND decision='approved'", (task_id,)).fetchone()
+        if not approved:
+            raise HTTPException(409, "La tarea debe estar aprobada por MASTER.")
+        reward_id = str(uuid.uuid4())
+        db.execute("""INSERT INTO reward_proposals
+            (id,task_id,node_id,requested_capability,justification,status,created_at)
+            VALUES(?,?,?,?,?,'pending',?)""",
+            (reward_id,task_id,body.node_id,body.requested_capability,body.justification,time.time()))
+        db.commit()
+    return {"proposal_id": reward_id, "status": "pending_master_approval",
+            "capability_granted": False}
