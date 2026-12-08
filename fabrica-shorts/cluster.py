@@ -701,3 +701,64 @@ def list_department_tasks(limit: int = 50):
     return {"tasks": [{**dict(row), "payload": json.loads(row["payload"]),
                        "result": json.loads(row["result"]) if row["result"] else None}
                       for row in rows]}
+
+
+# Revisión humana de resultados. La decisión no borra el resultado original.
+class MasterReview(BaseModel):
+    decision: str
+    feedback: str = Field(default="", max_length=4000)
+
+
+@router.post("/work/tasks/{task_id}/review", dependencies=[Depends(auth_master)])
+def review_completed_work(task_id: str, body: MasterReview):
+    if body.decision not in {"approved", "revise", "rejected"}:
+        raise HTTPException(422, "Decisión no válida.")
+    if body.decision != "approved" and not body.feedback.strip():
+        raise HTTPException(422, "Indica el motivo de revisión o rechazo.")
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS master_task_reviews (
+            task_id TEXT PRIMARY KEY, node_id TEXT, decision TEXT NOT NULL,
+            feedback TEXT NOT NULL, updated_at REAL NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS node_review_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, node_id TEXT NOT NULL,
+            task_id TEXT NOT NULL, decision TEXT NOT NULL,
+            feedback TEXT NOT NULL, created_at REAL NOT NULL)""")
+        task = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise HTTPException(404, "Tarea inexistente.")
+        if task["status"] != "completed":
+            raise HTTPException(409, "Solo pueden revisarse tareas terminadas.")
+        node_id = task["assigned_node"] if "assigned_node" in task.keys() else None
+        previous = db.execute("SELECT decision FROM master_task_reviews WHERE task_id=?", (task_id,)).fetchone()
+        if previous is not None:
+            raise HTTPException(409, "Esta tarea ya tiene una decisión. No se sobrescribe.")
+        now = time.time()
+        db.execute("INSERT INTO master_task_reviews VALUES(?,?,?,?,?)",
+                   (task_id, node_id, body.decision, body.feedback.strip(), now))
+        if body.decision != "approved" and node_id:
+            db.execute("INSERT INTO node_review_memory(node_id,task_id,decision,feedback,created_at) VALUES(?,?,?,?,?)",
+                       (node_id, task_id, body.decision, body.feedback.strip(), now))
+        db.commit()
+    return {"ok": True, "task_id": task_id, "decision": body.decision,
+            "feedback_saved": bool(node_id and body.decision != "approved")}
+
+
+@router.get("/work/reviews", dependencies=[Depends(auth_master)])
+def list_master_reviews():
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS master_task_reviews (
+            task_id TEXT PRIMARY KEY, node_id TEXT, decision TEXT NOT NULL,
+            feedback TEXT NOT NULL, updated_at REAL NOT NULL)""")
+        rows = db.execute("SELECT * FROM master_task_reviews ORDER BY updated_at DESC LIMIT 200").fetchall()
+    return {"reviews": [dict(row) for row in rows]}
+
+
+@router.get("/nodes/{node_id}/review-memory", dependencies=[Depends(auth_master)])
+def node_review_memory(node_id: str):
+    with connect() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS node_review_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, node_id TEXT NOT NULL,
+            task_id TEXT NOT NULL, decision TEXT NOT NULL,
+            feedback TEXT NOT NULL, created_at REAL NOT NULL)""")
+        rows = db.execute("SELECT task_id,decision,feedback,created_at FROM node_review_memory WHERE node_id=? ORDER BY created_at DESC LIMIT 50", (node_id,)).fetchall()
+    return {"node_id": node_id, "lessons": [dict(row) for row in rows]}
