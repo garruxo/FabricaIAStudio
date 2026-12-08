@@ -5,6 +5,7 @@ import pytest
 import cluster
 import maestro
 from test_neural_core import CORE, PIN, auth, portal  # noqa: F401
+from test_sentinel import perimeter  # noqa: F401
 
 
 def finished(portal, kind="script"):
@@ -82,3 +83,40 @@ def test_reward_requires_approved_owner_and_does_not_change_permissions(portal):
     assert cluster.propose_node_reward(task, proposal)["capability_granted"] is False
     with pytest.raises(cluster.HTTPException):
         cluster.propose_node_reward(task, proposal)
+
+
+def test_council_counts_only_executed_reviews_from_authorized_nodes(perimeter):
+    from node_agent import execute
+    from test_sentinel import AGENT, agent, claim
+
+    operator = auth(maestro.MASTER_API_TOKEN)
+    _, task = finished(perimeter)
+    # The worker requires structured script output to issue a positive review.
+    with cluster.connect() as db:
+        db.execute("UPDATE tasks SET result=? WHERE id=?", (json.dumps({"output": json.dumps({
+            "titulo": "Prueba", "locucion": "Narración original", "busqueda_video": "bosque",
+        })}), task))
+    team = [agent("Revisor " + str(number), ["review"], ["script"]) for number in range(2)]
+    outsider, outsider_auth = agent("Otro departamento", ["review"], ["audio"])
+    base = "/master/api/cluster/work/tasks/" + task
+    master = master_session(perimeter)
+    assert perimeter.post(base + "/prerender", headers=master, json={"reviewer":"none"}).status_code == 200
+    assert perimeter.post(base + "/council", headers=outsider_auth).status_code == 403
+    response = perimeter.post(base + "/council", headers=master)
+    assert response.status_code == 202, response.text
+    assigned = response.json()["assignments"]
+    assert len(assigned) == 2
+    assert perimeter.post(base + "/council", headers=master).json()["assignments"] == assigned
+    assert claim(perimeter, outsider, outsider_auth).json()["task"] is None
+    for index, (node, credential) in enumerate(team):
+        work = claim(perimeter, node, credential).json()["task"]
+        assert work["task_id"] in assigned
+        checks = execute(work)
+        result = perimeter.post(f"{AGENT}/tasks/{work['task_id']}/complete",
+                                headers=credential, json={"result":checks})
+        assert result.status_code == 200
+        report = perimeter.get(base + "/council", headers=master).json()
+        assert len(report["votes"]) == index + 1
+        assert report["recommendation"] == (None if index == 0 else "pass")
+        assert not report["render_authorized"]
+    assert perimeter.post(base + "/council/votes", headers=operator, json={}).status_code == 404

@@ -428,6 +428,8 @@ def claim_for(node_id: str, *, android=False):
                 continue
             kind = candidate["kind"]
             task_payload = json.loads(candidate["payload"])
+            if task_payload.get("council_source") and not sentinel.enabled():
+                continue
             targeted = task_payload.get("target_node_id") == node_id
             if android:
                 if kind not in caps or ANDROID_DEPARTMENTS[kind] not in assigned or (task_payload.get("target_node_id") and not targeted):
@@ -503,7 +505,8 @@ def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(al
                 if task["kind"] == "review" and isinstance(body.result.get("review"), dict):
                     review = body.result["review"]
                     value = json.dumps({key: v for key, v in review.items()
-                                        if key in {"length", "has_content", "contains_placeholder"}
+                                        if key in {"length", "has_content", "contains_placeholder",
+                                                   "script_fields_valid", "narration_words", "order_length"}
                                         and type(v) in {int, bool}})
                 if task["kind"] == "metadata":
                     value = json.dumps({"node_id": x_node_id})
@@ -833,11 +836,6 @@ class PreRenderPolicy(BaseModel):
     reviewer: str = "local"
     external_provider: str | None = None
 
-class CouncilVote(BaseModel):
-    node_id: str
-    verdict: str
-    reasoning: str = Field(min_length=8, max_length=4000)
-
 class RewardProposal(BaseModel):
     node_id: str
     requested_capability: str = Field(min_length=3, max_length=160)
@@ -851,6 +849,9 @@ def _ensure_council_tables(db):
         task_id TEXT NOT NULL, node_id TEXT NOT NULL, verdict TEXT NOT NULL,
         reasoning TEXT NOT NULL, created_at REAL NOT NULL,
         PRIMARY KEY(task_id,node_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS council_assignments (
+        source_task TEXT NOT NULL, reviewer TEXT NOT NULL, review_task TEXT UNIQUE NOT NULL,
+        PRIMARY KEY(source_task,reviewer))""")
     db.execute("""CREATE TABLE IF NOT EXISTS reward_proposals (
         id TEXT PRIMARY KEY, task_id TEXT NOT NULL, node_id TEXT NOT NULL,
         requested_capability TEXT NOT NULL, justification TEXT NOT NULL,
@@ -874,31 +875,77 @@ def configure_prerender_review(task_id: str, body: PreRenderPolicy):
         db.commit()
     return {"task_id": task_id, "status": "pending", "render_authorized": False}
 
-@router.post("/work/tasks/{task_id}/council/votes", dependencies=[Depends(auth_master)])
-def record_council_vote(task_id: str, body: CouncilVote):
-    if body.verdict not in {"pass", "revise", "reject"}:
-        raise HTTPException(422, "Dictamen no válido.")
+@router.post("/work/tasks/{task_id}/council", status_code=202, dependencies=[Depends(auth_master)])
+def assign_council(task_id: str):
+    if not sentinel.enabled():
+        raise HTTPException(409, "El consejo requiere identidades de nodo verificadas por SENTINEL.")
     with connect() as db:
-        _ensure_council_tables(db)
-        if not db.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
-            raise HTTPException(404, "Tarea inexistente.")
-        if not db.execute("SELECT 1 FROM nodes WHERE id=?", (body.node_id,)).fetchone():
-            raise HTTPException(404, "Nodo inexistente.")
-        db.execute("""INSERT INTO council_votes(task_id,node_id,verdict,reasoning,created_at)
-            VALUES(?,?,?,?,?) ON CONFLICT(task_id,node_id) DO UPDATE SET
-            verdict=excluded.verdict,reasoning=excluded.reasoning,created_at=excluded.created_at""",
-            (task_id,body.node_id,body.verdict,body.reasoning,time.time()))
-        db.commit()
-    return {"recorded": True, "render_authorized": False}
+        db.execute("BEGIN IMMEDIATE")
+        source = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not source or source["kind"] not in {"script", "text"} or source["status"] != "completed":
+            raise HTTPException(409, "Selecciona un resultado de texto completo del departamento de guion.")
+        policy = db.execute("SELECT reviewer FROM prerender_reviews WHERE task_id=?", (task_id,)).fetchone()
+        if not policy or policy["reviewer"] not in {"none", "local"}:
+            raise HTTPException(409, "Configura revisión interna o local para este resultado.")
+        output = json.loads(source["result"] or "{}").get("output")
+        if not isinstance(output, str) or not output.strip() or len(output) > 16000:
+            raise HTTPException(422, "Este resultado no contiene texto evaluable.")
+        now = time.time()
+        payload = json.loads(source["payload"])
+        original = str(payload.get("instructions") or payload.get("text") or "")[:4000]
+        if policy["reviewer"] == "local":
+            raise HTTPException(409, "El adaptador del consejo con IA local aún no está disponible.")
+        candidates = db.execute("""SELECT id,capabilities FROM nodes WHERE
+                                id NOT LIKE 'android-%' AND status!='offline' AND last_seen>?
+                                AND id!=? AND NOT EXISTS (SELECT 1 FROM evolution_holds WHERE device IN (nodes.id,'*'))
+                                ORDER BY active_tasks,id""", (now - 90, source["assigned_node"] or "")).fetchall()
+        assignments = []
+        for candidate in candidates:
+            node_id = candidate["id"]
+            body = {"text":output, "original_order":original, "source_kind":source["kind"],
+                    "target_node_id":node_id, "council_source":task_id, "_priority":2}
+            if "review" not in json.loads(candidate["capabilities"]) or not sentinel.eligible(
+                    db, node_id, {"kind":"review", "payload":json.dumps(body)}):
+                continue
+            existing = db.execute("SELECT review_task FROM council_assignments WHERE source_task=? AND reviewer=?",
+                                  (task_id, node_id)).fetchone()
+            if existing:
+                assignments.append(existing["review_task"])
+                continue
+            review_id = str(uuid.uuid4())
+            db.execute("INSERT INTO council_assignments VALUES(?,?,?)", (task_id, node_id, review_id))
+            db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                          VALUES(?,'review',?,'queued',?,?)""", (review_id, json.dumps(body), now, now))
+            assignments.append(review_id)
+        if not assignments:
+            raise HTTPException(409, "No hay revisores elegibles conectados.")
+        return {"assignments": assignments, "render_authorized": False}
+
 
 @router.get("/work/tasks/{task_id}/council", dependencies=[Depends(auth_master)])
 def council_report(task_id: str):
     with connect() as db:
-        _ensure_council_tables(db)
         policy = db.execute("SELECT * FROM prerender_reviews WHERE task_id=?", (task_id,)).fetchone()
-        votes = db.execute("SELECT * FROM council_votes WHERE task_id=? ORDER BY created_at", (task_id,)).fetchall()
-    return {"review": dict(policy) if policy else None, "votes": [dict(v) for v in votes],
+        rows = db.execute("""SELECT a.reviewer AS node_id,t.status,t.result FROM council_assignments a
+                          JOIN tasks t ON t.id=a.review_task WHERE a.source_task=?
+                          ORDER BY a.reviewer""", (task_id,)).fetchall()
+    votes = []
+    for row in rows:
+        if row["status"] != "completed":
+            continue
+        result = json.loads(row["result"] or "{}")
+        checks = json.loads(result.get("output") or "{}")
+        if not isinstance(checks.get("has_content"), bool) or not isinstance(checks.get("contains_placeholder"), bool):
+            continue
+        verdict = "pass" if (checks["has_content"] and not checks["contains_placeholder"]
+                             and checks.get("script_fields_valid", True)) else "revise"
+        votes.append({"node_id":row["node_id"], "verdict":verdict, "evidence":checks})
+    verdicts = {vote["verdict"] for vote in votes}
+    recommendation = next(iter(verdicts)) if len(votes) >= 2 and len(votes) == len(rows) and len(verdicts) == 1 else None
+    return {"review": dict(policy) if policy else None, "votes": votes, "assigned":len(rows),
+            "disagreement":len(verdicts)>1, "recommendation":recommendation,
             "render_authorized": False, "master_decision_required": True}
+
 
 @router.post("/work/tasks/{task_id}/rewards", dependencies=[Depends(auth_master)])
 def propose_node_reward(task_id: str, body: RewardProposal):

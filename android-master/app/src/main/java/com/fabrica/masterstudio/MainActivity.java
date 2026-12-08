@@ -539,6 +539,30 @@ public class MainActivity extends Activity {
         if (view == player) player.start();
     }
 
+    private void openTaskCouncil(String taskId) {
+        if (!taskId.matches("[0-9a-f-]{36}")) return;
+        String task = "/api/cluster/work/tasks/" + taskId;
+        request("GET", task + "/council", null, data -> {
+            StringBuilder details = new StringBuilder("Evaluaciones recibidas: ");
+            JSONArray votes = data.optJSONArray("votes");
+            details.append(votes == null ? 0 : votes.length()).append(" / ").append(data.optInt("assigned"));
+            if (votes != null) for (int i = 0; i < votes.length(); i++) {
+                JSONObject vote = votes.optJSONObject(i);
+                if (vote != null) details.append("\n\n").append(vote.optString("node_id")).append(" · ")
+                    .append(vote.optString("verdict")).append("\n").append(vote.optString("evidence"));
+            }
+            if (!data.isNull("recommendation")) details.append("\n\nRecomendación: ").append(data.optString("recommendation"));
+            if (data.optBoolean("disagreement")) details.append("\n\nLos revisores discrepan.");
+            new AlertDialog.Builder(this).setTitle("SYNAPSE COUNCIL")
+                .setMessage(details.toString())
+                .setNegativeButton("Cerrar", null)
+                .setPositiveButton("Solicitar revisión interna", (d, w) ->
+                    request("POST", task + "/prerender", "{\"reviewer\":\"none\"}", policy ->
+                        request("POST", task + "/council", "{}", queued -> openTaskCouncil(taskId), this::message),
+                        this::message)).show();
+        }, this::message);
+    }
+
     private void submitHomeReview(String taskId, String decision, String feedback) {
         JSONObject body = new JSONObject();
         try { body.put("decision", decision); body.put("feedback", feedback); }
@@ -620,6 +644,11 @@ public class MainActivity extends Activity {
                     showNodeText(nodeCard, "OBSERVACIONES", task.optString("master_feedback", ""));
                     if ("completed".equals(task.optString("status"))) {
                         String taskId = task.optString("id");
+                        if (task.optString("kind").matches("script|text")) {
+                            Button council = secondaryButton("Consejo de revisión");
+                            council.setOnClickListener(v -> openTaskCouncil(taskId));
+                            nodeCard.addView(council);
+                        }
                         String decision = task.optString("master_decision", "");
                         if ("null".equals(decision)) decision = "";
                         if (!decision.isEmpty()) {
@@ -644,7 +673,7 @@ public class MainActivity extends Activity {
                 close.setOnClickListener(v -> { expandedHomeNode = null; renderPage(); });
                 nodeCard.addView(close);
             } else {
-                nodeCard.setOnClickListener(v -> { expandedHomeNode = id; renderPage(); });
+                nodeCard.setOnClickListener(v -> { expandedHomeNode = id; homeTasks = new JSONArray(); renderPage(); loadSelectedNodeTasks(); });
             }
             content.addView(nodeCard);
         }

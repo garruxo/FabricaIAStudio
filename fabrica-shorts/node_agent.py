@@ -426,6 +426,18 @@ def execute(task: dict) -> dict:
         text = str(payload.get("text", ""))
         checks = {"has_content": bool(text.strip()), "length": len(text),
                   "contains_placeholder": any(x in text.lower() for x in ("todo", "lorem ipsum", "[insert"))}
+        if payload.get("council_source"):
+            checks["order_length"] = len(str(payload.get("original_order", "")))
+            if payload.get("source_kind") == "script":
+                try:
+                    draft = json.loads(text)
+                except json.JSONDecodeError:
+                    draft = None
+                keys = ("titulo", "locucion", "busqueda_video")
+                checks["script_fields_valid"] = isinstance(draft, dict) and all(
+                    isinstance(draft.get(key), str) and draft[key].strip() for key in keys)
+                if checks["script_fields_valid"]:
+                    checks["narration_words"] = len(draft["locucion"].split())
         return {"review": checks, "processed_by": NAME}
     if kind == "metadata":
         return {"node": NAME, "role": ROLE, "platform": platform.platform(),
