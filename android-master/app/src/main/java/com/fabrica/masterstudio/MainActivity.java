@@ -361,7 +361,6 @@ public class MainActivity extends Activity {
     // HOME: node-first workspace. Tapping a node expands its work inside the same card.
     private String expandedHomeNode = null;
     private JSONArray homeTasks = new JSONArray();
-    private JSONArray homeReviews = new JSONArray();
     private boolean homeTasksLoading = false;
 
     private void loadHomeData() {
@@ -371,20 +370,26 @@ public class MainActivity extends Activity {
         }, error -> {
             if ("Inicio".equals(currentPage)) message("No se pudieron cargar los nodos: " + error);
         });
-        if (!homeTasksLoading) {
-            homeTasksLoading = true;
-            request("GET", "/api/cluster/work/tasks?limit=100", null, data -> {
-                homeTasksLoading = false;
-                homeTasks = data.optJSONArray("tasks");
-                if (homeTasks == null) homeTasks = new JSONArray();
-                if ("Inicio".equals(currentPage)) renderPage();
-            }, error -> { homeTasksLoading = false; });
-            request("GET", "/api/cluster/work/reviews", null, data -> {
-                homeReviews = data.optJSONArray("reviews");
-                if (homeReviews == null) homeReviews = new JSONArray();
-                if ("Inicio".equals(currentPage)) renderPage();
-            }, error -> {});
-        }
+        loadSelectedNodeTasks();
+    }
+
+    private void loadSelectedNodeTasks() {
+        String node = expandedHomeNode;
+        if (node == null || homeTasksLoading) return;
+        homeTasksLoading = true;
+        request("GET", "/api/cluster/work/tasks?limit=100&node_id=" + android.net.Uri.encode(node), null, data -> {
+            homeTasksLoading = false;
+            if (!node.equals(expandedHomeNode)) {
+                if ("Inicio".equals(currentPage)) loadSelectedNodeTasks();
+                return;
+            }
+            homeTasks = data.optJSONArray("tasks");
+            if (homeTasks == null) homeTasks = new JSONArray();
+            if ("Inicio".equals(currentPage)) renderPage();
+        }, error -> {
+            homeTasksLoading = false;
+            if (!node.equals(expandedHomeNode) && "Inicio".equals(currentPage)) loadSelectedNodeTasks();
+        });
     }
 
     private String firstField(JSONObject object, String... names) {
@@ -450,12 +455,88 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String reviewDecision(String taskId) {
-        for (int i = 0; i < homeReviews.length(); i++) {
-            JSONObject review = homeReviews.optJSONObject(i);
-            if (review != null && taskId.equals(review.optString("task_id"))) return review.optString("decision");
+    private void showStoredArtifact(LinearLayout panel, String taskId, JSONObject result) {
+        JSONObject artifact = result == null ? null : result.optJSONObject("artifact");
+        if (artifact == null || !taskId.matches("[0-9a-f-]{36}")) return;
+        String name = artifact.optString("filename");
+        String hash = artifact.optString("sha256");
+        long size = artifact.optLong("size", -1);
+        showNodeText(panel, "ARCHIVO", name);
+        String extension = name.toLowerCase(java.util.Locale.ROOT).replaceFirst("^.*\\.", "");
+        if (!extension.matches("png|jpg|jpeg|webp|wav|m4a|mp3|mp4|txt") || !hash.matches("[a-f0-9]{64}")
+                || size <= 0 || size > 512L * 1024 * 1024 || masterLink.endpoint() == null) return;
+        Button preview = secondaryButton("Previsualizar " + name);
+        preview.setOnClickListener(v -> {
+            preview.setEnabled(false);
+            Endpoint endpoint = masterLink.endpoint();
+            String credential = masterLink.token();
+            io.execute(() -> {
+                java.io.File file = null;
+                try {
+                    file = java.io.File.createTempFile("genesis-preview-", "." + extension, getCacheDir());
+                    java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                    HttpURLConnection connection = LanLink.open(endpoint, "/master/api/cluster/work/tasks/" + taskId + "/artifact");
+                    connection.setRequestProperty("Authorization", "Bearer " + credential);
+                    try {
+                        try (InputStream input = connection.getInputStream(); OutputStream output = new java.io.FileOutputStream(file)) {
+                            byte[] buffer = new byte[65536];
+                            long bytes = 0;
+                            for (int count; (count = input.read(buffer)) != -1;) {
+                                if ((bytes += count) > size) throw new java.io.IOException("Tamaño inesperado");
+                                digest.update(buffer, 0, count);
+                                output.write(buffer, 0, count);
+                            }
+                            if (bytes != size || !hash.equals(LanLink.hex(digest.digest())))
+                                throw new java.io.IOException("Integridad incorrecta");
+                        }
+                    } finally { connection.disconnect(); }
+                    java.io.File verified = file;
+                    runOnUiThread(() -> {
+                        preview.setEnabled(true);
+                        if (!polling || !preview.isAttachedToWindow()) { verified.delete(); return; }
+                        openStoredPreview(name, extension, verified);
+                    });
+                } catch (Exception failure) {
+                    if (file != null) file.delete();
+                    runOnUiThread(() -> { preview.setEnabled(true); if (polling) message("No se pudo verificar el archivo."); });
+                }
+            });
+        });
+        panel.addView(preview);
+    }
+
+    private void openStoredPreview(String name, String extension, java.io.File file) {
+        View view;
+        android.widget.VideoView player = new android.widget.VideoView(this);
+        if ("txt".equals(extension)) {
+            try (InputStream input = new java.io.FileInputStream(file)) {
+                byte[] sample = new byte[16000];
+                int read = input.read(sample);
+                view = text(read < 0 ? "" : new String(sample, 0, read, StandardCharsets.UTF_8), 14, TEXT, false);
+            } catch (java.io.IOException error) { file.delete(); return; }
+        } else if (extension.matches("png|jpg|jpeg|webp")) {
+            android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            options.inSampleSize = 1;
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048) options.inSampleSize *= 2;
+            options.inJustDecodeBounds = false;
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            image.setAdjustViewBounds(true);
+            image.setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.getPath(), options));
+            view = image;
+        } else {
+            android.widget.MediaController controls = new android.widget.MediaController(this);
+            player.setMediaController(controls);
+            player.setVideoPath(file.getPath());
+            player.setMinimumHeight(dp(200));
+            view = player;
         }
-        return "";
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(name).setView(view)
+            .setPositiveButton("Cerrar", null).create();
+        dialog.setOnDismissListener(d -> { player.stopPlayback(); file.delete(); });
+        dialog.show();
+        if (view == player) player.start();
     }
 
     private void submitHomeReview(String taskId, String decision, String feedback) {
@@ -496,8 +577,9 @@ public class MainActivity extends Activity {
         }
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
-            if (node == null) continue;
-            String id = node.optString("id", "node-" + i);
+            if (node == null || !"online".equals(node.optString("status"))) continue;
+            String id = node.optString("id");
+            if (id.isEmpty()) continue;
             boolean expanded = id.equals(expandedHomeNode);
             LinearLayout nodeCard = card();
             String name = node.optString("name", "Nodo");
@@ -507,30 +589,39 @@ public class MainActivity extends Activity {
                 + " · " + node.optString("role", "worker"), 12, MUTED, true));
             heading.setOnClickListener(v -> {
                 expandedHomeNode = expanded ? null : id;
+                homeTasks = new JSONArray();
                 renderPage();
+                loadSelectedNodeTasks();
             });
             if (expanded) {
                 showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
                 JSONObject metadata = node.optJSONObject("metadata");
                 JSONArray departments = node.optJSONArray("departments");
                 if (departments != null) showNodeText(nodeCard, "DEPARTAMENTOS ASIGNADOS", departments.toString());
-                showNodeMedia(nodeCard, metadata);
+                showNodeText(nodeCard, "IDENTIDAD", id);
+                showNodeText(nodeCard, "IP", firstField(metadata, "ip_address", "ip"));
+                JSONArray capabilities = node.optJSONArray("capabilities");
+                if (capabilities != null && capabilities.length() > 0) showNodeText(nodeCard, "CAPACIDADES", capabilities.toString());
                 int shown = 0;
                 for (int t = 0; t < homeTasks.length(); t++) {
                     JSONObject task = homeTasks.optJSONObject(t);
                     if (task == null) continue;
                     String owner = firstField(task, "assigned_node", "node_id", "worker_id");
-                    if (!id.equals(owner)) continue;
+                    JSONObject payload = task.optJSONObject("payload");
+                    if (!id.equals(owner) && !id.equals(firstField(payload, "target_node_id"))) continue;
                     shown++;
                     nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
                         + " · " + task.optString("status", ""), 12, GREEN, true));
                     JSONObject result = task.optJSONObject("result");
-                    JSONObject payload = task.optJSONObject("payload");
-                    showNodeMedia(nodeCard, result);
-                    if (result == null) showNodeMedia(nodeCard, payload);
+                    showNodeText(nodeCard, "ENCARGO", firstField(payload, "title", "instructions", "instruction"));
+                    showNodeText(nodeCard, "RESULTADO", firstField(result, "output", "text"));
+                    showStoredArtifact(nodeCard, task.optString("id"), result);
+                    showNodeText(nodeCard, "REVISIÓN DE", task.optString("revision_of", ""));
+                    showNodeText(nodeCard, "OBSERVACIONES", task.optString("master_feedback", ""));
                     if ("completed".equals(task.optString("status"))) {
                         String taskId = task.optString("id");
-                        String decision = reviewDecision(taskId);
+                        String decision = task.optString("master_decision", "");
+                        if ("null".equals(decision)) decision = "";
                         if (!decision.isEmpty()) {
                             nodeCard.addView(text("DECISIÓN MASTER: " + decision.toUpperCase(java.util.Locale.ROOT), 12, GREEN, true));
                         } else if (!taskId.isEmpty()) {
