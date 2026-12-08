@@ -221,6 +221,10 @@ public class MainActivity extends Activity {
         else if ("Producción".equals(currentPage)) renderProduction();
         else if ("Nodos".equals(currentPage)) renderNodes();
         else if ("IA".equals(currentPage)) renderAI();
+        else if ("Cinema Studio".equals(currentPage)) renderCinemaStudio();
+        else if ("Creative Vault".equals(currentPage)) renderCreativeVault();
+        else if ("Production Flow".equals(currentPage)) renderProductionFlow();
+        else if ("Synapse Council".equals(currentPage)) renderCouncilHub();
         else if ("IMPACT".equals(currentPage)) renderImpact();
         else renderSettings();
         renderNav();
@@ -253,6 +257,102 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openStudioPage(String page) {
+        currentPage = page;
+        renderPage();
+        if ("Production Flow".equals(page)) refreshNetwork();
+    }
+
+    private void renderStudioLauncher() {
+        LinearLayout studio = card();
+        studio.addView(text("GÉNESIS · CENTRO CREATIVO", 18, TEXT, true));
+        studio.addView(text("Dirige el estudio, organiza ideas y supervisa el trabajo desde MASTER.", 12, MUTED, false));
+        String[] pages = {"Cinema Studio", "Creative Vault", "Production Flow", "Synapse Council"};
+        for (String page : pages) {
+            Button button = secondaryButton(page);
+            button.setOnClickListener(v -> openStudioPage(page));
+            studio.addView(button);
+        }
+        content.addView(studio);
+    }
+
+    private void renderCinemaStudio() {
+        LinearLayout panel = card();
+        panel.addView(text("CINEMA STUDIO", 22, TEXT, true));
+        panel.addView(text("Preproducción, guion, audio y render: la ejecución sigue en la fábrica y sus nodos.", 13, MUTED, false));
+        Button order = actionButton("Crear una producción");
+        order.setOnClickListener(v -> openStudioPage("Inicio"));
+        panel.addView(order);
+        Button nodes = secondaryButton("Seleccionar nodos y departamentos");
+        nodes.setOnClickListener(v -> openStudioPage("Nodos"));
+        panel.addView(nodes);
+        Button ai = secondaryButton("Configurar motores de IA");
+        ai.setOnClickListener(v -> openStudioPage("IA"));
+        panel.addView(ai);
+        content.addView(panel);
+    }
+
+    private void renderCreativeVault() {
+        LinearLayout panel = card();
+        panel.addView(text("CREATIVE VAULT", 22, TEXT, true));
+        panel.addView(text("Bloc privado de ideas en este móvil. No se envían a la fábrica hasta que tú lo decidas.", 13, MUTED, false));
+        EditText idea = new EditText(this);
+        idea.setHint("Idea, título, escena o instrucciones de producción");
+        idea.setTextColor(TEXT);
+        idea.setHintTextColor(MUTED);
+        idea.setMinLines(3);
+        idea.setText(prefs().getString("creative_vault_draft", ""));
+        panel.addView(idea);
+        Button save = actionButton("Guardar borrador en el móvil");
+        save.setOnClickListener(v -> {
+            boolean ok = prefs().edit().putString("creative_vault_draft", idea.getText().toString()).commit();
+            message(ok ? "Borrador guardado en este dispositivo" : "No se pudo guardar el borrador");
+        });
+        panel.addView(save);
+        Button production = secondaryButton("Abrir estudio de producción");
+        production.setOnClickListener(v -> openStudioPage("Cinema Studio"));
+        panel.addView(production);
+        content.addView(panel);
+    }
+
+    private void renderProductionFlow() {
+        LinearLayout panel = card();
+        panel.addView(text("PRODUCTION FLOW", 22, TEXT, true));
+        panel.addView(text("Seguimiento de tareas y estados reales comunicados por la centralita.", 13, MUTED, false));
+        Button refresh = actionButton("Actualizar flujo");
+        refresh.setOnClickListener(v -> refreshNetwork());
+        panel.addView(refresh);
+        JSONArray tasks = lastNetwork.optJSONArray("tasks");
+        if (tasks == null || tasks.length() == 0) {
+            panel.addView(text("No hay tareas registradas todavía.", 13, MUTED, false));
+        } else {
+            for (int i = 0; i < Math.min(tasks.length(), 20); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) continue;
+                panel.addView(text(task.optString("kind", "Tarea") + " · " +
+                    task.optString("status", "sin estado"), 14, TEXT, true));
+                panel.addView(text("Nodo: " + task.optString("node_name", "Pendiente"), 12, MUTED, false));
+            }
+        }
+        Button queue = secondaryButton("Gestionar cola y reintentos");
+        queue.setOnClickListener(v -> openStudioPage("Producción"));
+        panel.addView(queue);
+        content.addView(panel);
+    }
+
+    private void renderCouncilHub() {
+        LinearLayout panel = card();
+        panel.addView(text("SYNAPSE COUNCIL", 22, TEXT, true));
+        panel.addView(text("Coordinación de agentes y decisiones supervisadas. El panel IMPACT contiene las herramientas de consejo disponibles.", 13, MUTED, false));
+        Button impact = actionButton("Abrir consejo IMPACT");
+        impact.setOnClickListener(v -> openStudioPage("IMPACT"));
+        panel.addView(impact);
+        Button nodes = secondaryButton("Ver agentes y nodos");
+        nodes.setOnClickListener(v -> openStudioPage("Nodos"));
+        panel.addView(nodes);
+        content.addView(panel);
+    }
+
     private void renderHome() {
         LinearLayout hero = card();
         TextView label = text("CENTRALITA", 10, MUTED, true);
@@ -266,6 +366,7 @@ public class MainActivity extends Activity {
         stats.addView(statBox("NODOS", value(lastStatus, "nodos_conectados", "0")), new LinearLayout.LayoutParams(0, -2, 1));
         hero.addView(stats);
         content.addView(hero);
+        renderStudioLauncher();
 
         LinearLayout order = card();
         order.addView(text("Nueva orden", 18, TEXT, true));
