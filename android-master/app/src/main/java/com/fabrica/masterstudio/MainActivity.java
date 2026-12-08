@@ -211,6 +211,11 @@ public class MainActivity extends Activity {
             return;
         }
         nav.setVisibility(View.VISIBLE);
+        if ("Inicio".equals(currentPage)) {
+            renderHome();
+            syncSynapse();
+            return;
+        }
         pageTitle = text(currentPage, 25, TEXT, true);
         content.addView(pageTitle);
         TextView subtitle = text("Tu estudio creativo, coordinado desde el móvil.", 13, MUTED, false);
