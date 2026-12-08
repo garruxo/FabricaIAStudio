@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MASTER STUDIO AI — escritorio independiente. El servidor es opcional."""
-import sqlite3, subprocess, threading, webbrowser
+import os, sqlite3, subprocess, threading, webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk, messagebox
@@ -10,6 +10,8 @@ APP_DIR=Path(__file__).resolve().parent
 DATA_DIR=Path.home()/".local"/"share"/"master-studio-ai"
 DATA_DIR.mkdir(parents=True,exist_ok=True)
 DB_PATH=DATA_DIR/"studio.db"
+GENESIS_COMPOSE=["docker","compose","-p","genesis2","-f","docker-compose.yml","-f","docker-compose.https.yml"]
+GENESIS_ENV={**os.environ,"API_BIND":"127.0.0.1","API_PORT":"18080","GENESIS_HTTPS_PORT":"10443"}
 BG="#101820"; PANEL="#182631"; PANEL2="#203441"; TEXT="#edf4f5"; MUTED="#9db0b8"; ACCENT="#39c6a0"; ORANGE="#e9b86b"
 DEPARTMENTS=[("Guion y storyboard","Ideas, investigación, estructura y escenas.","✎"),("Estudio de cine","Planificación audiovisual y producción.","▣"),("Estudio de imagen","Concept art, diseños y recursos visuales.","◈"),("Audio y voces","Locución, sonido y diseño de audio.","♫"),("Montaje y render","Edición, subtítulos y exportación.","▶"),("Marketing y publicación","Títulos, campañas y distribución.","◎"),("Laboratorio I + D","Pruebas, automatización y nuevos flujos.","✦")]
 
@@ -153,9 +155,9 @@ class Studio:
  def copy_master_token(self):
   try:
    result=subprocess.run(
-    ["docker","compose","exec","-T","maestro","sh","-lc",
+    GENESIS_COMPOSE+["exec","-T","maestro","sh","-lc",
      'if [ -f /app/salida/.master_admin_token ]; then cat /app/salida/.master_admin_token; else printf "%s" "$MASTER_API_TOKEN"; fi'],
-    cwd=APP_DIR,text=True,capture_output=True,timeout=15
+    cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=15
    )
    secret=result.stdout.strip()
    if result.returncode!=0 or not secret:
@@ -169,8 +171,8 @@ class Studio:
    self.root.after(0,lambda:messagebox.showerror("No encontrado","No se encuentra docker-compose.yml en "+str(APP_DIR)));return
   try:
    with self.compose_lock:
-    cmd=["docker","compose","up","-d","--build","redis","maestro"] if action=="up" else ["docker","compose","down","--remove-orphans"]
-    p=subprocess.run(cmd,cwd=APP_DIR,text=True,capture_output=True,timeout=900)
+    cmd=GENESIS_COMPOSE+(["up","-d","--build","redis","maestro","portal_https"] if action=="up" else ["stop","portal_https","maestro","redis"])
+    p=subprocess.run(cmd,cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=900)
    ok=p.returncode==0;msg=(p.stdout or p.stderr)[-1800:]
    if not self.closing:self.root.after(0,lambda:self._server_result(ok,msg,action))
   except Exception as e:
@@ -193,7 +195,7 @@ class Studio:
    try:
     if which("docker") and (APP_DIR/"docker-compose.yml").exists():
      with self.compose_lock:
-      subprocess.run(["docker","compose","down","--remove-orphans"],cwd=APP_DIR,text=True,capture_output=True,timeout=180)
+      subprocess.run(GENESIS_COMPOSE+["stop","portal_https","maestro","redis"],cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=180)
    except Exception:
     pass
    try:self.root.after(0,self.root.destroy)
@@ -208,7 +210,7 @@ class Studio:
  def refresh_server_status(self):
   def check():
    try:
-    import urllib.request;urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=1).read();state="Servidor conectado · API disponible"
+    import urllib.request;urllib.request.urlopen("http://127.0.0.1:18080/health",timeout=1).read();state="Servidor conectado · API disponible"
    except Exception:state="Servidor apagado · modo independiente"
    self.root.after(0,lambda:self.server_state.set(state))
   threading.Thread(target=check,daemon=True).start()
