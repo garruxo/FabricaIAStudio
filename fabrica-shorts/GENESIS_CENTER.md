@@ -48,7 +48,9 @@ motores Android compatibles crea una tarea nueva dirigida al mismo nodo, conserv
 el historial y sigue requiriendo decisión humana para la versión revisada. Audio,
 recursos y render necesitan una nueva orden explícita cuando cambian sus parámetros.
 
-MASTER consulta las tareas del nodo seleccionado por HTTPS y verifica tamaño y
+MASTER abre con un mapa interactivo de nodos conectados. Toca un nodo para ver
+sus tareas, o el encabezado para abrir los módulos. El mapa consulta las tareas
+del nodo seleccionado por HTTPS. MASTER verifica tamaño y
 SHA-256 de los archivos de previsualización. El historial de memoria se mantiene
 por nodo y tipo de trabajo. Los agentes Linux de texto reciben hasta tres
 lecciones como contexto para su motor local. MASTER puede editar o eliminar

@@ -57,10 +57,13 @@ public class MainActivity extends Activity {
     private JSONArray activeTransfers = new JSONArray();
     private JSONArray transferHistory = new JSONArray();
     private JSONArray productionHistory = new JSONArray();
+    private final java.util.Set<String> shownResults = new java.util.HashSet<>();
+    private boolean productionBaseline;
     private TextView synapseStatus;
     private boolean synapseConnected;
     private String synapseLabel = "SYNAPSE · Conectando";
     private NeuralMap neuralMap;
+    private NeuralMap homeMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
     private AlertDialog pairingDialog;
@@ -83,7 +86,8 @@ public class MainActivity extends Activity {
                     if (polling && ("Nodos".equals(currentPage) || "Inicio".equals(currentPage))) {
                         request("GET", "/api/network", null, network -> {
                             lastNetwork = network;
-                            if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
+                            if (neuralMap == homeMap && homeMap != null) homeMap.setData(connectedNodes(network.optJSONArray("nodes")));
+                            else if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
                         }, error -> {});
                     }
                 }, error -> {
@@ -172,6 +176,14 @@ public class MainActivity extends Activity {
         TextView eyebrow = text("GENESIS · DIRECTOR OS", 9, MUTED, true);
         TextView name = text("MASTER STUDIO AI", 18, TEXT, true);
         brand.addView(eyebrow); brand.addView(name);
+        brand.setContentDescription("Abrir módulos de MASTER");
+        brand.setOnClickListener(v -> {
+            if (!masterLink.hasCredential() && !legacyConfigured()) return;
+            String[] pages = {"Inicio", "Nodos", "Producción", "Cinema Studio", "Creative Vault",
+                "Production Flow", "Synapse Council", "IA", "IMPACT", "Ajustes"};
+            new AlertDialog.Builder(this).setTitle("GENESIS MASTER")
+                .setItems(pages, (d, index) -> openStudioPage(pages[index])).show();
+        });
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         connection = text("SIN CONECTAR", 10, MUTED, true);
         header.addView(connection);
@@ -268,25 +280,12 @@ public class MainActivity extends Activity {
         if ("Production Flow".equals(page)) refreshNetwork();
     }
 
-    private void renderStudioLauncher() {
-        LinearLayout studio = card();
-        studio.addView(text("GÉNESIS · CENTRO CREATIVO", 18, TEXT, true));
-        studio.addView(text("Dirige el estudio, organiza ideas y supervisa el trabajo desde MASTER.", 12, MUTED, false));
-        String[] pages = {"Cinema Studio", "Creative Vault", "Production Flow", "Synapse Council"};
-        for (String page : pages) {
-            Button button = secondaryButton(page);
-            button.setOnClickListener(v -> openStudioPage(page));
-            studio.addView(button);
-        }
-        content.addView(studio);
-    }
-
     private void renderCinemaStudio() {
         LinearLayout panel = card();
         panel.addView(text("CINEMA STUDIO", 22, TEXT, true));
         panel.addView(text("Preproducción, guion, audio y render: la ejecución sigue en la fábrica y sus nodos.", 13, MUTED, false));
         Button order = actionButton("Crear una producción");
-        order.setOnClickListener(v -> openStudioPage("Inicio"));
+        order.setOnClickListener(v -> createDistributedShort());
         panel.addView(order);
         Button nodes = secondaryButton("Seleccionar nodos y departamentos");
         nodes.setOnClickListener(v -> openStudioPage("Nodos"));
@@ -295,6 +294,36 @@ public class MainActivity extends Activity {
         ai.setOnClickListener(v -> openStudioPage("IA"));
         panel.addView(ai);
         content.addView(panel);
+    }
+
+    private void createDistributedShort() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(12), dp(18), dp(12));
+        EditText topic = new EditText(this);
+        topic.setHint("Tema y encargo del vídeo");
+        topic.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+        form.addView(topic);
+        android.widget.CheckBox review = new android.widget.CheckBox(this);
+        review.setText("Solicitar mi aprobación antes del render");
+        review.setChecked(true);
+        form.addView(review);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Orden de producción")
+            .setView(form).setNegativeButton("Cancelar", null).setPositiveButton("Enviar", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title = topic.getText().toString().trim();
+            if (title.length() < 3) { topic.setError("Describe el encargo"); return; }
+            JSONObject body = new JSONObject();
+            try {
+                body.put("tema", title);
+                body.put("require_master_review", review.isChecked());
+            } catch (org.json.JSONException invalid) { return; }
+            dialog.dismiss();
+            request("POST", "/crear-short-distribuido", body.toString(),
+                result -> { openStudioPage("Production Flow"); message("Orden registrada · " + result.optString("workflow_id")); },
+                this::message);
+        });
     }
 
     private void renderCreativeVault() {
@@ -407,52 +436,6 @@ public class MainActivity extends Activity {
         TextView body = text(value.length() > 9000 ? value.substring(0, 9000) + "…" : value, 13, TEXT, false);
         body.setTextIsSelectable(true);
         card.addView(body);
-    }
-
-    private void showNodeMedia(LinearLayout card, JSONObject data) {
-        if (data == null) return;
-        String imageUrl = firstField(data, "image_url", "image", "thumbnail_url", "preview_url");
-        String videoUrl = firstField(data, "video_url", "video", "render_url");
-        String script = firstField(data, "script", "guion", "screenplay", "text", "content");
-        String marketing = firstField(data, "marketing", "marketing_copy", "caption", "description", "hashtags");
-        showNodeText(card, "GUION / TEXTO", script);
-        showNodeText(card, "MARKETING", marketing);
-        if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
-            card.addView(text("IMAGEN", 12, GREEN, true));
-            android.widget.ImageView image = new android.widget.ImageView(this);
-            image.setAdjustViewBounds(true);
-            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            card.addView(image, new LinearLayout.LayoutParams(-1, dp(220)));
-            final String imageSource = imageUrl;
-            io.execute(() -> {
-                try {
-                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(imageSource).openConnection();
-                    conn.setConnectTimeout(7000);
-                    conn.setReadTimeout(12000);
-                    conn.setInstanceFollowRedirects(false);
-                    if (conn.getResponseCode() != 200) { conn.disconnect(); return; }
-                    String type = conn.getContentType();
-                    if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) { conn.disconnect(); return; }
-                    android.graphics.Bitmap bitmap;
-                    try (InputStream stream = conn.getInputStream()) {
-                        bitmap = android.graphics.BitmapFactory.decodeStream(stream);
-                    } finally { conn.disconnect(); }
-                    if (bitmap != null) runOnUiThread(() -> image.setImageBitmap(bitmap));
-                } catch (Exception ignored) { }
-            });
-        }
-        if (videoUrl.startsWith("https://") || videoUrl.startsWith("http://")) {
-            card.addView(text("VÍDEO", 12, GREEN, true));
-            android.widget.VideoView video = new android.widget.VideoView(this);
-            video.setVideoURI(android.net.Uri.parse(videoUrl));
-            android.widget.MediaController controls = new android.widget.MediaController(this);
-            controls.setAnchorView(video);
-            video.setMediaController(controls);
-            card.addView(video, new LinearLayout.LayoutParams(-1, dp(210)));
-            Button play = secondaryButton("Reproducir vídeo");
-            play.setOnClickListener(v -> video.start());
-            card.addView(play);
-        }
     }
 
     private void showStoredArtifact(LinearLayout panel, String taskId, JSONObject result) {
@@ -588,95 +571,102 @@ public class MainActivity extends Activity {
 
     private void renderHome() {
         nav.setVisibility(View.GONE);
-        JSONArray nodes = lastNetwork.optJSONArray("nodes");
-        if (nodes == null || nodes.length() == 0) {
-            LinearLayout empty = card();
-            empty.addView(text("NODOS", 22, TEXT, true));
-            empty.addView(text("Todavía no hay nodos conectados o no se ha actualizado la red.", 13, MUTED, false));
-            Button reload = actionButton("Actualizar nodos");
-            reload.setOnClickListener(v -> loadHomeData());
-            empty.addView(reload);
-            content.addView(empty);
-            return;
+        JSONArray nodes = connectedNodes(lastNetwork.optJSONArray("nodes"));
+        if (homeMap == null) {
+            homeMap = new NeuralMap(this);
+            homeMap.setNodesOnly();
+            homeMap.setListener((id, transfer) -> {
+                if (transfer != null) return;
+                expandedHomeNode = id.equals(expandedHomeNode) ? null : id;
+                homeTasks = new JSONArray();
+                renderPage();
+                loadSelectedNodeTasks();
+            });
         }
+        neuralMap = homeMap;
+        homeMap.setData(nodes);
+        homeMap.setConnected(synapseConnected);
+        homeMap.transfers(activeTransfers, transferHistory);
+        content.addView(homeMap, new LinearLayout.LayoutParams(-1, dp(365)));
+        if (nodes.length() == 0) content.addView(text("Sin nodos conectados", 15, MUTED, false));
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
             if (node == null || !"online".equals(node.optString("status"))) continue;
             String id = node.optString("id");
             if (id.isEmpty()) continue;
-            boolean expanded = id.equals(expandedHomeNode);
+            if (!id.equals(expandedHomeNode)) continue;
             LinearLayout nodeCard = card();
             String name = node.optString("name", "Nodo");
-            TextView heading = text((expanded ? "▾  " : "▸  ") + name, 19, TEXT, true);
+            TextView heading = text(name, 19, TEXT, true);
             nodeCard.addView(heading);
             nodeCard.addView(text(node.optString("status", "desconocido").toUpperCase(java.util.Locale.ROOT)
                 + " · " + node.optString("role", "worker"), 12, MUTED, true));
-            heading.setOnClickListener(v -> {
-                expandedHomeNode = expanded ? null : id;
-                homeTasks = new JSONArray();
-                renderPage();
-                loadSelectedNodeTasks();
-            });
-            if (expanded) {
-                showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
-                JSONObject metadata = node.optJSONObject("metadata");
-                JSONArray departments = node.optJSONArray("departments");
-                if (departments != null) showNodeText(nodeCard, "DEPARTAMENTOS ASIGNADOS", departments.toString());
-                showNodeText(nodeCard, "IDENTIDAD", id);
-                showNodeText(nodeCard, "IP", firstField(metadata, "ip_address", "ip"));
-                JSONArray capabilities = node.optJSONArray("capabilities");
-                if (capabilities != null && capabilities.length() > 0) showNodeText(nodeCard, "CAPACIDADES", capabilities.toString());
-                int shown = 0;
-                for (int t = 0; t < homeTasks.length(); t++) {
-                    JSONObject task = homeTasks.optJSONObject(t);
-                    if (task == null) continue;
-                    String owner = firstField(task, "assigned_node", "node_id", "worker_id");
-                    JSONObject payload = task.optJSONObject("payload");
-                    if (!id.equals(owner) && !id.equals(firstField(payload, "target_node_id"))) continue;
-                    shown++;
-                    nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
-                        + " · " + task.optString("status", ""), 12, GREEN, true));
-                    JSONObject result = task.optJSONObject("result");
-                    showNodeText(nodeCard, "ENCARGO", firstField(payload, "title", "instructions", "instruction"));
-                    showNodeText(nodeCard, "RESULTADO", firstField(result, "output", "text"));
-                    showStoredArtifact(nodeCard, task.optString("id"), result);
-                    showNodeText(nodeCard, "REVISIÓN DE", task.optString("revision_of", ""));
-                    showNodeText(nodeCard, "OBSERVACIONES", task.optString("master_feedback", ""));
-                    if ("completed".equals(task.optString("status"))) {
-                        String taskId = task.optString("id");
-                        if (task.optString("kind").matches("script|text")) {
-                            Button council = secondaryButton("Consejo de revisión");
-                            council.setOnClickListener(v -> openTaskCouncil(taskId));
-                            nodeCard.addView(council);
-                        }
-                        String decision = task.optString("master_decision", "");
-                        if ("null".equals(decision)) decision = "";
-                        if (!decision.isEmpty()) {
-                            nodeCard.addView(text("DECISIÓN MASTER: " + decision.toUpperCase(java.util.Locale.ROOT), 12, GREEN, true));
-                        } else if (!taskId.isEmpty()) {
-                            nodeCard.addView(text("RESULTADO PENDIENTE DE TU APROBACIÓN", 12, GREEN, true));
-                            Button approve = actionButton("APROBAR");
-                            approve.setOnClickListener(v -> submitHomeReview(taskId, "approved", ""));
-                            nodeCard.addView(approve);
-                            Button revise = secondaryButton("SOLICITAR REVISIÓN");
-                            revise.setOnClickListener(v -> promptHomeReview(taskId, "revise"));
-                            nodeCard.addView(revise);
-                            Button reject = secondaryButton("RECHAZAR");
-                            reject.setOnClickListener(v -> promptHomeReview(taskId, "rejected"));
-                            nodeCard.addView(reject);
-                        }
+            showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
+            JSONObject metadata = node.optJSONObject("metadata");
+            JSONArray departments = node.optJSONArray("departments");
+            if (departments != null && departments.length() > 0) showNodeText(nodeCard, "DEPARTAMENTOS ASIGNADOS", departments.toString());
+            showNodeText(nodeCard, "IDENTIDAD", id);
+            showNodeText(nodeCard, "IP", firstField(metadata, "ip_address", "ip"));
+            JSONArray capabilities = node.optJSONArray("capabilities");
+            if (capabilities != null && capabilities.length() > 0) showNodeText(nodeCard, "CAPACIDADES", capabilities.toString());
+            int shown = 0;
+            for (int t = 0; t < homeTasks.length(); t++) {
+                JSONObject task = homeTasks.optJSONObject(t);
+                if (task == null) continue;
+                String owner = firstField(task, "assigned_node", "node_id", "worker_id");
+                JSONObject payload = task.optJSONObject("payload");
+                if (!id.equals(owner) && !id.equals(firstField(payload, "target_node_id"))) continue;
+                shown++;
+                nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
+                    + " · " + task.optString("status", ""), 12, GREEN, true));
+                JSONObject result = task.optJSONObject("result");
+                showNodeText(nodeCard, "ENCARGO", firstField(payload, "title", "instructions", "instruction"));
+                showNodeText(nodeCard, "RESULTADO", firstField(result, "output", "text"));
+                showStoredArtifact(nodeCard, task.optString("id"), result);
+                showNodeText(nodeCard, "REVISIÓN DE", firstField(task, "revision_of"));
+                showNodeText(nodeCard, "OBSERVACIONES", firstField(task, "master_feedback"));
+                if ("completed".equals(task.optString("status"))) {
+                    String taskId = task.optString("id");
+                    if (task.optString("kind").matches("script|text")) {
+                        Button council = secondaryButton("Consejo de revisión");
+                        council.setOnClickListener(v -> openTaskCouncil(taskId));
+                        nodeCard.addView(council);
                     }
-                    if (shown >= 12) break;
+                    String decision = task.optString("master_decision", "");
+                    if ("null".equals(decision)) decision = "";
+                    if (!decision.isEmpty()) {
+                        nodeCard.addView(text("DECISIÓN MASTER: " + decision.toUpperCase(java.util.Locale.ROOT), 12, GREEN, true));
+                    } else if (!taskId.isEmpty()) {
+                        nodeCard.addView(text("RESULTADO PENDIENTE DE TU APROBACIÓN", 12, GREEN, true));
+                        Button approve = actionButton("APROBAR");
+                        approve.setOnClickListener(v -> submitHomeReview(taskId, "approved", ""));
+                        nodeCard.addView(approve);
+                        Button revise = secondaryButton("SOLICITAR REVISIÓN");
+                        revise.setOnClickListener(v -> promptHomeReview(taskId, "revise"));
+                        nodeCard.addView(revise);
+                        Button reject = secondaryButton("RECHAZAR");
+                        reject.setOnClickListener(v -> promptHomeReview(taskId, "rejected"));
+                        nodeCard.addView(reject);
+                    }
                 }
-                if (shown == 0) nodeCard.addView(text("No hay resultados de tareas asociados a este nodo.", 12, MUTED, false));
-                Button close = secondaryButton("Cerrar información");
-                close.setOnClickListener(v -> { expandedHomeNode = null; renderPage(); });
-                nodeCard.addView(close);
-            } else {
-                nodeCard.setOnClickListener(v -> { expandedHomeNode = id; homeTasks = new JSONArray(); renderPage(); loadSelectedNodeTasks(); });
+                if (shown >= 12) break;
             }
+            if (shown == 0) nodeCard.addView(text("No hay resultados de tareas asociados a este nodo.", 12, MUTED, false));
+            Button close = secondaryButton("Cerrar información");
+            close.setOnClickListener(v -> { expandedHomeNode = null; renderPage(); });
+            nodeCard.addView(close);
             content.addView(nodeCard);
         }
+    }
+
+    private static JSONArray connectedNodes(JSONArray nodes) {
+        JSONArray connected = new JSONArray();
+        if (nodes != null) for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.optJSONObject(i);
+            if (node != null && !node.optString("id").isEmpty() && "online".equals(node.optString("status")))
+                connected.put(node);
+        }
+        return connected;
     }
 
     private LinearLayout statBox(String title, String value) {
@@ -852,13 +842,37 @@ public class MainActivity extends Activity {
     private void updateSynapse(JSONObject update) {
         if ("topology".equals(update.optString("type"))) {
             liveTopology = update;
-            if (neuralMap != null) neuralMap.setData(update.optJSONArray("nodes"));
+            if (neuralMap != null && neuralMap != homeMap) neuralMap.setData(update.optJSONArray("nodes"));
         } else if ("snapshot".equals(update.optString("type"))) {
             if (update.has("active")) activeTransfers = update.optJSONArray("active");
             if (update.has("history")) transferHistory = update.optJSONArray("history");
-            if (update.has("production")) productionHistory = update.optJSONArray("production");
+            if (update.has("production")) updateProductionStatus(update.optJSONArray("production"));
             if (neuralMap != null) neuralMap.transfers(update.optJSONArray("active"), update.optJSONArray("history"));
         }
+    }
+
+    private void updateProductionStatus(JSONArray rows) {
+        if (rows == null) return;
+        productionHistory = rows;
+        boolean newResult = false;
+        java.util.Set<String> visible = new java.util.HashSet<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject item = rows.optJSONObject(i);
+            if (item != null && "processed".equals(item.optString("state"))) {
+                String task = item.optString("task_id");
+                if (!task.isEmpty()) {
+                    visible.add(task);
+                    newResult |= !shownResults.contains(task);
+                }
+            }
+        }
+        shownResults.clear();
+        shownResults.addAll(visible);
+        if (productionBaseline && newResult && polling) {
+            android.widget.Toast.makeText(this, "Nuevo resultado de producción disponible", android.widget.Toast.LENGTH_SHORT).show();
+            if ("Inicio".equals(currentPage)) loadSelectedNodeTasks();
+        }
+        productionBaseline = true;
     }
 
     private String entityName(String id) {
@@ -1527,7 +1541,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNetwork() {
-        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción") || currentPage.equals("Inicio")) renderPage(); },
+        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción") || currentPage.equals("Inicio") || currentPage.equals("Production Flow")) renderPage(); },
             error -> message("No se pudo cargar la red: " + error));
     }
 
@@ -1538,6 +1552,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (!"Inicio".equals(currentPage)) { currentPage = "Inicio"; renderPage(); }
+        else if (expandedHomeNode != null) { expandedHomeNode = null; renderPage(); }
         else super.onBackPressed();
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {
