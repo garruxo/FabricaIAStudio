@@ -13,6 +13,27 @@ android {
     useLibrary 'android.test.base'
     useLibrary 'android.test.mock'
 
+    // Permanent signing: supply these via environment, never commit the private key.
+    def signingPath = System.getenv("GENESIS_MASTER_KEYSTORE")
+    def signingPass = System.getenv("GENESIS_MASTER_STORE_PASSWORD")
+    def signingAlias = System.getenv("GENESIS_MASTER_KEY_ALIAS")
+    def signingKeyPass = System.getenv("GENESIS_MASTER_KEY_PASSWORD")
+    if (signingPath && signingPass && signingAlias && signingKeyPass) {
+        signingConfigs {
+            genesisMaster {
+                storeFile file(signingPath)
+                storePassword signingPass
+                keyAlias signingAlias
+                keyPassword signingKeyPass
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.genesisMaster
+                minifyEnabled false
+            }
+        }
+    }
     defaultConfig {
         applicationId "com.fabrica.masterstudio"
         minSdk 26
