@@ -1412,15 +1412,15 @@ public class MainActivity extends Activity {
         c.addView(text("El móvil y el servidor deben estar conectados a la misma Wi-Fi o LAN.", 13, MUTED, false));
         c.addView(text("Servidor: " + (server().isEmpty() ? "Sin configurar" : server()), 12, TEXT, false));
         c.addView(text("Token API: " + (token().isEmpty() ? "No configurado" : "Guardado en este dispositivo"), 12, MUTED, false));
-        if (masterLink.hasCredential()) {
+        if (masterLink.hasCredential() || legacyConfigured()) {
             Button forget = secondaryButton("Olvidar vinculación");
             forget.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Restablecer vinculación del móvil")
                 .setMessage("Se borrarán solo las credenciales de este móvil y se creará una identidad nueva al conectar. Para invalidar el acceso anterior, revoca también este MASTER desde Kali. La nueva conexión requerirá aprobación.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Restablecer", (dialog, which) -> {
-                    masterLink.forget();
                     prefs().edit().remove(SERVER_KEY).remove(TOKEN_KEY).apply();
+                    masterLink.forget();
                     currentPage = "Inicio";
                     renderPage();
                 })
