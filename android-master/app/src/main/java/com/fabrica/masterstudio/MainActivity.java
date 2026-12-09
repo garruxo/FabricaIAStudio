@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private MasterLink masterLink;
     private com.fabrica.autolink.Evolution evolution;
     private GitHubUpdates githubUpdates;
+    private ProductionOrders productionOrders;
     private String linkStatus = "Pulsa Conectar para vincular MASTER.";
     private TextView enrollmentStatus;
     private Button connectButton;
@@ -162,7 +163,9 @@ public class MainActivity extends Activity {
         evolution = new com.fabrica.autolink.Evolution(this, "master", () -> true, () -> {});
         githubUpdates = new GitHubUpdates(this);
         masterLink = new MasterLink(this, this::updateLink);
+        productionOrders = new ProductionOrders(this, masterLink::endpoint, masterLink::token, this::openStoredPreview);
         buildShell();
+        openSharedOrder(getIntent());
         if (legacyConfigured() && !masterLink.hasCredential()) refreshAll();
     }
 
@@ -602,7 +605,7 @@ public class MainActivity extends Activity {
             android.widget.MediaController controls = new android.widget.MediaController(this);
             player.setMediaController(controls);
             player.setVideoPath(file.getPath());
-            boolean video = "mp4".equals(extension);
+            boolean video = extension.matches("mp4|mov|webm");
             TextView details = text("Duración: No disponible", 12, MUTED, false);
             media.addView(details);
             media.addView(player, new LinearLayout.LayoutParams(-1, dp(video ? 220 : 1)));
@@ -840,6 +843,9 @@ public class MainActivity extends Activity {
         // Acceso directo a órdenes: no ocultar el control de producción tras otros módulos.
         LinearLayout commandPanel = card();
         commandPanel.addView(text("CENTRO DE ÓRDENES · MASTER", 19, TEXT, true));
+        Button multimodal = actionButton("CENTRO DE PRODUCCIÓN — ÓRDENES MASTER");
+        multimodal.setOnClickListener(v -> productionOrders.open());
+        commandPanel.addView(multimodal);
         EditText order = new EditText(this);
         order.setTextColor(TEXT);
         order.setHintTextColor(MUTED);
@@ -2022,11 +2028,28 @@ public class MainActivity extends Activity {
         else if (expandedHomeNode != null) { expandedHomeNode = null; renderPage(); }
         else super.onBackPressed();
     }
+    private void openSharedOrder(android.content.Intent intent) {
+        if (intent != null && (android.content.Intent.ACTION_SEND.equals(intent.getAction())
+                || android.content.Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) {
+            productionOrders.receive(intent);
+            setIntent(new android.content.Intent(this, MainActivity.class));
+        }
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        openSharedOrder(intent);
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == ProductionOrders.PICK && resultCode == RESULT_OK) {
+            productionOrders.receive(result);
+            return;
+        }
         if (com.fabrica.autolink.PairingUi.result(this, requestCode, resultCode, result, masterLink::connect)) return;
         if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
     }
 
-    @Override protected void onDestroy() { synapse.stop(); evolution.close(); githubUpdates.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onDestroy() { synapse.stop(); evolution.close(); productionOrders.close(); githubUpdates.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }
