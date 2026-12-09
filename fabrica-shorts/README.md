@@ -151,3 +151,30 @@ bash scripts/install-desktop-kali.sh
 ~~~
 
 Consulta [DESKTOP_KALI.md](./DESKTOP_KALI.md). El escritorio permite crear proyectos y guardar tareas localmente; el servidor distribuido, Redis y la conexión Android se activan bajo demanda desde **Centro de control**. Las tareas guardadas localmente todavía no se envían automáticamente a los nodos: para producción distribuida se usa el backend existente.
+
+### Órdenes multimodales de MASTER
+
+Abre **Órdenes MASTER** en el estudio de Kali o **Centro de producción — Órdenes MASTER**
+en Android. Android también acepta imágenes y vídeos desde el menú **Compartir**.
+Selecciona los archivos, escribe la instrucción y guarda el borrador. El selector
+múltiple, el Photo Picker en Android 13+ y Compartir funcionan con los permisos
+de cada archivo. El listado de órdenes en ambas aplicaciones consulta la misma
+centralita; usa **Consultar progreso** para refrescar una orden abierta.
+Para habilitar arrastrar y soltar en Kali, instala `tkinterdnd2` en el mismo
+entorno Python desde el que ejecutas el escritorio. El selector funciona con Tk estándar.
+
+Las referencias se almacenan en `salida/production_references` y la base de
+producción conserva su relación con cada orden. Los límites de la centralita
+son `GENESIS_REFERENCE_MAX_MB`, `GENESIS_ORDER_MAX_MB` y `GENESIS_ORDER_MAX_FILES`
+(128 MiB por archivo, 384 MiB por orden y 12 archivos por defecto).
+Android limita la preparación local a 128 MiB por archivo y 12 referencias.
+Ambas aplicaciones verifican el SHA-256 cuando descargan una referencia.
+
+Para analizar imágenes y vídeo, configura `GENESIS_VISION_OLLAMA_URL` con la URL
+de una instancia local de confianza y `GENESIS_VISION_MODEL` con un modelo visual
+ya instalado en esa instancia. Pulsa **Analizar referencias** para iniciar el análisis.
+Los fotogramas se extraen con FFmpeg. Si falta el modelo, la orden conserva los
+originales. Los guiones admiten planificación y producción mediante un nodo
+Linux conectado con capacidad `script` y departamento Guion. Revisa el plan antes
+de enviar. El resto de tipos puede guardarse como borrador con referencias.
+PDF y un ejecutor 3D conectado a esta consola quedan pendientes.

@@ -19,7 +19,10 @@ def install(root):
         if not editable(widget):
             return
         widget.focus_set()
-        menu = tk.Menu(widget, tearoff=False)
+        previous = widget.children.get("genesismenu")
+        if previous is not None:
+            previous.destroy()
+        menu = tk.Menu(widget, name="genesismenu", tearoff=False)
         for label, action in (("Cortar", "Cut"), ("Copiar", "Copy"), ("Pegar", "Paste")):
             menu.add_command(label=label, command=lambda action=action: widget.event_generate(f"<<{action}>>"))
         menu.add_separator()
@@ -33,6 +36,12 @@ def install(root):
     for tag in ("Text", "Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox"):
         root.bind_class(tag, "<Button-3>", popup, add="+")
         root.bind_class(tag, "<Control-a>", lambda event: select_all(event.widget))
+        for key, action in (("x", "Cut"), ("c", "Copy"), ("v", "Paste")):
+            def shortcut(event, action=action):
+                if action == "Copy" or editable(event.widget):
+                    event.widget.event_generate(f"<<{action}>>")
+                return "break"
+            root.bind_class(tag, f"<Control-{key}>", shortcut)
 
 
 def editor(parent, **options):

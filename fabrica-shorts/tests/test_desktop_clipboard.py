@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import tkinter as tk
 
 import pytest
@@ -6,10 +9,15 @@ from desktop_clipboard import editor, install
 
 
 def test_linux_clipboard_menu_and_keyboard():
-    try:
-        root = tk.Tk()
-    except tk.TclError:
+    if not os.environ.get("DISPLAY"):
         pytest.skip("Requiere un servidor X para Tk")
+    subprocess.run([sys.executable, "-c",
+                    "import runpy, sys; runpy.run_path(sys.argv[1], run_name='__main__')",
+                    __file__], check=True)
+
+
+def check_clipboard():
+    root = tk.Tk()
     try:
         install(root)
         frame, text = editor(root, height=5)
@@ -25,6 +33,8 @@ def test_linux_clipboard_menu_and_keyboard():
         assert menu.winfo_ismapped()
         menu.invoke(2)
         menu.unpost()
+        text.focus_force()
+        root.update()
         assert text.get("1.0", "end-1c") == payload
         text.event_generate("<Control-a>")
         text.event_generate("<Control-x>")
@@ -36,3 +46,7 @@ def test_linux_clipboard_menu_and_keyboard():
         assert text.get("1.0", "end-1c") == payload
     finally:
         root.destroy()
+
+
+if __name__ == "__main__":
+    check_clipboard()

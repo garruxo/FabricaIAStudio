@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from desktop_runtime import DesktopRuntime, request_keys
 from desktop_neural import NeuralView
 from desktop_clipboard import editor, install
+from desktop_orders import Orders
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk, messagebox, simpledialog
@@ -50,7 +51,7 @@ class Studio:
   body=tk.Frame(self.root,bg=BG);body.pack(fill="both",expand=True,padx=22,pady=18)
   side=tk.Frame(body,bg="#0c141b",width=205);side.pack(side="left",fill="y");side.pack_propagate(False)
   tk.Label(side,text="ESPACIO DE TRABAJO",bg="#0c141b",fg=MUTED,font=("DejaVu Sans",8,"bold")).pack(anchor="w",padx=16,pady=(20,12))
-  for label,cmd in [("▦  Resumen",self.show_home),("＋  Nueva tarea",self.new_task),("▤  Proyectos",self.projects),("☷  Tareas guardadas",self.tasks),("◉  Red neuronal",self.show_neural),("⌘  Centro de control",self.open_control)]:
+  for label,cmd in [("▦  Resumen",self.show_home),("＋  Nueva tarea",self.new_task),("Órdenes MASTER",self.show_orders),("▤  Proyectos",self.projects),("☷  Tareas guardadas",self.tasks),("◉  Red neuronal",self.show_neural),("⌘  Centro de control",self.open_control)]:
    tk.Button(side,text=label,command=cmd,anchor="w",bg="#0c141b",fg=TEXT,activebackground=PANEL2,relief="flat",padx=16,pady=12).pack(fill="x",padx=7)
   ttk.Button(side,textvariable=self.pending_label,command=self.show_neural).pack(fill="x",padx=7,pady=5)
   tk.Frame(side,bg="#263943",height=1).pack(fill="x",padx=14,pady=18)
@@ -104,6 +105,10 @@ class Studio:
    tk.Button(card,text="Preparar tarea  →",command=lambda n=name:self.new_task(n),bg=PANEL2,fg=TEXT,relief="flat",padx=10,pady=6).pack(anchor="w",pady=(9,0))
   grid.columnconfigure(0,weight=1);grid.columnconfigure(1,weight=1)
   tk.Button(self.content,text="＋  Crear proyecto",command=self.projects,bg=ACCENT,fg="#08221b",relief="flat",font=("DejaVu Sans",10,"bold"),padx=14,pady=9).pack(anchor="w",pady=8)
+ def show_orders(self):
+  self.clear()
+  self.heading("Producción", "CENTRO DE PRODUCCIÓN — ÓRDENES MASTER", "Prepara órdenes y referencias compartidas con GÉNESIS MASTER.")
+  Orders(self).pack(fill="both",expand=True)
  def new_task(self,department=None):
   self.clear();self.heading("Producción","Preparar una tarea","Las tareas se guardan en este PC. Para distribuirlas a nodos tendrás que activar el servidor desde Centro de control.")
   form=tk.Frame(self.content,bg=PANEL,padx=20,pady=18);form.pack(fill="x")
@@ -328,7 +333,12 @@ class Studio:
   self.root.destroy()
 
 if __name__=="__main__":
- root=tk.Tk()
+ try:
+  from tkinterdnd2 import TkinterDnD
+ except ImportError:
+  root=tk.Tk()
+ else:
+  root=TkinterDnD.Tk()
  try:Studio(root)
  except RuntimeError as error:
   messagebox.showerror("MASTER STUDIO AI",str(error),parent=root)
