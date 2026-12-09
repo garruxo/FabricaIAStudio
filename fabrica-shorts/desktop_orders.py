@@ -1,7 +1,9 @@
 """Production orders inside the existing studio workspace."""
+import base64
 import hashlib
 import json
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import subprocess
 import tempfile
 import tkinter as tk
@@ -15,7 +17,7 @@ from desktop_runtime import API
 
 BASE = "/api/production/orders"
 FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".webm", ".wav", ".mp3", ".m4a", ".txt"}
-KINDS = {"Guion": "script", "Imagen": "image", "Vídeo": "video", "Audio": "audio",
+KINDS = {"Guion": "script", "Imagen": "image", "Vídeo": "video", "Audio · Locución": "audio",
          "Animación": "animation", "Personaje 3D": "character3d", "Producción audiovisual": "production"}
 
 
@@ -26,6 +28,7 @@ class Orders(ttk.Frame):
         self.files = []
         self.order = None
         self.busy = False
+        self.events = SimpleQueue()
         self.items = ttk.Treeview(self, columns=("size", "format"), height=4)
         self.saved = ttk.Combobox(self, state="readonly")
         self.saved.bind("<<ComboboxSelected>>", self.open_saved)
@@ -54,6 +57,9 @@ class Orders(ttk.Frame):
         self.items.column("size", width=90)
         self.items.column("format", width=70)
         self.items.pack(fill="x")
+        self.thumbnail = ttk.Label(self)
+        self.thumbnail.pack(anchor="w")
+        self.items.bind("<<TreeviewSelect>>", self.preview_thumbnail)
         if hasattr(self.items, "drop_target_register"):
             self.items.drop_target_register("DND_Files")
             self.items.dnd_bind("<<Drop>>", lambda event: self.add(self.tk.splitlist(event.data)))
@@ -102,10 +108,22 @@ class Orders(ttk.Frame):
 
         def finished(value):
             if self.winfo_exists():
+                self.drain_events()
                 self.busy = False
                 done(value)
 
+        self.after(40, self.drain_events)
         self.studio.submit(work, finished, self.failed)
+
+    def drain_events(self):
+        try:
+            while True:
+                callback, value = self.events.get_nowait()
+                callback(value)
+        except Empty:
+            pass
+        if self.busy:
+            self.after(40, self.drain_events)
 
     def failed(self, error):
         if self.winfo_exists():
@@ -179,12 +197,49 @@ class Orders(ttk.Frame):
             self.items.insert("", "end", iid=f"local:{i}", text=path.name, values=(path.stat().st_size, path.suffix))
         for ref in (self.order or {}).get("references", []):
             self.items.insert("", "end", iid=ref["id"], text=ref["name"], values=(ref["size"], ref["media_type"]))
+        task = (self.order or {}).get("task") or {}
+        result = (task.get("result") or {}).get("artifact")
+        if result and task["status"] == "completed":
+            self.items.insert("", "end", iid="result", text="Resultado · " + result["filename"],
+                              values=(result["size"], Path(result["filename"]).suffix))
 
     def remove(self):
         selected = self.items.selection()
         if not self.busy and selected and selected[0].startswith("local:"):
             self.files.pop(int(selected[0].split(":")[1]))
             self.render_files()
+
+    def preview_thumbnail(self, _event):
+        self.thumbnail.configure(image="")
+        selection = self.items.selection()
+        if self.busy or not selection or not selection[0].startswith("local:"):
+            return
+        selected = selection[0]
+        path = self.files[int(selected.split(":")[1])]
+        demuxer = {".png": "png_pipe", ".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe",
+                   ".webp": "webp_pipe", ".mp4": "mov", ".mov": "mov",
+                   ".webm": "matroska"}.get(path.suffix.lower())
+        if not demuxer:
+            return
+
+        def thumbnail():
+            try:
+                result = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer,
+                     "-i", str(path), "-frames:v", "1", "-vf", "scale=180:100:force_original_aspect_ratio=decrease",
+                     "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+                    capture_output=True, check=True, timeout=8,
+                )
+                return result.stdout
+            except (OSError, subprocess.SubprocessError):
+                return b""
+
+        def render(data):
+            if self.winfo_exists() and self.items.selection() == (selected,) and data:
+                self.thumbnail_image = tk.PhotoImage(data=base64.b64encode(data))
+                self.thumbnail.configure(image=self.thumbnail_image)
+
+        self.studio.submit(thumbnail, render)
 
     def preview(self):
         selected = self.items.selection()
@@ -194,18 +249,25 @@ class Orders(ttk.Frame):
         if key.startswith("local:"):
             subprocess.Popen(["xdg-open", str(self.files[int(key.split(":")[1])])])
             return
-        ref = next(r for r in self.order["references"] if r["id"] == key)
+        task = self.order.get("task") or {}
+        result = (task.get("result") or {}).get("artifact")
+        if key == "result" and result:
+            ref = {"name": result["filename"], "size": result["size"], "sha256": result["sha256"]}
+            suffix = "/result"
+        else:
+            ref = next(r for r in self.order["references"] if r["id"] == key)
+            suffix = "/references/" + key
         order_id = self.order["id"]
 
         def obtain():
             runtime = self.studio.runtime
             headers = {"Authorization": "Bearer " + (runtime.token or runtime.read_token())}
             folder = Path(tempfile.mkdtemp(prefix="genesis-preview-"))
-            path = folder / ref["name"]
+            path = folder / Path(ref["name"]).name
             digest = hashlib.sha256()
             moved = 0
             try:
-                request = Request(API + f"{BASE}/{order_id}/references/{key}", headers=headers)
+                request = Request(API + f"{BASE}/{order_id}{suffix}", headers=headers)
                 with runtime.opener.open(request, timeout=30) as response, path.open("wb") as target:
                     for part in iter(lambda: response.read(65536), b""):
                         moved += len(part)
@@ -238,7 +300,7 @@ class Orders(ttk.Frame):
                     moved += len(chunk)
                     percent = min(100, moved * 100 // max(1, size))
                     if percent > before:
-                        self.studio.root.after(0, self.set_progress, percent)
+                        self.events.put((self.set_progress, percent))
                     yield chunk
 
             request = Request(API + f"{BASE}/{order_id}/references?" + urlencode({"name": path.name}),
@@ -265,7 +327,7 @@ class Orders(ttk.Frame):
             try:
                 for path in files:
                     self.upload(row["id"], path)
-                    self.studio.root.after(0, self.remove_uploaded, path)
+                    self.events.put((self.remove_uploaded, path))
                 return self.api(key + action, {}, timeout=1200) if action else self.api(key)
             except Exception as error:
                 return self.api(key), str(error)

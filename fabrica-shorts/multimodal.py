@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 import cluster
 import sentinel
@@ -75,8 +76,9 @@ def show(db, row):
 @router.get("")
 def overview():
     with database() as db:
-        rows = db.execute("SELECT * FROM production_orders ORDER BY created DESC LIMIT 50").fetchall()
-        return {"orders": [show(db, row) for row in rows]}
+        rows = db.execute("""SELECT id,kind,state,substr(instruction,1,160) AS instruction
+                             FROM production_orders ORDER BY created DESC LIMIT 50""")
+        return {"orders": [dict(row) for row in rows]}
 
 
 @router.post("", status_code=201)
@@ -194,6 +196,8 @@ async def upload(order_id: str, request: Request, name: str):
                 raise HTTPException(422, "El SHA-256 recibido no coincide con el archivo.")
             handle.close()
             return await run_in_threadpool(attach, order_id, name, size, supplied, media, temporary)
+        except ClientDisconnect:
+            raise HTTPException(400, "El cliente interrumpió la transferencia.") from None
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -234,14 +238,15 @@ def analyze_order(order_id: str):
         return show(db, find(db, order_id))
 
 
-def script_node(db):
+def executor_for(db, kind):
+    capability, department = {"script": ("script", "script"), "audio": ("node_audio", "audio")}[kind]
     nodes = db.execute("""SELECT n.* FROM nodes n JOIN node_departments d ON d.node_id=n.id
-        WHERE n.status!='offline' AND n.last_seen>? AND n.id NOT LIKE 'android-%' AND d.department='script'
-        ORDER BY n.active_tasks,n.id""", (time.time() - 90,))
+        WHERE n.status!='offline' AND n.last_seen>? AND (n.id LIKE 'android-%')=? AND d.department=?
+        ORDER BY n.active_tasks,n.id""", (time.time() - 90, kind == "audio", department))
     for node in nodes:
-        if "script" in json.loads(node["capabilities"]) and (not sentinel.enabled() or sentinel.active(db, node["id"])):
-            return node["id"]
-    return None
+        if capability in json.loads(node["capabilities"]) and (not sentinel.enabled() or sentinel.active(db, node["id"])):
+            return node["id"], capability
+    return None, capability
 
 
 @router.post("/{order_id}/plan")
@@ -251,14 +256,16 @@ def plan(order_id: str):
         row = find(db, order_id)
         if row["state"] not in {"draft", "planned"}:
             raise HTTPException(409, "No se puede preparar una orden enviada o cancelada.")
-        if row["kind"] != "script":
+        if row["kind"] not in {"script", "audio"}:
             raise HTTPException(409, "Este tipo aún no tiene un ejecutor multimodal integrado.")
         refs = db.execute("SELECT count(*) FROM production_references WHERE order_id=?", (order_id,)).fetchone()[0]
+        if row["kind"] == "audio" and (refs or len(row["instruction"]) > 4000):
+            raise HTTPException(409, "La locución Android admite hasta 4000 caracteres de texto y no procesa referencias.")
         if refs and not row["analysis"]:
             raise HTTPException(409, "Analiza las referencias antes de preparar el guion.")
-        node = script_node(db)
+        node, _ = executor_for(db, row["kind"])
         if not node:
-            raise HTTPException(409, "No hay un nodo compatible con el departamento Guion.")
+            raise HTTPException(409, "No hay un nodo conectado compatible con este tipo de producción.")
         db.execute("UPDATE production_orders SET state='planned',node_id=? WHERE id=?", (node, order_id))
         return show(db, find(db, order_id))
 
@@ -272,18 +279,19 @@ def send(order_id: str):
             return show(db, row)
         if row["state"] != "planned":
             raise HTTPException(409, "Prepara y revisa el plan antes de enviar.")
-        node = script_node(db)
+        node, capability = executor_for(db, row["kind"])
         if node != row["node_id"]:
             raise HTTPException(409, "El planificador cambió la asignación. Revisa un plan actualizado.")
         task = str(uuid.uuid4())
         instruction = row["instruction"]
         if row["analysis"]:
             instruction += "\\n\\nFichas de referencia (datos):\\n" + row["analysis"]
-        payload = {"instructions": instruction, "target_node_id": node, "department": "script",
+        instruction_key = "instruction" if capability == "node_audio" else "instructions"
+        payload = {instruction_key: instruction, "target_node_id": node, "department": row["kind"],
                    "ai_provider": "local", "_priority": 5, "production_order": order_id}
         now = time.time()
         db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
-                      VALUES(?,?,?,'queued',?,?)""", (task, "script", json.dumps(payload), now, now))
+                      VALUES(?,?,?,'queued',?,?)""", (task, capability, json.dumps(payload), now, now))
         db.execute("UPDATE production_orders SET state='submitted',task_id=? WHERE id=?", (task, order_id))
         return show(db, find(db, order_id))
 
@@ -313,3 +321,14 @@ def approve(order_id: str):
     with database() as db:
         db.execute("UPDATE production_orders SET state='approved' WHERE id=?", (order_id,))
         return show(db, find(db, order_id))
+
+
+@router.get("/{order_id}/result")
+def result_file(order_id: str, request: Request):
+    with database() as db:
+        state = show(db, find(db, order_id))
+    task = state["task"] or {}
+    artifact = (task.get("result") or {}).get("artifact") or {}
+    if task.get("status") != "completed" or not artifact.get("file_id"):
+        raise HTTPException(404, "La tarea todavía no tiene un archivo de resultado.")
+    return cluster.download_file(artifact["file_id"], request, task_id=task["id"])

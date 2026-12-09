@@ -83,3 +83,35 @@ def test_script_plan_requires_approval_and_single_task(portal):
     assert task["status"] == "queued"
     assert portal.post(path + "/send", headers=key).json()["task"]["id"] == task["id"]
     assert portal.post(path + "/cancel", headers=key).json()["task"]["status"] == "cancelled"
+
+
+def test_audio_order_returns_a_verified_result(portal, tmp_path):
+    import wave
+    from test_neural_core import CORE, NODE, enroll
+
+    secret, key = "ef" * 32, mobile_headers()
+    node = enroll(portal, secret)
+    assert portal.post(NODE + "/profile", headers=auth(secret),
+                       json={"capabilities": ["node_audio"]}).status_code == 200
+    assert portal.put(CORE + f"/nodes/{node}/departments", headers=auth(maestro.MASTER_API_TOKEN),
+                      json={"departments": ["audio"]}).status_code == 200
+    order = portal.post("/master" + BASE, headers=key, json={"kind": "audio", "instruction": "Texto de locución"})
+    path = "/master" + BASE + "/" + order.json()["id"]
+    assert portal.post(path + "/plan", headers=key).json()["node_id"] == node
+    task = portal.post(path + "/send", headers=key).json()["task"]
+    claimed = portal.get(NODE + "/tasks/next", headers=auth(secret)).json()["task"]
+    assert claimed["task_id"] == task["id"]
+    assert claimed["payload"]["instruction"] == "Texto de locución"
+    audio = tmp_path / "voice.wav"
+    with wave.open(str(audio), "wb") as track:
+        track.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        track.writeframes(b"\x00\x00" * 800)
+    data = audio.read_bytes()
+    node_path = NODE + "/tasks/" + task["id"]
+    uploaded = portal.put(node_path + "/file?filename=voice.wav", headers=auth(secret), content=data)
+    completed = portal.post(node_path + "/complete", headers=auth(secret),
+                            json={"file_id": uploaded.json()["file_id"]})
+    assert completed.status_code == 200
+    assert portal.get(path + "/result", headers=key).content == data
+    assert portal.get(path + "/result", headers=auth(secret)).status_code == 403
+    assert portal.post(path + "/approve", headers=key).json()["state"] == "approved"

@@ -175,6 +175,8 @@ de una instancia local de confianza y `GENESIS_VISION_MODEL` con un modelo visua
 ya instalado en esa instancia. Pulsa **Analizar referencias** para iniciar el análisis.
 Los fotogramas se extraen con FFmpeg. Si falta el modelo, la orden conserva los
 originales. Los guiones admiten planificación y producción mediante un nodo
-Linux conectado con capacidad `script` y departamento Guion. Revisa el plan antes
-de enviar. El resto de tipos puede guardarse como borrador con referencias.
+Linux conectado con capacidad `script` y departamento Guion. La locución utiliza
+un NODE Android que anuncia `node_audio` dentro del departamento Audio: lee el
+texto de la orden y genera un WAV revisable. Revisa el plan antes de enviar.
+Los demás tipos pueden guardarse como borrador con referencias.
 PDF y un ejecutor 3D conectado a esta consola quedan pendientes.

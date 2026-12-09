@@ -38,7 +38,7 @@ final class ProductionOrders implements AutoCloseable {
     static final int PICK = 731;
     private static final String BASE = "/master/api/production/orders";
     private static final long LIMIT = 128L * 1024 * 1024;
-    private static final String[] LABELS = {"Guion", "Imagen", "Vídeo", "Audio", "Animación", "Personaje 3D", "Producción audiovisual"};
+    private static final String[] LABELS = {"Guion", "Imagen", "Vídeo", "Audio · Locución", "Animación", "Personaje 3D", "Producción audiovisual"};
     private static final String[] KINDS = {"script", "image", "video", "audio", "animation", "character3d", "production"};
 
     interface Preview { void open(String name, String extension, File file); }
@@ -205,6 +205,31 @@ final class ProductionOrders implements AutoCloseable {
         return "Referencia sin nombre";
     }
 
+    private void localPreview(Uri uri, LinearLayout row) {
+        android.widget.ImageView thumbnail = new android.widget.ImageView(activity);
+        TextView metadata = new TextView(activity);
+        row.addView(metadata);
+        if (android.os.Build.VERSION.SDK_INT >= 29) row.addView(thumbnail);
+        io.execute(() -> {
+            String type = activity.getContentResolver().getType(uri);
+            long size = -1;
+            try (Cursor cursor = activity.getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) size = cursor.getLong(0);
+            } catch (RuntimeException ignored) { }
+            String label = (type == null ? "" : type + " · ") + (size < 0 ? "Tamaño no disponible" : size + " B");
+            activity.runOnUiThread(() -> metadata.setText(label));
+            if (android.os.Build.VERSION.SDK_INT >= 29 && type != null && (type.startsWith("image/") || type.startsWith("video/"))) {
+                try {
+                    android.graphics.Bitmap image = activity.getContentResolver().loadThumbnail(uri,
+                        new android.util.Size(180, 120), null);
+                    activity.runOnUiThread(() -> {
+                        if (thumbnail.isAttachedToWindow()) thumbnail.setImageBitmap(image);
+                    });
+                } catch (IOException | RuntimeException ignored) { }
+            }
+        });
+    }
+
     private void list() {
         run(() -> request("GET", "", null), value -> {
             JSONArray rows = value.optJSONArray("orders");
@@ -268,6 +293,7 @@ final class ProductionOrders implements AutoCloseable {
             TextView filename = new TextView(activity);
             filename.setText(name(uri));
             fileList.addView(filename);
+            localPreview(uri, fileList);
             button(fileList, "Abrir original", () -> {
                 try {
                     activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, activity.getContentResolver().getType(uri))
@@ -286,9 +312,14 @@ final class ProductionOrders implements AutoCloseable {
         for (int i = 0; refs != null && i < refs.length(); i++) {
             JSONObject ref = refs.optJSONObject(i);
             if (ref != null) button(fileList, ref.optString("name") + " · " + ref.optLong("size") + " B · " + ref.optString("media_type"),
-                () -> openReference(orderId, ref));
+                () -> openVerified("/" + orderId + "/references/" + ref.optString("id"), ref, "name"));
         }
         JSONObject task = order.optJSONObject("task");
+        JSONObject result = task == null ? null : task.optJSONObject("result");
+        JSONObject artifact = result == null ? null : result.optJSONObject("artifact");
+        if (artifact != null && "completed".equals(task.optString("status")))
+            button(fileList, "Abrir resultado · " + artifact.optString("filename"),
+                () -> openVerified("/" + orderId + "/result", artifact, "filename"));
         String error = order.optString("client_error");
         status.setText(orderId + " · " + order.optString("state") + (error.isEmpty() ? "" : "\n" + error));
         report.setText("Nodo: " + order.optString("node_id", "No disponible") + "\n"
@@ -382,12 +413,12 @@ final class ProductionOrders implements AutoCloseable {
         return moved;
     }
 
-    private void openReference(String orderId, JSONObject ref) {
-        String name = ref.optString("name");
+    private void openVerified(String path, JSONObject ref, String nameKey) {
+        String name = ref.optString(nameKey);
         String extension = name.toLowerCase(Locale.ROOT).replaceFirst("^.*\\.", "");
         if (!extension.matches("png|jpg|jpeg|webp|mp4|mov|webm|wav|mp3|m4a|txt")) return;
         run(() -> {
-            HttpURLConnection conn = connect("GET", "/" + orderId + "/references/" + ref.getString("id"));
+            HttpURLConnection conn = connect("GET", path);
             File file = File.createTempFile("genesis-preview-", "." + extension, activity.getCacheDir());
             try {
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
