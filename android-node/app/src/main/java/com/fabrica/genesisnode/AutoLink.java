@@ -433,6 +433,7 @@ final class AutoLink {
             ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(memory);
             data.put("ram_available_mb", memory.availMem / 1048576);
+            data.put("ram_used_mb", (memory.totalMem - memory.availMem) / 1048576);
         }
         StatFs disk = new StatFs(context.getFilesDir().getAbsolutePath());
         data.put("disk_free_gb", disk.getAvailableBytes() / 1073741824.0);

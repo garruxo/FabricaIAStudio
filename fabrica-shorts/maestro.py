@@ -1018,8 +1018,9 @@ def synapse_topology():
                              AVG(updated_at-created_at) AS mean_elapsed_seconds
                              FROM tasks WHERE status='completed' AND assigned_node IS NOT NULL
                              GROUP BY assigned_node""").fetchall()
-        workflows = db.execute("""SELECT id,status,stage,created_at,updated_at FROM shorts_workflows
-                                  ORDER BY updated_at DESC LIMIT 50""").fetchall()
+        workflows = db.execute("""SELECT id,status,stage,created_at,updated_at,
+                                         script_task_id,audio_task_id,assets_task_id,render_task_id
+                                  FROM shorts_workflows ORDER BY updated_at DESC LIMIT 50""").fetchall()
     return {"type": "topology", **network, "workflows": [dict(row) for row in workflows],
             "performance": {row["assigned_node"]: dict(row) for row in stats},
             "central_telemetry": telemetry.measured_fields(telemetry.sample(SALIDA_DIR))}

@@ -114,7 +114,7 @@ app.add_api_route("/api/autolink/master/connect", master_link.enroll, methods=["
 MOBILE_ROUTES = {
     "GET": re.compile(r"/api/(estado|session|network|orchestra/plans|cluster/(departments|work/(tasks(/[^/]+/(artifact|council))?|reviews)|nodes/[^/]+/review-memory)|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
     "PUT": re.compile(r"/api/(cluster/nodes/[^/]+/(departments|review-memory/[0-9]+)|production/queue)"),
-    "POST": re.compile(r"/(crear-short-distribuido|api/(orchestra/plans(/[^/]+/approve)?|production/(queue|tasks/[^/]+/(retry|cancel))|cluster/work/tasks/[^/]+/(review|council|prerender|rewards)|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
+    "POST": re.compile(r"/(crear-short-distribuido|api/(orchestra/plans(/[^/]+/approve)?|production/(queue|tasks/[^/]+/(retry|cancel))|cluster/work/(orders|tasks/[^/]+/(review|council|prerender|rewards))|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
     "DELETE": re.compile(r"/api/(autolink/nodes/[^/]+|cluster/nodes/[^/]+/review-memory/[0-9]+)"),
 }
 
@@ -178,3 +178,5 @@ maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/approve", neural
 maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/reject", neural_core.mobile_reject, methods=["POST"])
 
 maestro_app.add_api_route("/api/cluster/work/tasks/{task_id}/artifact", neural_core.mobile_artifact, methods=["GET"])
+
+maestro_app.add_api_route("/api/cluster/work/orders", neural_core.mobile_order, methods=["POST"], status_code=202)

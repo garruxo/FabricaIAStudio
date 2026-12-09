@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import closing
 import io
+import json
 import os
 import time
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ import maestro
 import master_link
 import synapse
 import pairing
+import sentinel
 
 router = APIRouter()
 STATIC = Path(__file__).absolute().parent / "static"
@@ -169,6 +171,25 @@ def order(body: NodeOrder):
     return cluster.submit_task(cluster.TaskSubmission(kind=body.kind, payload={
         "instruction": body.instruction, "target_node_id": body.node_id
     }))
+
+
+def mobile_order(body: NodeOrder, request: Request):
+    mobile_role(request)
+    department = cluster.ANDROID_DEPARTMENTS.get(body.kind)
+    instruction = body.instruction.strip()
+    if not department or not instruction or not body.node_id:
+        raise HTTPException(422, "Indica un motor, un nodo y una instrucción compatibles.")
+    with closing(cluster.connect()) as db, db:
+        node = db.execute(
+            """SELECT n.capabilities FROM nodes n JOIN node_departments d ON d.node_id=n.id
+               WHERE n.id=? AND d.department=? AND n.status!='offline' AND n.last_seen>?""",
+            (body.node_id, department, time.time() - 90),
+        ).fetchone()
+        if not node or body.kind not in json.loads(node["capabilities"]):
+            raise HTTPException(409, "El nodo ya no está disponible para este motor.")
+        if sentinel.enabled() and not sentinel.active(db, body.node_id):
+            raise HTTPException(409, "El nodo necesita autorización vigente.")
+    return order(body.model_copy(update={"instruction": instruction}))
 
 
 def mobile_artifact(task_id: str, request: Request):
