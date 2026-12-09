@@ -45,7 +45,6 @@ public final class NeuralMap extends View {
     private float downX, downY, startX, startY;
     private boolean moved;
     private boolean stale = true;
-    private boolean nodesOnly;
     private String selected = "";
 
     interface Listener {
@@ -63,15 +62,11 @@ public final class NeuralMap extends View {
 
     void setListener(Listener listener) { this.listener = listener; }
 
-    void setNodesOnly() { nodesOnly = true; }
-
     public void setData(JSONArray nodes) {
         Map<String, Entity> previous = new HashMap<>(entities);
         entities.clear();
-        if (!nodesOnly) {
-            entities.put(CENTRAL, new Entity("GENESIS CENTRAL", 240, 218, CYAN, 32));
-            entities.put(FACTORY, new Entity("FÁBRICA IA", 240, 383, VIOLET, 23));
-        }
+        entities.put(CENTRAL, new Entity("GENESIS CENTRAL", 240, 218, CYAN, 32));
+        entities.put(FACTORY, new Entity("FÁBRICA IA", 240, 383, VIOLET, 23));
         int count = nodes == null ? 0 : nodes.length();
         for (int i = 0; i < count; i++) {
             JSONObject node = nodes.optJSONObject(i);
@@ -133,17 +128,15 @@ public final class NeuralMap extends View {
             JSONObject entry = history.optJSONObject(i);
             external |= entry != null && "production-client".equals(entry.optString("destination"));
         }
-        if (external && !nodesOnly) entities.put("production-client", new Entity("CLIENTE WEB", 394, 402, 0xff93adff, 12));
+        if (external) entities.put("production-client", new Entity("CLIENTE WEB", 394, 402, 0xff93adff, 12));
         else entities.remove("production-client");
         channels.clear();
         // Hilos estructurales: siempre visibles, incluso sin transferencias.
-        if (!nodesOnly) {
-            Entity center = entities.get(CENTRAL), factory = entities.get(FACTORY);
-            if (center != null && factory != null) channels.put(CENTRAL + ":" + FACTORY, new Channel(center, factory));
-            for (Map.Entry<String, Entity> node : entities.entrySet()) {
-                if (!CENTRAL.equals(node.getKey()) && !FACTORY.equals(node.getKey()))
-                    channels.put(node.getKey() + ":" + CENTRAL, new Channel(node.getValue(), center));
-            }
+        Entity center = entities.get(CENTRAL), factory = entities.get(FACTORY);
+        channels.put(CENTRAL + ":" + FACTORY, new Channel(center, factory));
+        for (Map.Entry<String, Entity> node : entities.entrySet()) {
+            if (!CENTRAL.equals(node.getKey()) && !FACTORY.equals(node.getKey()))
+                channels.put(node.getKey() + ":" + CENTRAL, new Channel(node.getValue(), center));
         }
         for (int i = 0; i < history.length(); i++) addChannel(history.optJSONObject(i));
         for (JSONObject transfer : active.values()) addChannel(transfer);
@@ -255,6 +248,9 @@ public final class NeuralMap extends View {
                 }
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
+                endTouch(false);
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
             case MotionEvent.ACTION_CANCEL:
                 endTouch(false);
                 return true;
@@ -267,11 +263,16 @@ public final class NeuralMap extends View {
                         selectAt((event.getX() - offsetX()) / factor, (event.getY() - offsetY()) / factor);
                         performClick();
                     }
-                }
+                } else if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 return true;
             default:
                 return true;
         }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (pointer != MotionEvent.INVALID_POINTER_ID) endTouch(false);
+        super.onDetachedFromWindow();
     }
 
     @Override public boolean performClick() { return super.performClick(); }
@@ -302,9 +303,17 @@ public final class NeuralMap extends View {
         }
         ink.setStyle(Paint.Style.FILL);
         for (Map.Entry<String, Entity> entry : entities.entrySet()) drawEntity(canvas, entry.getKey(), entry.getValue());
+        boolean animate = !stale && !active.isEmpty() && isAttachedToWindow() && isShown()
+            && getWindowVisibility() == VISIBLE && android.animation.ValueAnimator.areAnimatorsEnabled();
         for (JSONObject transfer : active.values()) {
             if (!stale && position(transfer)) {
-                ink.setColor(color(transfer.optString("kind")));
+                int tint = color(transfer.optString("kind"));
+                if (animate) {
+                    float wave = (float) Math.sin(android.os.SystemClock.uptimeMillis() / 180.0);
+                    ink.setColor(tint & 0x55ffffff);
+                    canvas.drawCircle(position[0], position[1], 10 + wave * 2, ink);
+                }
+                ink.setColor(tint);
                 canvas.drawCircle(position[0], position[1], 6, ink);
                 ink.setColor(Color.WHITE);
                 canvas.drawCircle(position[0], position[1], 2.4f, ink);
@@ -313,7 +322,7 @@ public final class NeuralMap extends View {
         label(canvas, stale ? "SYNAPSE SIN SEÑAL" : active.isEmpty() ? "SIN TRANSFERENCIAS ACTIVAS" : active.size() + " TRANSFERENCIAS ACTIVAS",
             240, 26, 12, SILVER);
         canvas.restore();
-
+        if (animate) postInvalidateDelayed(45);
     }
 
     private void drawEntity(Canvas canvas, String id, Entity node) {

@@ -486,6 +486,7 @@ def control_production_queue(body: QueueControlRequest):
 @app.post("/api/production/tasks/{task_id}/cancel", dependencies=[Depends(require_master_token)])
 def cancel_production_task(task_id: str):
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Tarea no encontrada.")
@@ -500,6 +501,7 @@ def cancel_production_task(task_id: str):
 @app.post("/api/production/tasks/{task_id}/retry", dependencies=[Depends(require_master_token)])
 def retry_production_task(task_id: str):
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Tarea no encontrada.")

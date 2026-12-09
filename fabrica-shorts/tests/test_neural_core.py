@@ -140,7 +140,13 @@ def test_master_mobile_orders_require_approved_compatible_node(portal):
                       json={"departments": ["audio"]}).status_code == 200
     response = portal.post(path, headers=auth(master), json=order)
     assert response.status_code == 202
+    edit = path + "/" + response.json()["task_id"]
+    change = {"node_id": node_id, "instruction": " Texto corregido. ", "priority": 2}
+    assert portal.put(edit, headers=auth(key), json=change).status_code == 403
+    assert portal.put(edit, headers=auth(master), json=change).status_code == 200
     task = portal.get(NODE + "/tasks/next", headers=auth(key)).json()["task"]
     assert task["task_id"] == response.json()["task_id"]
     assert task["kind"] == "node_audio"
-    assert task["payload"]["instruction"] == "Texto para voz."
+    assert task["payload"]["instruction"] == "Texto corregido."
+    assert task["payload"]["_priority"] == 2
+    assert portal.put(edit, headers=auth(master), json=change).status_code == 409

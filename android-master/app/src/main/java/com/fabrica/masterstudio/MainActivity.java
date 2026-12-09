@@ -730,10 +730,9 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void chooseOrderNode(String instruction, int choice, JSONObject network) {
-        if (!masterLink.hasCredential()) { message("Vincula MASTER con AutoLink para enviar órdenes al nodo."); return; }
+    private java.util.List<JSONObject> eligibleOrderNodes(JSONObject network, String engine) {
         JSONArray nodes = network.optJSONArray("nodes");
-        String engine = NODE_ENGINES[choice], department = choice == 1 ? "script" : "audio";
+        String department = "node_text".equals(engine) ? "script" : "audio";
         java.util.List<JSONObject> eligible = new java.util.ArrayList<>();
         for (int i = 0; nodes != null && i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
@@ -741,12 +740,75 @@ public class MainActivity extends Activity {
                     && includes(node.optJSONArray("capabilities"), engine)
                     && includes(node.optJSONArray("departments"), department)) eligible.add(node);
         }
-        if (eligible.isEmpty()) { message("Sin nodos Android conectados con motor " + engine + " y departamento " + department + "."); return; }
+        return eligible;
+    }
+
+    private void chooseOrderNode(String instruction, int choice, JSONObject network) {
+        if (!masterLink.hasCredential()) { message("Vincula MASTER con AutoLink para enviar órdenes al nodo."); return; }
+        String engine = NODE_ENGINES[choice];
+        java.util.List<JSONObject> eligible = eligibleOrderNodes(network, engine);
+        if (eligible.isEmpty()) { message("Sin nodos Android conectados y autorizados para " + ORDER_LABELS[choice] + "."); return; }
         String[] names = new String[eligible.size()];
         for (int i = 0; i < names.length; i++) names[i] = eligible.get(i).optString("name");
         new AlertDialog.Builder(this).setTitle("Elige el nodo para " + ORDER_LABELS[choice])
             .setItems(names, (dialog, index) -> confirmNodeOrder(instruction, choice, eligible.get(index)))
             .setNegativeButton("Cancelar", null).show();
+    }
+
+    private void editQueuedOrder(JSONObject task) {
+        request("GET", "/api/network", null, network -> {
+            java.util.List<JSONObject> nodes = eligibleOrderNodes(network, task.optString("kind"));
+            if (nodes.isEmpty()) { message("No hay nodos compatibles conectados."); return; }
+            LinearLayout form = new LinearLayout(this);
+            form.setOrientation(LinearLayout.VERTICAL);
+            form.setPadding(dp(18), 0, dp(18), 0);
+            EditText instruction = new EditText(this);
+            JSONObject payload = task.optJSONObject("payload");
+            instruction.setText(firstField(payload, "instruction"));
+            instruction.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});
+            form.addView(instruction);
+            form.addView(text("Nodo de destino", 13, TEXT, false));
+            Spinner target = new Spinner(this);
+            ArrayAdapter<String> names = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item);
+            String currentNode = firstField(payload, "target_node_id");
+            int selected = 0;
+            for (int i = 0; i < nodes.size(); i++) {
+                JSONObject node = nodes.get(i);
+                names.add(node.optString("name"));
+                if (currentNode.equals(node.optString("id"))) selected = i;
+            }
+            target.setAdapter(names);
+            target.setSelection(selected);
+            form.addView(target);
+            form.addView(text("Prioridad · 1 es la más alta", 13, TEXT, false));
+            Spinner priority = new Spinner(this);
+            ArrayAdapter<Integer> priorities = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item);
+            for (int number = 1; number <= 10; number++) priorities.add(number);
+            priority.setAdapter(priorities);
+            priority.setSelection(payload == null ? 4 : Math.max(0, Math.min(9, payload.optInt("_priority", 5) - 1)));
+            form.addView(priority);
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Editar orden en cola")
+                .setView(form).setNegativeButton("Cancelar", null).setPositiveButton("Guardar", null).create();
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String prompt = instruction.getText().toString().trim();
+                if (prompt.isEmpty()) { instruction.setError("Escribe una instrucción"); return; }
+                try {
+                    String destination = nodes.get(target.getSelectedItemPosition()).optString("id");
+                    JSONObject body = new JSONObject().put("instruction", prompt).put("node_id", destination)
+                        .put("priority", priority.getSelectedItemPosition() + 1);
+                    dialog.dismiss();
+                    request("PUT", "/api/cluster/work/orders/" + task.optString("id"), body.toString(), result -> {
+                        if ("Inicio".equals(currentPage)) {
+                            expandedHomeNode = result.optString("node_id");
+                            homeTasks = new JSONArray();
+                            renderHomeDetails();
+                            loadSelectedNodeTasks();
+                        }
+                    }, this::message);
+                } catch (org.json.JSONException invalid) { message("No se pudo preparar la edición."); }
+            });
+        }, this::message);
     }
 
     private void confirmNodeOrder(String instruction, int choice, JSONObject node) {
@@ -873,8 +935,31 @@ public class MainActivity extends Activity {
             showStoredArtifact(nodeCard, task.optString("id"), result);
             showNodeText(nodeCard, "REVISIÓN DE", firstField(task, "revision_of"));
             showNodeText(nodeCard, "OBSERVACIONES", firstField(task, "master_feedback"));
-            if ("completed".equals(task.optString("status"))) {
-                String taskId = task.optString("id");
+            String taskStatus = task.optString("status");
+            String taskId = task.optString("id");
+            if (taskId.matches("[0-9a-f-]{36}")) {
+                if (masterLink.hasCredential() && "queued".equals(taskStatus)
+                        && java.util.Arrays.asList(NODE_ENGINES).contains(task.optString("kind", "unknown"))
+                        && !task.optString("kind").isEmpty()) {
+                    Button edit = secondaryButton("Cambiar instrucciones, nodo o prioridad");
+                    edit.setOnClickListener(v -> editQueuedOrder(task));
+                    nodeCard.addView(edit);
+                }
+                if ("queued".equals(taskStatus) || "failed".equals(taskStatus)) {
+                    boolean queued = "queued".equals(taskStatus);
+                    String label = queued ? "Cancelar tarea en cola" : "Reintentar tarea";
+                    Button control = secondaryButton(label);
+                    control.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(label)
+                        .setMessage(taskId).setNegativeButton("Volver", null)
+                        .setPositiveButton("Confirmar", (dialog, which) -> request("POST",
+                            "/api/production/tasks/" + taskId + (queued ? "/cancel" : "/retry"),
+                            "{}", resultState -> loadSelectedNodeTasks(), this::message)).show());
+                    nodeCard.addView(control);
+                } else if ("running".equals(taskStatus)) {
+                    nodeCard.addView(text("Este motor no admite pausa individual ni límites de recursos desde MASTER.", 12, MUTED, false));
+                }
+            }
+            if ("completed".equals(taskStatus)) {
                 if (task.optString("kind").matches("script|text")) {
                     Button council = secondaryButton("Consejo de revisión");
                     council.setOnClickListener(v -> openTaskCouncil(taskId));

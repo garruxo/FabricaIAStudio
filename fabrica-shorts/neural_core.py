@@ -173,23 +173,55 @@ def order(body: NodeOrder):
     }))
 
 
+def require_mobile_engine(db, node_id: str, kind: str):
+    department = cluster.ANDROID_DEPARTMENTS.get(kind)
+    if not department or not node_id.startswith("android-"):
+        raise HTTPException(422, "Indica un motor y un nodo compatibles.")
+    node = db.execute(
+        """SELECT n.capabilities FROM nodes n JOIN node_departments d ON d.node_id=n.id
+           WHERE n.id=? AND d.department=? AND n.status!='offline' AND n.last_seen>?""",
+        (node_id, department, time.time() - 90),
+    ).fetchone()
+    if not node or kind not in json.loads(node["capabilities"]):
+        raise HTTPException(409, "El nodo ya no está disponible para este motor.")
+    if sentinel.enabled() and not sentinel.active(db, node_id):
+        raise HTTPException(409, "El nodo necesita autorización vigente.")
+
+
 def mobile_order(body: NodeOrder, request: Request):
     mobile_role(request)
-    department = cluster.ANDROID_DEPARTMENTS.get(body.kind)
     instruction = body.instruction.strip()
-    if not department or not instruction or not body.node_id:
-        raise HTTPException(422, "Indica un motor, un nodo y una instrucción compatibles.")
-    with closing(cluster.connect()) as db, db:
-        node = db.execute(
-            """SELECT n.capabilities FROM nodes n JOIN node_departments d ON d.node_id=n.id
-               WHERE n.id=? AND d.department=? AND n.status!='offline' AND n.last_seen>?""",
-            (body.node_id, department, time.time() - 90),
-        ).fetchone()
-        if not node or body.kind not in json.loads(node["capabilities"]):
-            raise HTTPException(409, "El nodo ya no está disponible para este motor.")
-        if sentinel.enabled() and not sentinel.active(db, body.node_id):
-            raise HTTPException(409, "El nodo necesita autorización vigente.")
+    if not instruction or not body.node_id:
+        raise HTTPException(422, "Indica un nodo y una instrucción.")
+    with closing(cluster.connect()) as db:
+        require_mobile_engine(db, body.node_id, body.kind)
     return order(body.model_copy(update={"instruction": instruction}))
+
+
+class OrderUpdate(BaseModel):
+    instruction: str = Field(min_length=1, max_length=1500)
+    node_id: str = Field(min_length=1, max_length=100)
+    priority: int = Field(ge=1, le=10)
+
+
+def update_mobile_order(task_id: str, body: OrderUpdate, request: Request):
+    mobile_role(request)
+    instruction = body.instruction.strip()
+    if not instruction:
+        raise HTTPException(422, "Indica una instrucción.")
+    with closing(cluster.connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        task = db.execute("SELECT kind, status, payload FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if task["status"] != "queued":
+            raise HTTPException(409, "Solo se pueden reasignar o editar tareas en cola.")
+        require_mobile_engine(db, body.node_id, task["kind"])
+        payload = json.loads(task["payload"])
+        payload.update(instruction=instruction, target_node_id=body.node_id, _priority=body.priority)
+        db.execute("UPDATE tasks SET payload=?, updated_at=? WHERE id=?",
+                   (json.dumps(payload), time.time(), task_id))
+    return {"task_id": task_id, "status": "queued", "node_id": body.node_id}
 
 
 def mobile_artifact(task_id: str, request: Request):

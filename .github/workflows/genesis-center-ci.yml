@@ -44,7 +44,21 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build debug APK
-        run: gradle -p "${{ matrix.module }}" --no-daemon :app:assembleDebug
+        env:
+          MODULE: ${{ matrix.module }}
+        run: |
+          set -o pipefail
+          gradle -p "$MODULE" --no-daemon :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log" || {
+            awk -v root="$GITHUB_WORKSPACE/" '
+              /:[0-9]+: error:/ {
+                sub(root, "")
+                split($0, error, ":")
+                message = substr($0, index($0, ": error:") + 9)
+                gsub(/%/, "%25", message)
+                printf "::error file=%s,line=%s::%s\n", error[1], error[2], message
+              }' "$RUNNER_TEMP/gradle-build.log"
+            exit 1
+          }
       - name: Verify debug APK and build unsigned candidate
         env:
           MODULE: ${{ matrix.module }}
