@@ -1415,9 +1415,15 @@ public class MainActivity extends Activity {
         if (masterLink.hasCredential()) {
             Button forget = secondaryButton("Olvidar vinculación");
             forget.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setMessage("¿Olvidar la vinculación de este MASTER?")
+                .setTitle("Restablecer vinculación del móvil")
+                .setMessage("Se borrarán solo las credenciales de este móvil y se creará una identidad nueva al conectar. Para invalidar el acceso anterior, revoca también este MASTER desde Kali. La nueva conexión requerirá aprobación.")
                 .setNegativeButton("Cancelar", null)
-                .setPositiveButton("Olvidar", (dialog, which) -> masterLink.forget())
+                .setPositiveButton("Restablecer", (dialog, which) -> {
+                    masterLink.forget();
+                    prefs().edit().remove(SERVER_KEY).remove(TOKEN_KEY).apply();
+                    currentPage = "Inicio";
+                    renderPage();
+                })
                 .show());
             c.addView(forget);
         }
