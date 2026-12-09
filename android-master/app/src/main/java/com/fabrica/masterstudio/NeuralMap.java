@@ -44,6 +44,7 @@ public final class NeuralMap extends View {
     private boolean stale = true;
     private boolean nodesOnly;
     private String selected = "";
+    private long animationStart = android.os.SystemClock.uptimeMillis();
 
     interface Listener {
         void selected(String id, JSONObject transfer);
@@ -144,6 +145,15 @@ public final class NeuralMap extends View {
         if (external && !nodesOnly) entities.put("production-client", new Entity("CLIENTE WEB", 394, 402, 0xff93adff, 12));
         else entities.remove("production-client");
         channels.clear();
+        // Hilos estructurales: siempre visibles, incluso sin transferencias.
+        if (!nodesOnly) {
+            Entity center = entities.get(CENTRAL), factory = entities.get(FACTORY);
+            if (center != null && factory != null) channels.put(CENTRAL + ":" + FACTORY, new Channel(center, factory));
+            for (Map.Entry<String, Entity> node : entities.entrySet()) {
+                if (!CENTRAL.equals(node.getKey()) && !FACTORY.equals(node.getKey()))
+                    channels.put(node.getKey() + ":" + CENTRAL, new Channel(node.getValue(), center));
+            }
+        }
         for (int i = 0; i < history.length(); i++) addChannel(history.optJSONObject(i));
         for (JSONObject transfer : active.values()) addChannel(transfer);
     }
@@ -214,6 +224,7 @@ public final class NeuralMap extends View {
         ink.setStrokeWidth(1);
         for (int i = 0; i < 10; i++) canvas.drawLine(18, 245 + i * 19, 462, 245 + i * 19, ink);
         for (int i = -7; i <= 7; i++) canvas.drawLine(240 + i * 12, 208, 240 + i * 39, 460, ink);
+        float phase = ((android.os.SystemClock.uptimeMillis() - animationStart) % 4000L) / 4000f;
         ink.setStyle(Paint.Style.STROKE);
         for (Channel path : channels.values()) {
             ink.setStrokeWidth(7);
@@ -222,6 +233,15 @@ public final class NeuralMap extends View {
             ink.setStrokeWidth(1.4f);
             ink.setColor(0x9466c8ed);
             canvas.drawPath(path.path, ink);
+            // Pulso holográfico por cada enlace físico/lógico conocido.
+            if (!stale && path.measure.getPosTan(path.measure.getLength() * phase, position, null)) {
+                ink.setStyle(Paint.Style.FILL);
+                ink.setColor(0x885ceaff);
+                canvas.drawCircle(position[0], position[1], 5.5f, ink);
+                ink.setColor(0xffe8ffff);
+                canvas.drawCircle(position[0], position[1], 2.2f, ink);
+                ink.setStyle(Paint.Style.STROKE);
+            }
         }
         ink.setStyle(Paint.Style.FILL);
         for (Map.Entry<String, Entity> entry : entities.entrySet()) drawEntity(canvas, entry.getKey(), entry.getValue());
@@ -236,6 +256,7 @@ public final class NeuralMap extends View {
         label(canvas, stale ? "SYNAPSE SIN SEÑAL" : active.isEmpty() ? "SIN TRANSFERENCIAS ACTIVAS" : active.size() + " TRANSFERENCIAS ACTIVAS",
             240, 26, 12, SILVER);
         canvas.restore();
+        if (getWindowVisibility() == VISIBLE && isShown()) postInvalidateDelayed(45);
     }
 
     private void drawEntity(Canvas canvas, String id, Entity node) {
@@ -255,9 +276,23 @@ public final class NeuralMap extends View {
             canvas.drawRoundRect(x - r, y - r, x + r, y + r, 5, 5, ink);
         }
         ink.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(x, y, r * .52f, ink);
-        ink.setColor(0xffedffff);
-        canvas.drawCircle(x, y, r * .16f, ink);
+        if (!CENTRAL.equals(id) && !FACTORY.equals(id)) {
+            // Figura holográfica en miniatura: cabeza, torso, brazos y piernas.
+            float bob = (float) Math.sin((android.os.SystemClock.uptimeMillis() - animationStart) / 580.0 + x) * 1.4f;
+            ink.setColor(node.color);
+            canvas.drawCircle(x, y - 5 + bob, 3.2f, ink);
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeWidth(1.7f);
+            canvas.drawLine(x, y - 1 + bob, x, y + 7 + bob, ink);
+            canvas.drawLine(x - 5, y + 1 + bob, x + 5, y + 1 + bob, ink);
+            canvas.drawLine(x, y + 7 + bob, x - 4, y + 11 + bob, ink);
+            canvas.drawLine(x, y + 7 + bob, x + 4, y + 11 + bob, ink);
+            ink.setStyle(Paint.Style.FILL);
+        } else {
+            canvas.drawCircle(x, y, r * .52f, ink);
+            ink.setColor(0xffedffff);
+            canvas.drawCircle(x, y, r * .16f, ink);
+        }
         String label = node.name.length() > 19 ? node.name.substring(0, 18) + "…" : node.name;
         label(canvas, label, x, y + r * 1.35f + 13, r > 20 ? 13 : 10, SILVER);
     }
