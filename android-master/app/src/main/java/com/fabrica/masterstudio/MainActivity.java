@@ -624,6 +624,20 @@ public class MainActivity extends Activity {
 
     private void renderHome() {
         nav.setVisibility(View.GONE);
+        // Acceso directo a órdenes: no ocultar el control de producción tras otros módulos.
+        LinearLayout commandPanel = card();
+        commandPanel.addView(text("CENTRO DE ÓRDENES · MASTER", 19, TEXT, true));
+        commandPanel.addView(text("Envía una orden real de vídeo a GÉNESIS y sigue su ejecución.", 13, MUTED, false));
+        Button sendOrder = actionButton("DAR ORDEN DE PRODUCCIÓN");
+        sendOrder.setOnClickListener(v -> createDistributedShort());
+        commandPanel.addView(sendOrder);
+        Button orchestraOrder = secondaryButton("NUEVO OBJETIVO PARA AGENTES");
+        orchestraOrder.setOnClickListener(v -> openOrchestra());
+        commandPanel.addView(orchestraOrder);
+        Button productionStatus = secondaryButton("VER ESTADO DE PRODUCCIÓN");
+        productionStatus.setOnClickListener(v -> { openStudioPage("Production Flow"); refreshNetwork(); });
+        commandPanel.addView(productionStatus);
+        content.addView(commandPanel);
         JSONArray nodes = connectedNodes(lastNetwork.optJSONArray("nodes"));
         if (homeMap == null) {
             homeMap = new NeuralMap(this);
