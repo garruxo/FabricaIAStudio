@@ -343,6 +343,10 @@ def claim_for(node_id: str, *, android=False):
         department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
         allowed = (allowed & {"text", "review", "metadata", "node_setup"}) | department_tasks
         db.execute("""UPDATE tasks SET payload=json_set(payload,'$.ai_provider','local','$.ai_model','') WHERE status='queued' AND json_extract(payload,'$.ai_provider')='cloud'""")
+        if not android:
+            from orchestra import reconcile, schema
+            schema(db)
+            reconcile(db)
         db.commit()
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              AND (kind IN ('node_image','node_video','node_audio','node_text'))=?

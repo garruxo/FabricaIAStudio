@@ -280,6 +280,56 @@ public class MainActivity extends Activity {
         if ("Production Flow".equals(page)) refreshNetwork();
     }
 
+    private void openOrchestra() {
+        request("GET", "/api/orchestra/plans", null, data -> {
+            JSONArray plans = data.optJSONArray("plans");
+            int count = plans == null ? 0 : plans.length();
+            String[] labels = new String[count];
+            for (int i = 0; i < count; i++) {
+                JSONObject plan = plans.optJSONObject(i);
+                labels[i] = plan.optString("objective") + " · " + plan.optString("state");
+            }
+            new AlertDialog.Builder(this).setTitle("Orquesta de agentes")
+                .setItems(labels, (dialog, index) -> showOrchestraPlan(plans.optJSONObject(index)))
+                .setNeutralButton("Actualizar", (dialog, button) -> openOrchestra())
+                .setNegativeButton("Cerrar", null)
+                .setPositiveButton("Nuevo objetivo", (dialog, button) -> {
+                    EditText objective = new EditText(this);
+                    objective.setHint("Describe la producción");
+                    new AlertDialog.Builder(this).setTitle("Objetivo editorial").setView(objective)
+                        .setNegativeButton("Cancelar", null)
+                        .setPositiveButton("Asignar", (entry, key) -> {
+                            JSONObject body = new JSONObject();
+                            try { body.put("objective", objective.getText().toString()); }
+                            catch (org.json.JSONException invalid) { return; }
+                            request("POST", "/api/orchestra/plans", body.toString(), result -> openOrchestra(), this::message);
+                        }).show();
+                }).show();
+        }, this::message);
+    }
+
+    private void showOrchestraPlan(JSONObject plan) {
+        StringBuilder text = new StringBuilder(plan.optString("objective"));
+        JSONArray steps = plan.optJSONArray("steps");
+        if (steps != null) for (int i = 0; i < steps.length(); i++) {
+            JSONObject step = steps.optJSONObject(i);
+            if (step == null) continue;
+            text.append("\n\n").append(step.optString("agent")).append(" · ").append(step.optString("status"));
+            JSONObject result = step.optJSONObject("result");
+            if (result != null) text.append("\n").append(result.optString("output"));
+            String error = firstField(step, "error");
+            if (!error.isEmpty()) text.append("\n").append(error);
+        }
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Plan editorial")
+            .setMessage(text.toString()).setNegativeButton("Volver", (d, w) -> openOrchestra());
+        if ("review".equals(plan.optString("state"))) {
+            dialog.setPositiveButton("Aprobar plan", (d, w) ->
+                request("POST", "/api/orchestra/plans/" + plan.optString("id") + "/approve", "{}",
+                        result -> openOrchestra(), this::message));
+        }
+        dialog.show();
+    }
+
     private void renderCinemaStudio() {
         LinearLayout panel = card();
         panel.addView(text("CINEMA STUDIO", 22, TEXT, true));
@@ -287,6 +337,9 @@ public class MainActivity extends Activity {
         Button order = actionButton("Crear una producción");
         order.setOnClickListener(v -> createDistributedShort());
         panel.addView(order);
+        Button orchestra = secondaryButton("Orquesta de agentes");
+        orchestra.setOnClickListener(v -> openOrchestra());
+        panel.addView(orchestra);
         Button nodes = secondaryButton("Seleccionar nodos y departamentos");
         nodes.setOnClickListener(v -> openStudioPage("Nodos"));
         panel.addView(nodes);
@@ -1435,7 +1488,7 @@ public class MainActivity extends Activity {
             });
             c.addView(connect);
         }
-        Button upgrades = secondaryButton("EVOLUTION");
+        Button upgrades = secondaryButton("Buscar actualizaciones");
         upgrades.setOnClickListener(v -> evolution.open());
         c.addView(upgrades);
         Button test = secondaryButton("Probar conexión");

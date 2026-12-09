@@ -61,7 +61,10 @@ app = FastAPI(
     description="Centralita local para coordinar departamentos y trabajadores de IA.",
 )
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+from orchestra import router as orchestra_router
+
 app.include_router(cluster_router)
+app.include_router(orchestra_router)
 app.include_router(intelligence_router)
 
 

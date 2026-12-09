@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
         autoLink = new AutoLink(this, connect, link, engines, activity, resources, evolution);
         button(connection, "Descubrir, escanear QR o usar IP").setOnClickListener(v ->
             com.fabrica.autolink.PairingUi.methods(this, () -> autoLink.connect(null), autoLink::connect));
-        button(connection, "EVOLUTION").setOnClickListener(v -> evolution.open());
+        button(connection, "Buscar actualizaciones").setOnClickListener(v -> evolution.open());
         boolean enabled = getPreferences(MODE_PRIVATE).getBoolean("accept_tasks", false);
         accept.setChecked(enabled);
         autoLink.acceptTasks(enabled);

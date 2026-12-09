@@ -112,9 +112,9 @@ app.add_api_route("/api/autolink/master/connect", master_link.enroll, methods=["
 
 # The mobile transport exposes only the routes used by MASTER.
 MOBILE_ROUTES = {
-    "GET": re.compile(r"/api/(estado|session|network|cluster/(departments|work/(tasks(/[^/]+/(artifact|council))?|reviews)|nodes/[^/]+/review-memory)|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
+    "GET": re.compile(r"/api/(estado|session|network|orchestra/plans|cluster/(departments|work/(tasks(/[^/]+/(artifact|council))?|reviews)|nodes/[^/]+/review-memory)|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
     "PUT": re.compile(r"/api/(cluster/nodes/[^/]+/(departments|review-memory/[0-9]+)|production/queue)"),
-    "POST": re.compile(r"/(crear-short-distribuido|api/(production/(queue|tasks/[^/]+/(retry|cancel))|cluster/work/tasks/[^/]+/(review|council|prerender|rewards)|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
+    "POST": re.compile(r"/(crear-short-distribuido|api/(orchestra/plans(/[^/]+/approve)?|production/(queue|tasks/[^/]+/(retry|cancel))|cluster/work/tasks/[^/]+/(review|council|prerender|rewards)|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
     "DELETE": re.compile(r"/api/(autolink/nodes/[^/]+|cluster/nodes/[^/]+/review-memory/[0-9]+)"),
 }
 
