@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private LinearLayout currentWork;
     private android.widget.VideoView playing;
+    private File remotePreview;
     private android.net.Uri exportDestination;
 
     @Override protected void onStart() { super.onStart(); autoLink.start(); }
@@ -38,7 +39,14 @@ public class MainActivity extends Activity {
         autoLink.stop();
         super.onStop();
     }
-    @Override protected void onDestroy() { autoLink.close(); evolution.close(); executor.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        autoLink.close();
+        evolution.close();
+        executor.shutdownNow();
+        if (playing != null) playing.stopPlayback();
+        if (remotePreview != null) remotePreview.delete();
+        super.onDestroy();
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,7 +88,13 @@ public class MainActivity extends Activity {
         LinearLayout hardware = card(panel, "Recursos");
         TextView resources = label("Midiendo recursos locales…", 14, MUTED, false);
         hardware.addView(resources);
-        autoLink = new AutoLink(this, connect, link, engines, activity, resources, evolution);
+        autoLink = new AutoLink(this, connect, link, engines, activity, resources, evolution,
+            message -> { if (!isDestroyed()) beginPreview(message); }, file -> {
+                if (isDestroyed()) { file.delete(); return; }
+                showLocalResult(file);
+                if (remotePreview != null) remotePreview.delete();
+                remotePreview = file;
+            });
         button(connection, "Descubrir, escanear QR o usar IP").setOnClickListener(v ->
             com.fabrica.autolink.PairingUi.methods(this, () -> autoLink.connect(null), autoLink::connect));
         button(connection, "Buscar actualizaciones").setOnClickListener(v -> evolution.open());
@@ -161,7 +175,7 @@ public class MainActivity extends Activity {
     }
 
     private void showLocalResult(File file) {
-        beginPreview("Resultado local · " + file.getName());
+        beginPreview("Último resultado disponible · " + file.getName());
         String name = file.getName();
         if (name.endsWith(".png")) {
             android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeFile(file.getPath());

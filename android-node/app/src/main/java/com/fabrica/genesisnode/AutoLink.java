@@ -52,6 +52,8 @@ final class AutoLink {
     private final com.fabrica.autolink.Evolution evolution;
     private final TextView activity;
     private final TextView resources;
+    private final java.util.function.Consumer<String> previewStarted;
+    private final java.util.function.Consumer<File> previewReady;
     private volatile boolean acceptsTasks;
     private String pendingTask;
     private String pendingFile;
@@ -65,7 +67,8 @@ final class AutoLink {
     private long cpuAt, cpuConsumed;
     private Double cpuPercent;
 
-    AutoLink(Context context, Button connectButton, TextView status, NodeEngines engines, TextView activity, TextView resources, com.fabrica.autolink.Evolution evolution) {
+    AutoLink(Context context, Button connectButton, TextView status, NodeEngines engines, TextView activity, TextView resources, com.fabrica.autolink.Evolution evolution,
+             java.util.function.Consumer<String> previewStarted, java.util.function.Consumer<File> previewReady) {
         this.context = context.getApplicationContext();
         this.preferences = context.getSharedPreferences("autolink", Context.MODE_PRIVATE);
         this.connectButton = connectButton;
@@ -74,6 +77,8 @@ final class AutoLink {
         this.evolution = evolution;
         this.activity = activity;
         this.resources = resources;
+        this.previewStarted = previewStarted;
+        this.previewReady = previewReady;
         connectButton.setOnClickListener(view -> {
             if (!preferences.contains("secret")) {
                 begin();
@@ -282,8 +287,11 @@ final class AutoLink {
             File result = null;
             boolean computed = false;
             try {
-                work("Procesando " + task.getString("kind"));
-                result = engines.execute(task.getString("kind"), task.getJSONObject("payload").getString("instruction"));
+                String kind = task.getString("kind");
+                work("Procesando " + kind);
+                ui.post(() -> previewStarted.accept(kind + " · " + id + "\nAún no hay un avance disponible"));
+                result = engines.execute(kind, task.getJSONObject("payload").getString("instruction"));
+                cachePreview(result);
                 computed = true;
                 if (!current(session)) return;
                 pendingFile = upload(id, result, session);
@@ -299,6 +307,19 @@ final class AutoLink {
             }
         } finally {
             engines.release();
+        }
+    }
+
+    private void cachePreview(File result) {
+        File cached = null;
+        try {
+            String name = result.getName();
+            cached = File.createTempFile("genesis-node-preview-", name.substring(name.lastIndexOf('.')), context.getCacheDir());
+            java.nio.file.Files.copy(result.toPath(), cached.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            File ready = cached;
+            ui.post(() -> previewReady.accept(ready));
+        } catch (java.io.IOException | RuntimeException error) {
+            if (cached != null) cached.delete();
         }
     }
 
