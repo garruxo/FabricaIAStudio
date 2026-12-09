@@ -11,39 +11,78 @@
   <title>MASTER STUDIO AI</title>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">M</span><span>MASTER <b>STUDIO AI</b><small>CENTRALITA DE PRODUCCIÓN</small></span></a>
-    <div class="top-actions"><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
-  </header>
-  <main class="shell">
-    <section class="hero">
-      <div><p class="eyebrow">NODO PRINCIPAL · CONTROL LOCAL</p><h1>Centro de mando</h1><p class="sub">Coordina tus departamentos de IA desde el móvil o desde el PC. El procesamiento permanece en el servidor central.</p></div>
-      <div class="hero-chip"><span class="pulse"></span> CONTROL CENTRALIZADO</div>
-    </section>
-    <section id="login" class="panel login-panel">
-      <div><h2>Conectar con el servidor</h2><p>Introduce el token configurado en el archivo <code>.env</code> del PC.</p></div>
-      <form id="token-form" class="token-form"><input id="token" type="password" autocomplete="current-password" placeholder="Token de acceso" required><button class="button" type="submit">Conectar</button></form>
+  <!-- ═══ LOGIN ═══ -->
+  <section id="login" class="login-screen">
+    <div class="login-box">
+      <div class="login-brand">
+        <span class="brand-mark genesis-core-mini">G</span>
+        <div><b>GÉNESIS</b><small>MASTER STUDIO AI</small></div>
+      </div>
+      <form id="token-form" class="token-form">
+        <input id="token" type="password" autocomplete="current-password" placeholder="Token de acceso" required>
+        <button class="button" type="submit">Conectar</button>
+      </form>
       <p id="login-error" class="error" role="status"></p>
-    </section>
-    <div id="dashboard" class="hidden">
-      <section class="stats">
-        <article class="stat panel"><span>Centralita</span><strong id="master-status">—</strong><small>API principal</small></article>
-        <article class="stat panel"><span>Cola de trabajo</span><strong id="redis-status">—</strong><small>Redis / Celery</small></article>
-        <article class="stat panel"><span>Nodos activos</span><strong id="node-count">0</strong><small>Trabajadores conectados</small></article>
-      </section>
-      <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
-      <section id="modules" class="module-grid"></section>
-      <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
-      <section class="panel create-panel">
-        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor. El PC genera el guion, la voz, los subtítulos y el vídeo.</p></div>
-        <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
-      </section>
-      <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
-      <section id="jobs" class="jobs panel"><p class="empty">Todavía no hay trabajos en esta sesión.</p></section>
-      <footer><span>MASTER STUDIO AI · LAN FIRST</span><button id="logout" class="link-button">Desconectar</button></footer>
     </div>
-    <p class="footnote">Acceso previsto para una red local de confianza. No publiques el puerto del servidor en Internet sin HTTPS, cortafuegos y una capa de acceso segura.</p>
-  </main>
+  </section>
+
+  <!-- ═══ MAIN APP (hidden until login) ═══ -->
+  <div id="app" class="hidden">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark genesis-core-mini topbar-core">G</span>
+        <span class="topbar-title">GÉNESIS</span>
+      </div>
+      <div class="top-actions">
+        <span id="connection" class="pill muted">SIN CONECTAR</span>
+        <button id="btn-settings" class="icon-btn" title="Ajustes">⚙</button>
+        <button id="btn-canvas" class="icon-btn hidden" title="Volver al mapa">◉</button>
+        <button id="install" class="button secondary hidden">Instalar</button>
+      </div>
+    </header>
+
+    <!-- ═══ CANVAS VIEW (main screen) ═══ -->
+    <section id="view-canvas" class="view active">
+      <canvas id="node-canvas"></canvas>
+      <!-- Telemetry popup (shown on double-tap) -->
+      <div id="telemetry" class="telemetry-popup hidden">
+        <div class="telemetry-header">
+          <span id="tele-icon" class="tele-icon"></span>
+          <h3 id="tele-name"></h3>
+          <button id="tele-close" class="tele-close">✕</button>
+        </div>
+        <div id="tele-body" class="tele-body"></div>
+      </div>
+    </section>
+
+    <!-- ═══ SETTINGS VIEW ═══ -->
+    <section id="view-settings" class="view hidden">
+      <div class="settings-shell">
+        <section class="section-head"><div><p class="eyebrow">SISTEMA</p><h2>Estado del servidor</h2></div></section>
+        <section class="stats">
+          <article class="stat panel"><span>Centralita</span><strong id="master-status">—</strong><small>API principal</small></article>
+          <article class="stat panel"><span>Cola de trabajo</span><strong id="redis-status">—</strong><small>Redis / Celery</small></article>
+          <article class="stat panel"><span>Nodos activos</span><strong id="node-count">0</strong><small>Trabajadores conectados</small></article>
+        </section>
+
+        <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
+        <section id="modules" class="module-grid"></section>
+
+        <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
+        <section class="panel create-panel">
+          <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor para producir un Short.</p></div>
+          <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
+        </section>
+
+        <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
+        <section id="jobs" class="jobs panel"><p class="empty">Sin trabajos en esta sesión.</p></section>
+
+        <footer><span>GÉNESIS · LAN FIRST</span><button id="logout" class="link-button">Desconectar</button></footer>
+      </div>
+    </section>
+  </div>
+
   <script src="/static/app.js" defer></script>
 </body>
 </html>
