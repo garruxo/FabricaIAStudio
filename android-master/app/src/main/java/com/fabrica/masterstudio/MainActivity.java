@@ -41,9 +41,9 @@ public class MainActivity extends Activity {
     private final int PANEL = Color.rgb(10, 22, 43);
     private final int PANEL2 = Color.rgb(22, 36, 57);
     private final int TEXT = Color.rgb(238, 244, 252);
-    private final int MUTED = Color.rgb(145, 163, 187);
+    private static final int MUTED = Color.rgb(145, 163, 187);
     private final int ACCENT = Color.rgb(104, 85, 180);
-    private final int GREEN = Color.rgb(66, 207, 151);
+    private static final int GREEN = Color.rgb(66, 207, 151);
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LinearLayout root, content, nav;
     private TextView connection, pageTitle;
@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
     private AlertDialog pairingDialog;
     private MasterLink masterLink;
     private com.fabrica.autolink.Evolution evolution;
+    private GitHubUpdates githubUpdates;
     private String linkStatus = "Pulsa Conectar para vincular MASTER.";
     private TextView enrollmentStatus;
     private Button connectButton;
@@ -159,6 +160,7 @@ public class MainActivity extends Activity {
             @Override public void status(String state, boolean connected) { showSynapseStatus(state, connected); }
         });
         evolution = new com.fabrica.autolink.Evolution(this, "master", () -> true, () -> {});
+        githubUpdates = new GitHubUpdates(this);
         masterLink = new MasterLink(this, this::updateLink);
         buildShell();
         if (legacyConfigured() && !masterLink.hasCredential()) refreshAll();
@@ -1807,8 +1809,11 @@ public class MainActivity extends Activity {
             c.addView(connect);
         }
         Button upgrades = secondaryButton("Buscar actualizaciones");
-        upgrades.setOnClickListener(v -> evolution.open());
+        upgrades.setOnClickListener(v -> githubUpdates.open());
         c.addView(upgrades);
+        Button kaliUpgrades = secondaryButton("Actualizaciones autorizadas desde Kali");
+        kaliUpgrades.setOnClickListener(v -> evolution.open());
+        c.addView(kaliUpgrades);
         Button test = secondaryButton("Probar conexión");
         test.setOnClickListener(v -> refreshAll());
         c.addView(test);
@@ -1938,5 +1943,5 @@ public class MainActivity extends Activity {
         if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
     }
 
-    @Override protected void onDestroy() { synapse.stop(); evolution.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onDestroy() { synapse.stop(); evolution.close(); githubUpdates.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }

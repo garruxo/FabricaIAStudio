@@ -223,8 +223,12 @@ public final class Evolution implements AutoCloseable {
         throw new IOException("El paquete no coincide con esta aplicación.");
     }
 
-    @SuppressWarnings("deprecation")
     private void verifyApk(File path, long build) throws Exception {
+        verifyApk(activity, path, build);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void verifyApk(Activity activity, File path, long build) throws Exception {
         PackageManager manager = activity.getPackageManager();
         PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNATURES);
         PackageInfo candidate = manager.getPackageArchiveInfo(path.getAbsolutePath(), PackageManager.GET_SIGNATURES);
