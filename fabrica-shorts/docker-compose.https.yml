@@ -4,6 +4,8 @@ services:
       file: docker-compose.yml
       service: maestro
     command: ["uvicorn", "portal_server:app", "--host", "0.0.0.0", "--port", "8443", "--ssl-certfile", "/certificates/server.crt", "--ssl-keyfile", "/certificates/server.key", "--no-access-log", "--no-proxy-headers"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl, socket; from autolink_discovery import fingerprint; import hashlib; context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); context.check_hostname=False; context.verify_mode=ssl.CERT_NONE; connection=context.wrap_socket(socket.create_connection(('127.0.0.1',8443),2)); assert hashlib.sha256(connection.getpeercert(binary_form=True)).hexdigest()==fingerprint()"]
     environment:
       GENESIS_EVOLUTION_REPOSITORY: ${GENESIS_EVOLUTION_REPOSITORY:-garruxo/FabricaIAStudio}
       GENESIS_EVOLUTION_PUBLIC_KEY: /certificates/evolution-public.pem
