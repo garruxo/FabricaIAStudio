@@ -370,3 +370,14 @@ def test_local_ai_task_is_not_assigned_when_ollama_is_not_running(tmp_path, monk
     with cluster.connect() as db:
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task["task_id"],)).fetchone()
     assert row["status"] == "queued"
+
+
+def test_remote_ollama_is_not_started_on_the_worker(monkeypatch, tmp_path):
+    import pytest
+    import node_agent
+
+    monkeypatch.setattr(node_agent, "WORK_DIR", tmp_path)
+    monkeypatch.setenv("OLLAMA_URL", "http://kali.local:11434")
+    for action in ("install_ollama", "start_ollama"):
+        with pytest.raises(RuntimeError, match="en ese servidor"):
+            node_agent.install_setup_action({"action": action}, "test")

@@ -220,6 +220,10 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
     action = str(payload.get("action", ""))
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     if action in {"install_ollama", "start_ollama"}:
+        from urllib.parse import urlsplit
+        endpoint = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        if urlsplit(endpoint).hostname not in {"127.0.0.1", "::1", "localhost"}:
+            raise RuntimeError("Este nodo usa un servidor Ollama configurado. Instala o inicia Ollama en ese servidor.")
         system = platform.system().lower()
         is_termux = "com.termux" in os.getenv("PREFIX", "") or bool(os.getenv("TERMUX_VERSION"))
         if is_termux:
@@ -292,7 +296,9 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
         if unsuitable:
             raise RuntimeError("El hardware no admite estos modelos: " + ", ".join(unsuitable))
         if not profile["ollama_available"]:
-            raise RuntimeError("Ollama no está instalado o no está iniciado. Instala el motor Ollama para este nodo y vuelve a analizar.")
+            if profile.get("ollama_binary"):
+                raise RuntimeError("El ejecutable está instalado en este nodo, pero el servidor Ollama configurado no responde.")
+            raise RuntimeError("El servidor Ollama configurado no responde y este nodo no encuentra el ejecutable en PATH.")
         installed = set(profile["installed_models"])
         additional_gb = sum(options[model]["disk_gb"] * 1.25 for model in requested if model not in installed)
         if additional_gb > max(0, profile["disk_free_gb"] - 1.0):
@@ -307,7 +313,10 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
                 response = requests.post(ollama_url + "/api/pull",
                                          json={"name": model, "stream": False}, timeout=3600)
                 response.raise_for_status()
-            except requests.RequestException as exc:
+                result = response.json()
+                if result.get("status") != "success":
+                    raise RuntimeError(f"Ollama no confirmó que terminara la descarga de {model}.")
+            except (requests.RequestException, ValueError) as exc:
                 raise RuntimeError(f"Falló la descarga de {model}: {exc}") from exc
             downloaded.append(model)
         try:

@@ -50,9 +50,18 @@ final class LocalModels {
         }
     }
 
+    String status() throws Exception {
+        JSONArray models = request("GET", "/api/tags", null, 3000, null).getJSONArray("models");
+        return models.length() == 0 ? "Ollama local conectado. Todavía no hay modelos."
+            : "Ollama local conectado · " + models.length() + " modelos instalados.";
+    }
+
     void pull(String model, Consumer<String> progress) throws Exception {
         checkModel(model);
-        request("POST", "/api/pull", new JSONObject().put("model", model).put("stream", true), 120000, progress);
+        status();
+        JSONObject result = request("POST", "/api/pull", new JSONObject().put("model", model).put("stream", true), 120000, progress);
+        if (!"success".equals(result.optString("status")))
+            throw new IOException("Ollama no confirmó que la descarga terminara.");
     }
 
     void remove(String model) throws Exception {
@@ -106,6 +115,11 @@ final class LocalModels {
                 }
             }
             return last;
+        } catch (java.net.ConnectException error) {
+            throw new IOException("No responde Ollama en este dispositivo (127.0.0.1:11434). "
+                + "La descarga instala un modelo y requiere que Ollama ya esté instalado y arrancado.", error);
+        } catch (java.net.SocketTimeoutException error) {
+            throw new IOException("Ollama local tardó demasiado en responder. Vuelve a comprobar el servicio.", error);
         } finally {
             connection.disconnect();
         }

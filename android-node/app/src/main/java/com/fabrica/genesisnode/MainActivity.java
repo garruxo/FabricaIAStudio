@@ -28,10 +28,16 @@ public class MainActivity extends Activity {
     private AutoLink autoLink;
     private com.fabrica.autolink.Evolution evolution;
     private TextView status;
+    private LinearLayout currentWork;
+    private android.widget.VideoView playing;
     private android.net.Uri exportDestination;
 
     @Override protected void onStart() { super.onStart(); autoLink.start(); }
-    @Override protected void onStop() { autoLink.stop(); super.onStop(); }
+    @Override protected void onStop() {
+        if (playing != null) playing.pause();
+        autoLink.stop();
+        super.onStop();
+    }
     @Override protected void onDestroy() { autoLink.close(); evolution.close(); executor.shutdownNow(); super.onDestroy(); }
 
     @Override public void onCreate(Bundle state) {
@@ -95,6 +101,8 @@ public class MainActivity extends Activity {
         input.setHintTextColor(MUTED);
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1500)});
         work.addView(input);
+        currentWork = card(panel, "Trabajo actual");
+        currentWork.setVisibility(android.view.View.GONE);
         status = label("", 14, CYAN, false);
         work.addView(status);
         button(work,"VISION · Tarjeta PNG").setOnClickListener(v -> runEngine("node_image", input.getText().toString()));
@@ -102,6 +110,10 @@ public class MainActivity extends Activity {
         button(work,"SOUND · Voz WAV").setOnClickListener(v -> runEngine("node_audio", input.getText().toString()));
         button(work,"Texto · Ollama local").setOnClickListener(v -> runEngine("node_text", input.getText().toString()));
         button(work,"Gestionar modelos IA").setOnClickListener(v -> showModels());
+        button(work,"Comprobar Ollama local").setOnClickListener(v -> executor.execute(() -> {
+            try { update(engines.models.status()); }
+            catch (Exception failure) { update(failure.getMessage()); }
+        }));
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
@@ -127,28 +139,77 @@ public class MainActivity extends Activity {
     private void runEngine(String kind, String input) {
         if (evolution.held()) { update("EVOLUTION mantiene el nodo en mantenimiento."); return; }
         if (!engines.reserve()) { update("Otro motor está en uso."); return; }
+        beginPreview("Aún no hay un avance disponible");
         update("Procesando…");
         executor.execute(() -> {
             try {
                 File file = engines.execute(kind, input);
+                runOnUiThread(() -> { if (!isDestroyed()) showLocalResult(file); });
                 update("Archivo guardado en la app · " + file.getName() + " · " + file.length() + " B");
             } catch (Exception failure) {
+                runOnUiThread(() -> { if (!isDestroyed()) beginPreview("La tarea terminó con un error."); });
                 update(failure.getMessage());
             } finally { engines.release(); }
         });
+    }
+
+    private void beginPreview(String message) {
+        if (playing != null) { playing.stopPlayback(); playing = null; }
+        while (currentWork.getChildCount() > 1) currentWork.removeViewAt(1);
+        currentWork.addView(label(message, 14, TEXT, false));
+        currentWork.setVisibility(android.view.View.VISIBLE);
+    }
+
+    private void showLocalResult(File file) {
+        beginPreview("Resultado local · " + file.getName());
+        String name = file.getName();
+        if (name.endsWith(".png")) {
+            android.graphics.Bitmap image = android.graphics.BitmapFactory.decodeFile(file.getPath());
+            if (image == null) { update("No se pudo abrir la imagen."); return; }
+            android.widget.ImageView view = new android.widget.ImageView(this);
+            view.setAdjustViewBounds(true);
+            view.setImageBitmap(image);
+            currentWork.addView(view);
+        } else if (name.endsWith(".txt")) {
+            try (java.io.InputStream input = new java.io.FileInputStream(file)) {
+                java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[2048];
+                for (int count; text.size() < 16384 && (count = input.read(buffer)) != -1;)
+                    text.write(buffer, 0, count);
+                TextView view = label(new String(text.toByteArray(), java.nio.charset.StandardCharsets.UTF_8), 14, TEXT, false);
+                view.setTextIsSelectable(true);
+                currentWork.addView(view);
+            } catch (java.io.IOException error) { update("No se pudo leer el texto."); }
+        } else if (name.endsWith(".wav") || name.endsWith(".mp4")) {
+            android.widget.VideoView player = new android.widget.VideoView(this);
+            playing = player;
+            currentWork.addView(player, new LinearLayout.LayoutParams(-1, dp(name.endsWith(".mp4") ? 180 : 1)));
+            player.setVideoPath(file.getPath());
+            Button play = button(currentWork, "Reproducir");
+            play.setOnClickListener(v -> {
+                if (player.isPlaying()) { player.pause(); play.setText("Reproducir"); }
+                else { player.start(); play.setText("Pausar"); }
+            });
+            player.setOnCompletionListener(ready -> play.setText("Reproducir"));
+            player.setOnErrorListener((failed, what, extra) -> {
+                play.setEnabled(false);
+                update("No se pudo reproducir este archivo.");
+                return true;
+            });
+        }
     }
 
     private void showModels() {
         String model = engines.models.recommended();
         new AlertDialog.Builder(this).setTitle("Modelos en el dispositivo")
             .setMessage(model.isEmpty() ? "RAM o espacio insuficiente para el catálogo admitido."
-                : "Compatible según RAM y espacio libre: " + model + ". Necesita Ollama en 127.0.0.1. La descarga puede usar Internet.")
+                : "Compatible según RAM y espacio libre: " + model + ". Necesita un servicio Ollama activo en este Android. Este botón descarga el modelo. Puede usar Internet.")
             .setNegativeButton("Cerrar", null)
             .setNeutralButton("Eliminar modelo", (dialog,which)->new AlertDialog.Builder(this)
                 .setTitle("Eliminar del motor local")
                 .setItems(new String[]{LocalModels.SMALL,LocalModels.MEDIUM}, (choice,index)->
                     manage(index==0 ? LocalModels.SMALL : LocalModels.MEDIUM, false)).show())
-            .setPositiveButton("Autorizar descarga", (dialog,which)->{
+            .setPositiveButton("Descargar modelo", (dialog,which)->{
                 if (!model.isEmpty()) manage(model, true);
             }).show();
     }
