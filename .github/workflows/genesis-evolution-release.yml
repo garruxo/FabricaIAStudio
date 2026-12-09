@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   packages:
-    if: github.ref_name == 'feature/genesis-2.0' || github.ref_type == 'tag'
+    if: github.ref_name == 'feature/genesis-2.0' || github.ref_name == 'feature/genesis-kali-neural' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,9 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$BUILD" =~ ^[0-9]+$ ]] && (( BUILD > 3 && BUILD <= 2100000000 ))
           git fetch origin refs/heads/feature/genesis-2.0:refs/remotes/origin/feature/genesis-2.0
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/feature/genesis-2.0
+          git fetch origin refs/heads/feature/genesis-kali-neural:refs/remotes/origin/feature/genesis-kali-neural
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/feature/genesis-2.0 ||
+            git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/feature/genesis-kali-neural
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
           if [[ "$COMPONENTS" == all ]]; then COMPONENTS='central master node linux-agent ps4-agent production'; fi
           read -ra selected <<< "$COMPONENTS"
