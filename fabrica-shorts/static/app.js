@@ -169,7 +169,7 @@ $("#node-link-form")?.addEventListener("submit", async event => {
   try {
     const code = $("#node-link-code").value;
     if (!selectedNodeRequest.challenge) throw new Error("Solicitud antigua: renueva la vinculación desde NODE.");
-    await api("/api/core/requests/node/" + encodeURIComponent(selectedNodeRequest.id), {
+    await api("/api/desktop/requests/node/" + encodeURIComponent(selectedNodeRequest.id), {
       method: "POST",
       body: JSON.stringify({code, challenge: selectedNodeRequest.challenge})
     });
