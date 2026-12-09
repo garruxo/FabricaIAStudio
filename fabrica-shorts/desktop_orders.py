@@ -14,6 +14,7 @@ from urllib.request import Request
 
 from desktop_clipboard import editor
 from desktop_runtime import API
+from desktop_media import FORMATS as MEDIA_FORMATS, prepare_reference
 from desktop_voice import local_voice
 from flashforge_profile import PROFILE
 from desktop_peripherals import capture_reference, make_stand, print_pdf, printers, print_status
@@ -81,6 +82,7 @@ class Orders(ttk.Frame):
             ttk.Button(commands, text=label, command=action).pack(side="left")
         peripherals = ttk.Frame(self)
         peripherals.pack(fill="x")
+        ttk.Button(peripherals, text="Preparar archivo multimedia", command=self.prepare_media).pack(side="left")
         ttk.Button(peripherals, text="Capturar referencia", command=self.capture).pack(side="left")
         ttk.Button(peripherals, text="Imprimir PDF", command=self.choose_print).pack(side="left")
         ttk.Button(peripherals, text="Consultar impresión", command=self.refresh_print).pack(side="left")
@@ -322,6 +324,28 @@ class Orders(ttk.Frame):
             result = self.json_request(request, 60)
             if result["sha256"] != expected or result["size"] != size:
                 raise RuntimeError("CENTRAL no confirmó la integridad del archivo.")
+
+    def prepare_media(self):
+        if self.busy or (self.order and self.order["state"] != "draft"):
+            return
+        selection = self.items.selection()
+        if not selection or not selection[0].startswith("local:"):
+            self.status.set("Selecciona un archivo multimedia local en la lista.")
+            return
+        source = self.files[int(selection[0].split(":")[1])]
+        profile = MEDIA_FORMATS.get(source.suffix.lower())
+        if not profile:
+            self.status.set("Este archivo no tiene un formato de preparación compatible.")
+            return
+        extension = "." + profile[1]
+        destination = filedialog.asksaveasfilename(parent=self, defaultextension=extension,
+            initialfile=source.stem + "-genesis" + extension)
+        if destination:
+            self.execute(lambda: prepare_reference(source, destination), self.add_prepared_media)
+
+    def add_prepared_media(self, path):
+        self.add([path])
+        self.status.set(f"Archivo listo para revisar o adjuntar · {path.name}")
 
     def capture(self):
         if self.busy or (self.order and self.order["state"] != "draft"):

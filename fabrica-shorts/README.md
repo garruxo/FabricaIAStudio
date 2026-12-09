@@ -210,3 +210,20 @@ al STL y el diseño editable como ficha del trabajo. Los **600 mm/s**,
 **20.000 mm/s²**, **280 °C** de extrusor y **110 °C** de cama son límites
 de máquina. Aplica en el laminador los ajustes de tu boquilla y filamento.
 La ficha JSON sirve como referencia para el envío manual.
+
+### Motores multimedia
+
+En MASTER Android, **Motores de este MASTER** genera tarjetas gráficas PNG,
+tarjetas animadas MP4 (si el dispositivo anuncia el codificador compatible)
+y locución WAV (requiere una voz española sin conexión instalada).
+Puedes previsualizar y guardar el resultado para adjuntarlo a una orden.
+NODE usa esos mismos motores para sus tareas locales y las órdenes
+compatibles de la centralita. Ambos limitan la concurrencia local y
+comprueban el estado térmico donde Android proporciona ese dato.
+
+En Kali, adjunta un archivo local en **Órdenes MASTER**, selecciónalo y
+pulsa **Preparar archivo multimedia**. FFmpeg genera una referencia PNG,
+H.264/MP4 o PCM/WAV, conserva el original y añade el resultado a la selección
+del borrador. El agente Linux mantiene el montaje y la exportación de
+vídeo de los proyectos distribuidos. **Preparar soporte 3D** sigue usando
+Blender para generar geometría editable y un STL.

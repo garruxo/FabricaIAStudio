@@ -47,7 +47,9 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd android-master && gradle --no-daemon :app:connectedDebugAndroidTest
+          script: |
+            gradle -p android-master --no-daemon :app:connectedDebugAndroidTest
+            gradle -p android-node --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.fabrica.genesisnode.MediaTest
       - name: Upload MASTER test reports
         if: always()
         uses: actions/upload-artifact@v4

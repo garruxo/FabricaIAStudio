@@ -1,11 +1,10 @@
-package com.fabrica.genesisnode;
+package com.fabrica.media;
 import android.graphics.*;
 import android.media.*;
-import android.view.Surface;
 import java.io.*;
 import java.nio.ByteBuffer;
 
-final class LocalMedia {
+public final class LocalMedia {
     static void draw(Canvas c,String title,int frame) {
         int w=c.getWidth(),h=c.getHeight();
         c.drawColor(Color.rgb(10,17,32));
@@ -19,22 +18,41 @@ final class LocalMedia {
         c.drawText(title,w/2f,h/2f,p);
         p.setColor(0xffb4a1ff);
         p.setTextSize(w/25f);
-        c.drawText("GENESIS NODE",w/2f,h*0.65f,p);
+        c.drawText("GÉNESIS",w/2f,h*0.65f,p);
     }
-    static void image(File file,String title) throws IOException {
+    public static void image(File file,String title) throws IOException {
         Bitmap b=Bitmap.createBitmap(720,1280,Bitmap.Config.ARGB_8888);
         try(FileOutputStream out=new FileOutputStream(file)){
             draw(new Canvas(b),title,0);
             if(!b.compress(Bitmap.CompressFormat.PNG,100,out)) throw new IOException("PNG failed");
         } finally {b.recycle();}
     }
-    static void video(File file,String title) throws Exception {
+    private LocalMedia() {}
+
+    private static MediaFormat videoFormat() {
         // Flexible YUV input avoids relying on software Canvas support on encoder surfaces.
         MediaFormat f=MediaFormat.createVideoFormat("video/avc",480,640);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         f.setInteger(MediaFormat.KEY_BIT_RATE,1000000);
         f.setInteger(MediaFormat.KEY_FRAME_RATE,15);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+        return f;
+    }
+
+    public static boolean videoAvailable() {
+        try {
+            return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(videoFormat()) != null;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    public static void video(File file, String title) throws Exception {
+        video(file, title, () -> false);
+    }
+
+    public static void video(File file, String title, java.util.function.BooleanSupplier shouldStop) throws Exception {
+        MediaFormat f = videoFormat();
         String encoder=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(f);
         if(encoder==null)throw new IOException("No compatible H.264 encoder");
         MediaCodec codec=MediaCodec.createByCodecName(encoder);
@@ -48,7 +66,8 @@ final class LocalMedia {
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             long deadline=android.os.SystemClock.elapsedRealtime()+60000;
             while(!done){
-                if(android.os.SystemClock.elapsedRealtime()>deadline || Thread.currentThread().isInterrupted()) throw new IOException("Video timeout or cancelled");
+                if(android.os.SystemClock.elapsedRealtime()>deadline || Thread.currentThread().isInterrupted()
+                        || shouldStop.getAsBoolean()) throw new IOException("Render detenido por temperatura, cancelación o tiempo de espera.");
                 if(!eos){
                     int index=codec.dequeueInputBuffer(10000);
                     if(index>=0){

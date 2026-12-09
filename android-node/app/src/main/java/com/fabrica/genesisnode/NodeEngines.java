@@ -1,26 +1,19 @@
 package com.fabrica.genesisnode;
 
 import android.content.Context;
-import android.media.MediaCodecList;
+import com.fabrica.media.LocalMedia;
+import com.fabrica.media.LocalVoice;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.PowerManager;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
-import android.speech.tts.Voice;
 
 import org.json.JSONArray;
-import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class NodeEngines {
@@ -50,16 +43,7 @@ final class NodeEngines {
         JSONArray array = new JSONArray();
         if (!enabled || thermalLimit() || reserved.get()) return array;
         array.put("node_image");
-        try {
-            for (android.media.MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                if (codec.isEncoder() && java.util.Arrays.asList(codec.getSupportedTypes()).contains("video/avc")) {
-                    array.put("node_video");
-                    break;
-                }
-            }
-        } catch (RuntimeException ignored) {
-            // The codec registry may be unavailable.
-        }
+        if (LocalMedia.videoAvailable()) array.put("node_video");
         if (audioAvailable) array.put("node_audio");
         if (!models.available().isEmpty()) array.put("node_text");
         return array;
@@ -80,8 +64,8 @@ final class NodeEngines {
         try {
             switch (kind) {
                 case "node_image": LocalMedia.image(file, input.substring(0, Math.min(80, input.length()))); break;
-                case "node_video": LocalMedia.video(file, input.substring(0, Math.min(80, input.length()))); break;
-                case "node_audio": synthesize(input, file); break;
+                case "node_video": LocalMedia.video(file, input.substring(0, Math.min(80, input.length())), this::thermalLimit); break;
+                case "node_audio": LocalVoice.synthesize(context, input, file); break;
                 default:
                     try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
                         writer.write(models.generate(input));
@@ -96,51 +80,6 @@ final class NodeEngines {
     }
 
     void probeAudio() {
-        try {
-            synthesize("", null);
-        } catch (Exception ignored) {
-            audioAvailable = false;
-        }
-    }
-
-    private void synthesize(String input, File file) throws Exception {
-        CountDownLatch init = new CountDownLatch(1);
-        AtomicBoolean initialized = new AtomicBoolean();
-        TextToSpeech tts = new TextToSpeech(context, status -> {
-            initialized.set(status == TextToSpeech.SUCCESS);
-            init.countDown();
-        });
-        try {
-            if (!init.await(10, TimeUnit.SECONDS) || !initialized.get()) throw new IOException("Voz no disponible.");
-            Set<Voice> voices = tts.getVoices();
-            audioAvailable = false;
-            if (voices != null) {
-                for (Voice voice : voices) {
-                    if (!voice.isNetworkConnectionRequired() && "es".equals(voice.getLocale().getLanguage())
-                            && (voice.getFeatures() == null || !voice.getFeatures().contains("notInstalled"))
-                            && tts.setVoice(voice) == TextToSpeech.SUCCESS) {
-                        audioAvailable = true;
-                        break;
-                    }
-                }
-            }
-            if (!audioAvailable) throw new IOException("Instala una voz española sin conexión en Android.");
-            if (file == null) return;
-            CountDownLatch done = new CountDownLatch(1);
-            AtomicBoolean success = new AtomicBoolean();
-            String id = file.getName();
-            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override public void onStart(String value) {}
-                @Override public void onDone(String value) { if (id.equals(value)) { success.set(true); done.countDown(); } }
-                @Override public void onError(String value) { if (id.equals(value)) done.countDown(); }
-                @Override public void onStop(String value, boolean interrupted) { if (id.equals(value)) done.countDown(); }
-            });
-            if (tts.synthesizeToFile(input, new Bundle(), file, id) != TextToSpeech.SUCCESS
-                    || !done.await(55, TimeUnit.SECONDS) || !success.get() || file.length() <= 44)
-                throw new IOException("La síntesis no produjo audio.");
-        } finally {
-            tts.stop();
-            tts.shutdown();
-        }
+        audioAvailable = LocalVoice.available(context);
     }
 }

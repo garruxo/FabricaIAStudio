@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private MasterLink masterLink;
     private com.fabrica.autolink.Evolution evolution;
     private GitHubUpdates githubUpdates;
+    private LocalStudio localStudio;
     private ProductionOrders productionOrders;
     private String linkStatus = "Pulsa Conectar para vincular MASTER.";
     private TextView enrollmentStatus;
@@ -163,6 +164,7 @@ public class MainActivity extends Activity {
         evolution = new com.fabrica.autolink.Evolution(this, "master", () -> true, () -> {});
         githubUpdates = new GitHubUpdates(this);
         masterLink = new MasterLink(this, this::updateLink);
+        localStudio = new LocalStudio(this, this::openStoredPreview);
         productionOrders = new ProductionOrders(this, masterLink::endpoint, masterLink::token, this::openStoredPreview);
         buildShell();
         openSharedOrder(getIntent());
@@ -848,6 +850,9 @@ public class MainActivity extends Activity {
         Button multimodal = actionButton("CENTRO DE PRODUCCIÓN — ÓRDENES MASTER");
         multimodal.setOnClickListener(v -> productionOrders.open());
         commandPanel.addView(multimodal);
+        Button localMedia = secondaryButton("Motores de este MASTER");
+        localMedia.setOnClickListener(v -> localStudio.open());
+        commandPanel.addView(localMedia);
         EditText order = new EditText(this);
         order.setTextColor(TEXT);
         order.setHintTextColor(MUTED);
@@ -2086,6 +2091,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == LocalStudio.EXPORT) {
+            localStudio.export(resultCode == RESULT_OK && result != null ? result.getData() : null);
+            return;
+        }
         if (requestCode == ProductionOrders.PICK && resultCode == RESULT_OK) {
             productionOrders.receive(result);
             return;
@@ -2094,5 +2103,5 @@ public class MainActivity extends Activity {
         if (requestCode == com.fabrica.autolink.Evolution.INSTALL_REQUEST) evolution.installResult(resultCode, RESULT_OK);
     }
 
-    @Override protected void onDestroy() { synapse.stop(); evolution.close(); productionOrders.close(); githubUpdates.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
+    @Override protected void onDestroy() { synapse.stop(); evolution.close(); localStudio.close(); productionOrders.close(); githubUpdates.close(); masterLink.close(); super.onDestroy(); io.shutdownNow(); }
 }
