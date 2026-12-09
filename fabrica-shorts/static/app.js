@@ -90,7 +90,7 @@ async function loadMasterRequests() {
       button.className = "button secondary";
       button.textContent = "Revisar";
       button.addEventListener("click", () => {
-        selectedMasterRequest = request.id;
+        selectedMasterRequest = {id: request.id, challenge: request.challenge || null};
         $("#master-link-form").reset();
         $("#master-link-device").textContent = request.name;
         $("#master-link-feedback").textContent = "";
@@ -110,9 +110,9 @@ $("#master-link-form")?.addEventListener("submit", async event => {
   const button = event.submitter;
   button.disabled = true;
   try {
-    await api("/api/autolink/master/requests/" + encodeURIComponent(selectedMasterRequest) + "/approve", {
+    await api("/api/autolink/master/requests/" + encodeURIComponent(selectedMasterRequest.id) + "/approve", {
       method: "POST",
-      body: JSON.stringify({code: $("#master-link-code").value, grant_master: $("#master-link-grant").checked})
+      body: JSON.stringify({code: $("#master-link-code").value, grant_master: $("#master-link-grant").checked, challenge: selectedMasterRequest.challenge})
     });
     masterLinkDialog.close();
     await loadDevices();
