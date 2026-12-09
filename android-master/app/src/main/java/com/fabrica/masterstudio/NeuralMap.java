@@ -9,9 +9,9 @@ import android.graphics.Path;
 import android.graphics.PathMeasure;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
-import android.view.GestureDetector;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
+import android.view.ViewConfiguration;
+import android.content.SharedPreferences;
 import android.view.View;
 
 import org.json.JSONArray;
@@ -38,13 +38,15 @@ public final class NeuralMap extends View {
     private final Map<String, JSONObject> active = new LinkedHashMap<>();
     private JSONArray history = new JSONArray();
     private Listener listener;
-    private final GestureDetector gesture;
-    private final ScaleGestureDetector scale;
-    private float zoom = 1, panX, panY;
+    private final SharedPreferences layout;
+    private final int touchSlop;
+    private String touchedNode;
+    private int pointer = MotionEvent.INVALID_POINTER_ID;
+    private float downX, downY, startX, startY;
+    private boolean moved;
     private boolean stale = true;
     private boolean nodesOnly;
     private String selected = "";
-    private long animationStart = android.os.SystemClock.uptimeMillis();
 
     interface Listener {
         void selected(String id, JSONObject transfer);
@@ -52,39 +54,10 @@ public final class NeuralMap extends View {
 
     public NeuralMap(Context context) {
         super(context);
-        setContentDescription("NEURAL LIVE NETWORK. Pellizca para ampliar y toca un nodo o pulso.");
-        scale = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector detector) {
-                float old = zoom;
-                zoom = Math.max(.7f, Math.min(4f, zoom * detector.getScaleFactor()));
-                panX = detector.getFocusX() - (detector.getFocusX() - panX) * zoom / old;
-                panY = detector.getFocusY() - (detector.getFocusY() - panY) * zoom / old;
-                invalidate();
-                return true;
-            }
-        });
-        gesture = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent event) { return true; }
-            @Override public boolean onScroll(MotionEvent down, MotionEvent move, float dx, float dy) {
-                if (!scale.isInProgress()) {
-                    panX -= dx;
-                    panY -= dy;
-                    invalidate();
-                }
-                return true;
-            }
-            @Override public boolean onDoubleTap(MotionEvent event) {
-                zoom = 1;
-                panX = panY = 0;
-                invalidate();
-                return true;
-            }
-            @Override public boolean onSingleTapConfirmed(MotionEvent event) {
-                selectAt((event.getX() - panX) / drawingScale(), (event.getY() - panY) / drawingScale());
-                performClick();
-                return true;
-            }
-        });
+        setContentDescription("Mapa de GÉNESIS. Toca un nodo para verlo o arrástralo para moverlo.");
+        layout = context.getSharedPreferences("genesis_neural_layout", Context.MODE_PRIVATE);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        setClickable(true);
         setData(null);
     }
 
@@ -93,6 +66,7 @@ public final class NeuralMap extends View {
     void setNodesOnly() { nodesOnly = true; }
 
     public void setData(JSONArray nodes) {
+        Map<String, Entity> previous = new HashMap<>(entities);
         entities.clear();
         if (!nodesOnly) {
             entities.put(CENTRAL, new Entity("GENESIS CENTRAL", 240, 218, CYAN, 32));
@@ -102,12 +76,29 @@ public final class NeuralMap extends View {
         for (int i = 0; i < count; i++) {
             JSONObject node = nodes.optJSONObject(i);
             if (node == null) continue;
+            String id = node.optString("id");
+            if (id.isEmpty() || CENTRAL.equals(id) || FACTORY.equals(id) || "production-client".equals(id)) continue;
             int ring = i / 12;
             double angle = -Math.PI / 2 + i % 12 * 2 * Math.PI / Math.min(12, count - ring * 12);
-            float x = 240 + (float) Math.cos(angle) * (158 + ring * 75);
-            float y = 206 + (float) Math.sin(angle) * (140 + ring * 74);
-            entities.put(node.optString("id"), new Entity(node.optString("name", "Nodo"), x, y,
-                "offline".equals(node.optString("status")) ? 0xff8094ad : 0xff5cf8c9, 12));
+            float x = 240 + (float) Math.cos(angle) * Math.max(50, 165 - ring * 24);
+            float y = 206 + (float) Math.sin(angle) * Math.max(46, 140 - ring * 22);
+            Entity old = previous.get(id);
+            if (old != null) {
+                x = old.x;
+                y = old.y;
+            } else {
+                x = layout.getFloat(id + ":x", x);
+                y = layout.getFloat(id + ":y", y);
+            }
+            String status = node.optString("status");
+            int tint;
+            if ("error".equals(status)) tint = 0xffff777f;
+            else if (!"online".equals(status)) tint = 0xff8094ad;
+            else if (node.optInt("active_tasks") > 0) tint = VIOLET;
+            else tint = 0xff5cf8c9;
+            Entity entity = new Entity(node.optString("name", "Nodo"), x, y, tint, 12);
+            entity.role = node.optString("role");
+            entities.put(id, entity);
         }
         rebuildChannels();
         invalidate();
@@ -173,39 +164,114 @@ public final class NeuralMap extends View {
     private boolean position(JSONObject transfer) {
         Channel path = channels.get(transfer.optString("origin") + ":" + transfer.optString("destination"));
         float progress = progress(transfer.optLong("bytes"), transfer.optLong("total"));
-        return path != null && progress > 0 && path.measure.getPosTan(path.measure.getLength() * progress, position, null);
+        return path != null && progress >= 0 && path.measure.getPosTan(path.measure.getLength() * progress, position, null);
     }
 
-    private float drawingScale() { return Math.max(.01f, Math.min(getWidth() / WIDTH, getHeight() / HEIGHT) * zoom); }
+    private float drawingScale() { return Math.max(.01f, Math.min(getWidth() / WIDTH, getHeight() / HEIGHT)); }
+    private float offsetX() { return (getWidth() - WIDTH * drawingScale()) / 2; }
+    private float offsetY() { return (getHeight() - HEIGHT * drawingScale()) / 2; }
+
+    private String hitNode(float x, float y) {
+        String id = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (Map.Entry<String, Entity> entry : entities.entrySet()) {
+            Entity node = entry.getValue();
+            double distance = Math.hypot(x - node.x, y - node.y);
+            if (distance < node.radius + 12 && distance < nearest) {
+                nearest = distance;
+                id = entry.getKey();
+            }
+        }
+        return id;
+    }
+
+    private boolean draggable(String id) {
+        return id != null && !CENTRAL.equals(id) && !FACTORY.equals(id) && !"production-client".equals(id);
+    }
 
     private void selectAt(float x, float y) {
         if (listener == null) return;
+        String id = hitNode(x, y);
+        if (id != null) {
+            selected = id;
+            invalidate();
+            listener.selected(id, null);
+            return;
+        }
         for (JSONObject transfer : active.values()) {
             if (position(transfer) && Math.hypot(x - position[0], y - position[1]) < 15) {
                 listener.selected("", transfer);
                 return;
             }
         }
-        for (Map.Entry<String, Entity> entry : entities.entrySet()) {
-            Entity node = entry.getValue();
-            if (Math.hypot(x - node.x, y - node.y) < node.radius + 12) {
-                selected = entry.getKey();
+    }
+
+    private void endTouch(boolean save) {
+        Entity node = entities.get(touchedNode);
+        if (moved && node != null && draggable(touchedNode)) {
+            if (save) {
+                layout.edit().putFloat(touchedNode + ":x", node.x)
+                    .putFloat(touchedNode + ":y", node.y).apply();
+            } else {
+                node.moveTo(startX, startY);
+                rebuildChannels();
                 invalidate();
-                listener.selected(selected, null);
-                return;
             }
         }
+        touchedNode = null;
+        pointer = MotionEvent.INVALID_POINTER_ID;
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (getParent() != null && event.getActionMasked() == MotionEvent.ACTION_DOWN)
-            getParent().requestDisallowInterceptTouchEvent(true);
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) {
-            getParent().requestDisallowInterceptTouchEvent(true);
+        float factor = drawingScale();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                pointer = event.getPointerId(0);
+                downX = event.getX();
+                downY = event.getY();
+                moved = false;
+                touchedNode = hitNode((downX - offsetX()) / factor, (downY - offsetY()) / factor);
+                Entity node = entities.get(touchedNode);
+                if (node != null) {
+                    startX = node.x;
+                    startY = node.y;
+                }
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                int index = event.findPointerIndex(pointer);
+                if (index >= 0) {
+                    float dx = event.getX(index) - downX;
+                    float dy = event.getY(index) - downY;
+                    moved |= Math.hypot(dx, dy) > touchSlop;
+                    Entity dragged = entities.get(touchedNode);
+                    if (moved && draggable(touchedNode) && dragged != null) {
+                        dragged.moveTo(Math.max(28, Math.min(WIDTH - 28, startX + dx / factor)),
+                            Math.max(42, Math.min(HEIGHT - 43, startY + dy / factor)));
+                        rebuildChannels();
+                        invalidate();
+                    }
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+                endTouch(false);
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (pointer != MotionEvent.INVALID_POINTER_ID) {
+                    boolean tap = !moved && Math.hypot(event.getX() - downX, event.getY() - downY) <= touchSlop
+                        && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
+                    endTouch(true);
+                    if (tap) {
+                        selectAt((event.getX() - offsetX()) / factor, (event.getY() - offsetY()) / factor);
+                        performClick();
+                    }
+                }
+                return true;
+            default:
+                return true;
         }
-        scale.onTouchEvent(event);
-        gesture.onTouchEvent(event);
-        return true;
     }
 
     @Override public boolean performClick() { return super.performClick(); }
@@ -214,7 +280,7 @@ public final class NeuralMap extends View {
         super.onDraw(canvas);
         canvas.drawColor(0xff080e20);
         canvas.save();
-        canvas.translate(panX, panY);
+        canvas.translate(offsetX(), offsetY());
         float factor = drawingScale();
         canvas.scale(factor, factor);
         ink.setShader(background);
@@ -224,7 +290,6 @@ public final class NeuralMap extends View {
         ink.setStrokeWidth(1);
         for (int i = 0; i < 10; i++) canvas.drawLine(18, 245 + i * 19, 462, 245 + i * 19, ink);
         for (int i = -7; i <= 7; i++) canvas.drawLine(240 + i * 12, 208, 240 + i * 39, 460, ink);
-        float phase = ((android.os.SystemClock.uptimeMillis() - animationStart) % 4000L) / 4000f;
         ink.setStyle(Paint.Style.STROKE);
         for (Channel path : channels.values()) {
             ink.setStrokeWidth(7);
@@ -233,15 +298,7 @@ public final class NeuralMap extends View {
             ink.setStrokeWidth(1.4f);
             ink.setColor(0x9466c8ed);
             canvas.drawPath(path.path, ink);
-            // Pulso holográfico por cada enlace físico/lógico conocido.
-            if (!stale && path.measure.getPosTan(path.measure.getLength() * phase, position, null)) {
-                ink.setStyle(Paint.Style.FILL);
-                ink.setColor(0x885ceaff);
-                canvas.drawCircle(position[0], position[1], 5.5f, ink);
-                ink.setColor(0xffe8ffff);
-                canvas.drawCircle(position[0], position[1], 2.2f, ink);
-                ink.setStyle(Paint.Style.STROKE);
-            }
+
         }
         ink.setStyle(Paint.Style.FILL);
         for (Map.Entry<String, Entity> entry : entities.entrySet()) drawEntity(canvas, entry.getKey(), entry.getValue());
@@ -256,7 +313,7 @@ public final class NeuralMap extends View {
         label(canvas, stale ? "SYNAPSE SIN SEÑAL" : active.isEmpty() ? "SIN TRANSFERENCIAS ACTIVAS" : active.size() + " TRANSFERENCIAS ACTIVAS",
             240, 26, 12, SILVER);
         canvas.restore();
-        if (getWindowVisibility() == VISIBLE && isShown()) postInvalidateDelayed(45);
+
     }
 
     private void drawEntity(Canvas canvas, String id, Entity node) {
@@ -277,17 +334,11 @@ public final class NeuralMap extends View {
         }
         ink.setStyle(Paint.Style.FILL);
         if (!CENTRAL.equals(id) && !FACTORY.equals(id)) {
-            // Figura holográfica en miniatura: cabeza, torso, brazos y piernas.
-            float bob = (float) Math.sin((android.os.SystemClock.uptimeMillis() - animationStart) / 580.0 + x) * 1.4f;
             ink.setColor(node.color);
-            canvas.drawCircle(x, y - 5 + bob, 3.2f, ink);
-            ink.setStyle(Paint.Style.STROKE);
-            ink.setStrokeWidth(1.7f);
-            canvas.drawLine(x, y - 1 + bob, x, y + 7 + bob, ink);
-            canvas.drawLine(x - 5, y + 1 + bob, x + 5, y + 1 + bob, ink);
-            canvas.drawLine(x, y + 7 + bob, x - 4, y + 11 + bob, ink);
-            canvas.drawLine(x, y + 7 + bob, x + 4, y + 11 + bob, ink);
-            ink.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(x - 7, y - 6, x + 7, y + 6, 2, 2, ink);
+            ink.setColor(0xff10243d);
+            canvas.drawRect(x - 4, y - 3, x + 1, y + 3, ink);
+            canvas.drawCircle(x + 4, y, 1.4f, ink);
         } else {
             canvas.drawCircle(x, y, r * .52f, ink);
             ink.setColor(0xffedffff);
@@ -295,6 +346,7 @@ public final class NeuralMap extends View {
         }
         String label = node.name.length() > 19 ? node.name.substring(0, 18) + "…" : node.name;
         label(canvas, label, x, y + r * 1.35f + 13, r > 20 ? 13 : 10, SILVER);
+        if (!node.role.isEmpty()) label(canvas, node.role.toUpperCase(java.util.Locale.ROOT), x, y + 41, 8, node.color);
     }
 
     private void label(Canvas canvas, String text, float x, float y, float size, int color) {
@@ -318,16 +370,22 @@ public final class NeuralMap extends View {
 
     private static final class Entity {
         final String name;
-        final float x, y, radius;
+        float x, y;
+        final float radius;
+        String role = "";
         final int color;
-        final Shader glow;
+        Shader glow;
 
         Entity(String name, float x, float y, int color, float radius) {
             this.name = name;
-            this.x = x;
-            this.y = y;
             this.color = color;
             this.radius = radius;
+            moveTo(x, y);
+        }
+
+        void moveTo(float x, float y) {
+            this.x = x;
+            this.y = y;
             glow = new RadialGradient(x, y, radius * 2.5f, new int[]{color & 0x66ffffff, 0},
                 null, Shader.TileMode.CLAMP);
         }
