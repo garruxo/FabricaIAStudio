@@ -9,7 +9,8 @@ from test_sentinel import perimeter  # noqa: F401
 
 
 def finished(portal, kind="script"):
-    node_id = cluster.register_node(cluster.NodeRegistration(name="Estudio", role="junior", capabilities=[kind]))["node_id"]
+    node_id = cluster.register_node(cluster.NodeRegistration(name="Estudio", role="junior", capabilities=[kind],
+        metadata={"benchmark": {"ollama_available": True, "tools": ["ollama"]}}))["node_id"]
     task_id = cluster.submit_task(cluster.TaskSubmission(kind=kind, payload={"instructions":"Guion original"}))["task_id"]
     with cluster.connect() as db:
         db.execute("UPDATE tasks SET status='completed',assigned_node=?,result=? WHERE id=?",

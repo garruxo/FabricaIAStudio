@@ -270,3 +270,20 @@ disponibles y quedan fuera de la visualización del progreso.
 
 Los sensores que el sistema no expone muestran **No disponible**. El historial
 de transferencias y etapas es acotado y se recupera al volver a abrir el mapa.
+
+## Distribución según recursos
+
+Los agentes intercambian órdenes y resultados mediante la centralita. Cada
+nodo anuncia sus herramientas y los departamentos aprobados. Para decidir
+entre nodos compatibles, la cola compara RAM disponible, núcleos, carga y
+trabajos activos. Las tareas audiovisuales también requieren espacio libre
+cuando el nodo informa de esa medida. Una asignación manual respeta las
+mismas comprobaciones de motor y recursos.
+
+El agente Python ejecuta una tarea a la vez. Limita los hilos de FFmpeg
+y del Ollama local a la mitad de los núcleos disponibles, con un mínimo
+de uno y un máximo predeterminado de cuatro. Puedes ajustar el límite con
+`NODE_WORK_THREADS` sin exceder los núcleos disponibles del proceso.
+Un Ollama remoto mantiene su propia configuración de hilos. En Android
+siguen activos la comprobación térmica y el límite de una tarea simultánea.
+Para PS4 se usa el agente Python si la consola ya ejecuta Linux compatible.
