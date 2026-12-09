@@ -427,8 +427,13 @@ class Orders(ttk.Frame):
                   "Para PLA-CF y PETG-CF, comprueba los requisitos de la boquilla y del fabricante del filamento.",
                   wraplength=420).pack(anchor="w", padx=12, pady=8)
 
+        render_preview = tk.BooleanVar(master=dialog, value=False)
+        ttk.Checkbutton(dialog, text="Renderizar vista PNG de la pieza con Blender",
+                        variable=render_preview).pack(anchor="w", padx=12, pady=(0, 8))
+
         def generate():
             selected_nozzle, selected_material = nozzle.get(), material.get()
+            with_preview = render_preview.get()
             destination = filedialog.askdirectory(parent=dialog, title="Guardar soporte de 80 × 55 × 26 mm")
             if not destination:
                 return
@@ -436,10 +441,13 @@ class Orders(ttk.Frame):
 
             def ready(directory):
                 self.status.set(f"STL comprobado · {PROFILE['model']} · {selected_nozzle} mm · {selected_material}.")
+                if with_preview:
+                    self.add([directory / "soporte.png"])
                 if messagebox.askyesno("Archivos 3D guardados", "¿Abrir la carpeta para revisar el diseño?", parent=self):
                     subprocess.Popen(["xdg-open", str(directory)])
 
-            self.execute(lambda: make_stand(destination, selected_nozzle, selected_material), ready)
+            self.execute(lambda: make_stand(destination, selected_nozzle, selected_material,
+                                            render_preview=with_preview), ready)
 
         ttk.Button(dialog, text="Generar y validar STL", command=generate).pack(pady=(0, 12))
         dialog.grab_set()

@@ -227,3 +227,7 @@ H.264/MP4 o PCM/WAV, conserva el original y añade el resultado a la selección
 del borrador. El agente Linux mantiene el montaje y la exportación de
 vídeo de los proyectos distribuidos. **Preparar soporte 3D** sigue usando
 Blender para generar geometría editable y un STL.
+
+Para adjuntar una vista del soporte, activa **Renderizar vista PNG de la
+pieza con Blender** en el diálogo de la Adventurer 5M. Blender Cycles produce
+una previsualización de 640 × 480 por CPU y la incorpora al borrador editable.

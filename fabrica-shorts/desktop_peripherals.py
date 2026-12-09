@@ -67,10 +67,11 @@ def capture_reference(device="/dev/video0"):
         raise
 
 
-def make_stand(destination, nozzle="0.4", material="PLA"):
+def make_stand(destination, nozzle="0.4", material="PLA", *, render_preview=False):
     check_selection(nozzle, material)
     directory = Path(destination).resolve(strict=True)
-    if any((directory / f"soporte.{extension}").exists() for extension in ("blend", "stl", "json")):
+    extensions = ("blend", "stl", "json", "png") if render_preview else ("blend", "stl", "json")
+    if any((directory / f"soporte.{extension}").exists() for extension in extensions):
         raise RuntimeError("La carpeta ya contiene un soporte. Elige otra carpeta.")
     script = Path(__file__).with_name("desktop_stand_blender.py")
     with tempfile.TemporaryDirectory(prefix="genesis-stand-", dir=directory) as staging:
@@ -80,6 +81,14 @@ def make_stand(destination, nozzle="0.4", material="PLA"):
         if not all(path.is_file() and path.stat().st_size > 0 for path in files):
             raise RuntimeError("Blender no generó el archivo editable y el STL.")
         profile = prepare_profile(files[1], nozzle, material)
+        if render_preview:
+            preview = Path(staging) / "soporte.png"
+            renderer = Path(__file__).with_name("desktop_stand_preview.py")
+            command(["blender", "--background", "--factory-startup", "--disable-autoexec", "--python-exit-code",
+                     "1", str(files[0]), "--python", str(renderer), "--", str(preview)], timeout=120)
+            if not preview.is_file() or preview.stat().st_size == 0:
+                raise RuntimeError("Blender no produjo la vista previa.")
+            files.append(preview)
         metadata = Path(staging) / "soporte.json"
         metadata.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         published = []
