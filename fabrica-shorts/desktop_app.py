@@ -171,7 +171,7 @@ class Studio:
    self.root.after(0,lambda:messagebox.showerror("No encontrado","No se encuentra docker-compose.yml en "+str(APP_DIR)));return
   try:
    with self.compose_lock:
-    cmd=GENESIS_COMPOSE+(["up","-d","--build","redis","maestro","portal_https"] if action=="up" else ["stop","portal_https","maestro","redis"])
+    cmd=GENESIS_COMPOSE+(["up","-d","--build","redis","maestro","portal_https","autolink_discovery"] if action=="up" else ["stop","autolink_discovery","portal_https","maestro","redis"])
     p=subprocess.run(cmd,cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=900)
    ok=p.returncode==0;msg=(p.stdout or p.stderr)[-1800:]
    if not self.closing:self.root.after(0,lambda:self._server_result(ok,msg,action))
@@ -195,7 +195,7 @@ class Studio:
    try:
     if which("docker") and (APP_DIR/"docker-compose.yml").exists():
      with self.compose_lock:
-      subprocess.run(GENESIS_COMPOSE+["stop","portal_https","maestro","redis"],cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=180)
+      subprocess.run(GENESIS_COMPOSE+["stop","autolink_discovery","portal_https","maestro","redis"],cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=180)
    except Exception:
     pass
    try:self.root.after(0,self.root.destroy)
