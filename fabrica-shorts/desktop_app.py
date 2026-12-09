@@ -4,6 +4,7 @@ import sqlite3, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from desktop_runtime import DesktopRuntime, request_keys
 from desktop_neural import NeuralView
+from desktop_clipboard import editor, install
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk, messagebox, simpledialog
@@ -25,7 +26,7 @@ class Studio:
   self.network={}; self.requests={}; self.states={}; self.fresh=False
   self.view=None; self.seen=set()
   self.pending_label=tk.StringVar(value="Solicitudes pendientes · —")
-  self.db_init(); self.style(); self.layout()
+  self.db_init(); self.style(); install(root); self.layout()
   root.protocol("WM_DELETE_WINDOW",self.on_close)
   root.after(100,self.start_server)
   root.after(5000,self.monitor)
@@ -73,6 +74,7 @@ class Studio:
   foot=tk.Frame(self.root,bg="#0c141b",height=30);foot.pack(fill="x",side="bottom")
   tk.Label(foot,textvariable=self.status,bg="#0c141b",fg=MUTED,font=("DejaVu Sans",8),anchor="w").pack(fill="x",padx=22,pady=7)
  def _scroll_content(self,event):
+  if isinstance(event.widget,tk.Text):return
   if getattr(event,"num",None)==4:self.content_canvas.yview_scroll(-3,"units")
   elif getattr(event,"num",None)==5:self.content_canvas.yview_scroll(3,"units")
   elif getattr(event,"delta",0):self.content_canvas.yview_scroll(int(-event.delta/120),"units")
@@ -110,7 +112,7 @@ class Studio:
   tk.Label(form,text="Nombre de la tarea",bg=PANEL,fg=MUTED).pack(anchor="w")
   title=tk.Entry(form,bg=PANEL2,fg=TEXT,insertbackground=TEXT,relief="flat");title.pack(fill="x",ipady=9,pady=(5,13))
   tk.Label(form,text="Instrucciones",bg=PANEL,fg=MUTED).pack(anchor="w")
-  instructions=tk.Text(form,height=7,bg=PANEL2,fg=TEXT,insertbackground=TEXT,relief="flat",wrap="word");instructions.pack(fill="x",pady=(5,13))
+  editor_frame,instructions=editor(form,height=7,bg=PANEL2,fg=TEXT,insertbackground=TEXT,relief="flat");editor_frame.pack(fill="x",pady=(5,13))
   def save():
    t=title.get().strip(); body=instructions.get("1.0","end").strip()
    if len(t)<2 or len(body)<3:messagebox.showwarning("Faltan datos","Escribe un nombre y unas instrucciones.");return
