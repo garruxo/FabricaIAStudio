@@ -452,6 +452,8 @@ public class MainActivity extends Activity {
     // HOME: node-first workspace. Tapping a node expands its work inside the same card.
     private String expandedHomeNode = null;
     private JSONArray homeTasks = new JSONArray();
+    private String currentWorkId = "";
+    private boolean showRecentWork;
     private boolean homeTasksLoading = false;
     private LinearLayout homeDetails;
     private LinearLayout homeTelemetry;
@@ -922,6 +924,37 @@ public class MainActivity extends Activity {
         renderHomeTelemetry();
         renderHomeProduction();
         if (!homeTaskError.isEmpty()) showNodeText(nodeCard, "ERROR AL CONSULTAR TAREAS", homeTaskError);
+        java.util.List<JSONObject> running = new java.util.ArrayList<>();
+        for (int i = 0; i < homeTasks.length(); i++) {
+            JSONObject task = homeTasks.optJSONObject(i);
+            if (task != null && id.equals(task.optString("assigned_node")) && "running".equals(task.optString("status")))
+                running.add(task);
+        }
+        if (!running.isEmpty()) {
+            JSONObject selected = running.get(0);
+            for (JSONObject task : running)
+                if (currentWorkId.equals(task.optString("id"))) selected = task;
+            currentWorkId = selected.optString("id");
+            nodeCard.addView(text("TRABAJO ACTUAL", 15, TEXT, true));
+            if (running.size() > 1) {
+                Button choose = secondaryButton("Cambiar tarea activa");
+                choose.setOnClickListener(v -> {
+                    String[] labels = new String[running.size()];
+                    for (int i = 0; i < labels.length; i++) {
+                        JSONObject task = running.get(i);
+                        labels[i] = task.optString("kind") + " · " + task.optString("id");
+                    }
+                    new AlertDialog.Builder(this).setTitle("Tareas activas").setItems(labels, (dialog, index) -> {
+                        currentWorkId = running.get(index).optString("id");
+                        renderHomeDetails();
+                    }).setNegativeButton("Cerrar", null).show();
+                });
+                nodeCard.addView(choose);
+            }
+        }
+        Button recent = secondaryButton(showRecentWork ? "Ocultar resultados recientes" : "Resultados recientes");
+        recent.setOnClickListener(v -> { showRecentWork = !showRecentWork; renderHomeDetails(); });
+        nodeCard.addView(recent);
         int shown = 0;
         for (int t = 0; t < homeTasks.length(); t++) {
             JSONObject task = homeTasks.optJSONObject(t);
@@ -929,6 +962,10 @@ public class MainActivity extends Activity {
             String owner = firstField(task, "assigned_node", "node_id", "worker_id");
             JSONObject payload = task.optJSONObject("payload");
             if (!id.equals(owner) && !id.equals(firstField(payload, "target_node_id"))) continue;
+            String state = task.optString("status");
+            if ("running".equals(state)) {
+                if (!currentWorkId.equals(task.optString("id"))) continue;
+            } else if (!"queued".equals(state) && !showRecentWork) continue;
             shown++;
             nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
                 + " · " + task.optString("status", ""), 12, GREEN, true));
@@ -939,6 +976,12 @@ public class MainActivity extends Activity {
             showNodeText(nodeCard, "MOTOR", firstField(payload, "engine", "tool", "ai_model"));
             showNodeText(nodeCard, "PROGRESO", task.isNull("progress") ? "No disponible" : task.optString("progress"));
             showStoredArtifact(nodeCard, task.optString("id"), result);
+            if ("running".equals(state) && (result == null || (result.optJSONObject("artifact") == null
+                    && firstField(result, "output", "text").isEmpty())))
+                nodeCard.addView(text("Aún no hay un avance disponible", 12, MUTED, false));
+            long updated = task.optLong("updated_at");
+            if (updated > 0) showNodeText(nodeCard, "ÚLTIMA ACTUALIZACIÓN",
+                java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(updated * 1000L)));
             showNodeText(nodeCard, "REVISIÓN DE", firstField(task, "revision_of"));
             showNodeText(nodeCard, "OBSERVACIONES", firstField(task, "master_feedback"));
             String taskStatus = task.optString("status");
