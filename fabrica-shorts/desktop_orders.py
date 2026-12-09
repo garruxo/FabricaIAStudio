@@ -14,6 +14,8 @@ from urllib.request import Request
 
 from desktop_clipboard import editor
 from desktop_runtime import API
+from desktop_voice import local_voice
+from desktop_peripherals import capture_reference, make_stand, print_pdf, printers, print_status
 
 BASE = "/api/production/orders"
 FORMATS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".webm", ".wav", ".mp3", ".m4a", ".txt"}
@@ -76,6 +78,14 @@ class Orders(ttk.Frame):
             ("Aprobar resultado", self.approve),
         ):
             ttk.Button(commands, text=label, command=action).pack(side="left")
+        peripherals = ttk.Frame(self)
+        peripherals.pack(fill="x")
+        ttk.Button(peripherals, text="Capturar referencia", command=self.capture).pack(side="left")
+        ttk.Button(peripherals, text="Imprimir PDF", command=self.choose_print).pack(side="left")
+        ttk.Button(peripherals, text="Consultar impresión", command=self.refresh_print).pack(side="left")
+        ttk.Button(peripherals, text="Preparar soporte 3D", command=self.prepare_stand).pack(side="left")
+        ttk.Button(peripherals, text="Hablar con GÉNESIS", command=self.speak).pack(side="left")
+        self.print_job = None
         self.meter = ttk.Progressbar(self, mode="determinate")
         self.meter.pack(fill="x")
         ttk.Label(self, textvariable=self.status, wraplength=800).pack(anchor="w", pady=5)
@@ -311,6 +321,91 @@ class Orders(ttk.Frame):
             result = self.json_request(request, 60)
             if result["sha256"] != expected or result["size"] != size:
                 raise RuntimeError("CENTRAL no confirmó la integridad del archivo.")
+
+    def capture(self):
+        if self.busy or (self.order and self.order["state"] != "draft"):
+            return
+
+        def review(path):
+            try:
+                if messagebox.askyesno("Foto capturada", "¿Abrir la foto para revisarla?", parent=self):
+                    subprocess.Popen(["xdg-open", str(path)])
+                if messagebox.askyesno("Adjuntar referencia", "¿Añadir esta foto al borrador?", parent=self):
+                    self.add([path])
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as error:
+                self.status.set(str(error))
+
+        self.execute(capture_reference, review)
+        self.status.set("Cámara activa durante la captura…")
+
+    def choose_print(self):
+        if self.busy:
+            return
+        path = filedialog.askopenfilename(parent=self, filetypes=[("PDF", "*.pdf")])
+        if not path:
+            return
+        try:
+            subprocess.Popen(["xdg-open", path])
+        except OSError as error:
+            self.status.set(str(error))
+            return
+
+        def pick(queues):
+            if not queues:
+                self.status.set("CUPS no tiene impresoras configuradas.")
+                return
+            dialog = tk.Toplevel(self)
+            dialog.title("Enviar PDF a CUPS")
+            ttk.Label(dialog, text=Path(path).name).pack(padx=16, pady=8)
+            choice = ttk.Combobox(dialog, values=queues, state="readonly")
+            choice.current(0)
+            choice.pack(padx=16)
+            def submit():
+                queue = choice.get()
+                if messagebox.askyesno("Confirmar impresión", f"¿Enviar a {queue}?", parent=dialog):
+                    dialog.destroy()
+                    self.execute(lambda: print_pdf(queue, path), self.print_sent)
+            ttk.Button(dialog, text="Revisado · Enviar", command=submit).pack(pady=8)
+
+        self.execute(printers, pick)
+
+    def print_sent(self, job):
+        self.print_job = job
+        self.status.set("Trabajo aceptado por CUPS · " + job)
+
+    def refresh_print(self):
+        job = self.print_job
+        if job:
+            self.execute(lambda: print_status(job), self.status.set)
+        else:
+            self.status.set("Todavía no se ha enviado un documento desde esta sesión.")
+
+    def prepare_stand(self):
+        if self.busy:
+            return
+        destination = filedialog.askdirectory(parent=self, title="Guardar soporte de 80 × 55 × 26 mm")
+        if not destination:
+            return
+
+        def ready(directory):
+            self.status.set("Soporte generado. Abre soporte.stl en el laminador y selecciona Adventurer 5M.")
+            if messagebox.askyesno("Archivos 3D guardados", "¿Abrir la carpeta para revisar el diseño?", parent=self):
+                subprocess.Popen(["xdg-open", str(directory)])
+
+        self.execute(lambda: make_stand(destination), ready)
+
+    def speak(self):
+        if self.busy:
+            return
+
+        def done(result):
+            transcript, answer = result
+            self.status.set(f"Frase: {transcript} · {answer}")
+
+        self.execute(lambda: local_voice(self.studio.runtime), done)
+        self.status.set("Micrófono bajo demanda · grabación de 5 segundos y consulta local.")
 
     def set_progress(self, value):
         if self.winfo_exists():

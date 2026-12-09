@@ -471,7 +471,8 @@ def current_session():
 def production_queue_state():
     with cluster.connect() as db:
         row = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
-    return {"paused": bool(row and row["value"] == "true")}
+        queued = db.execute("SELECT count(*) FROM tasks WHERE status='queued'").fetchone()[0]
+    return {"paused": bool(row and row["value"] == "true"), "queued_count": queued}
 
 
 @app.put("/api/production/queue", dependencies=[Depends(require_master_token)])

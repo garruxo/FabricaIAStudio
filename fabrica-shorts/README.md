@@ -180,3 +180,24 @@ un NODE Android que anuncia `node_audio` dentro del departamento Audio: lee el
 texto de la orden y genera un WAV revisable. Revisa el plan antes de enviar.
 Los demás tipos pueden guardarse como borrador con referencias.
 PDF y un ejecutor 3D conectado a esta consola quedan pendientes.
+
+### Herramientas locales de Kali
+
+En **Órdenes MASTER**, **Imprimir PDF** usa una cola existente de CUPS
+(`lp` y `lpstat`). Abre primero el PDF con el visor del sistema y pide
+confirmación antes de enviarlo. **Capturar referencia** toma una foto de
+`/dev/video0` con FFmpeg y permite revisarla antes de adjuntarla.
+**Preparar soporte 3D** requiere Blender y genera un soporte de sobremesa
+editable y un STL de 80 × 55 × 26 mm. Abre el STL en el laminador con el
+perfil de la Adventurer 5M para comprobar las dimensiones y preparar el
+envío manual.
+
+**Hablar con GÉNESIS** ejecuta una consulta de cola en modo de solo lectura.
+Requiere `arecord`, `aplay`, Piper, Ollama en el loopback de Kali y
+`faster-whisper` en el mismo Python del escritorio. Configura
+`GENESIS_VOICE_WHISPER_MODEL` como carpeta del modelo descargado,
+`GENESIS_VOICE_PIPER_MODEL` como fichero ONNX y
+`GENESIS_VOICE_OLLAMA_MODEL` como nombre de un modelo instalado localmente.
+La grabación comienza al pulsar el botón y dura cinco segundos. Para
+validar una instalación sin Internet, arranca Ollama en modo local y prueba
+el micrófono, el altavoz y la consulta de cola con Internet desconectado.
