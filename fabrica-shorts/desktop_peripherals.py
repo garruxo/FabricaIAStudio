@@ -1,9 +1,12 @@
 """Explicit local actions for CUPS and camera capture in Kali."""
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+from flashforge_profile import check_selection, prepare_profile
 
 
 def command(args, timeout=15, *, stdin=None):
@@ -64,9 +67,10 @@ def capture_reference(device="/dev/video0"):
         raise
 
 
-def make_stand(destination):
+def make_stand(destination, nozzle="0.4", material="PLA"):
+    check_selection(nozzle, material)
     directory = Path(destination).resolve(strict=True)
-    if any((directory / f"soporte.{extension}").exists() for extension in ("blend", "stl")):
+    if any((directory / f"soporte.{extension}").exists() for extension in ("blend", "stl", "json")):
         raise RuntimeError("La carpeta ya contiene un soporte. Elige otra carpeta.")
     script = Path(__file__).with_name("desktop_stand_blender.py")
     with tempfile.TemporaryDirectory(prefix="genesis-stand-", dir=directory) as staging:
@@ -75,6 +79,17 @@ def make_stand(destination):
         files = [Path(staging) / "soporte.blend", Path(staging) / "soporte.stl"]
         if not all(path.is_file() and path.stat().st_size > 0 for path in files):
             raise RuntimeError("Blender no generó el archivo editable y el STL.")
-        for path in files:
-            os.link(path, directory / path.name)
+        profile = prepare_profile(files[1], nozzle, material)
+        metadata = Path(staging) / "soporte.json"
+        metadata.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        published = []
+        try:
+            for path in (*files, metadata):
+                target = directory / path.name
+                os.link(path, target)
+                published.append(target)
+        except OSError:
+            for target in published:
+                target.unlink(missing_ok=True)
+            raise
     return directory

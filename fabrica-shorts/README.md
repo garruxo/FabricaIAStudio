@@ -201,3 +201,12 @@ Requiere `arecord`, `aplay`, Piper, Ollama en el loopback de Kali y
 La grabación comienza al pulsar el botón y dura cinco segundos. Para
 validar una instalación sin Internet, arranca Ollama en modo local y prueba
 el micrófono, el altavoz y la consulta de cola con Internet desconectado.
+
+El diálogo **Preparar soporte 3D** permite seleccionar la boquilla Quick Swap
+(0,25, 0,4, 0,6 u 0,8 mm) y el material (PLA, PETG, TPU, PLA-CF o PETG-CF).
+GÉNESIS mide el STL exportado y comprueba que quepa en los **220 × 220 × 220 mm**
+de la Adventurer 5M en la orientación exportada. Guarda `soporte.json` junto
+al STL y el diseño editable como ficha del trabajo. Los **600 mm/s**,
+**20.000 mm/s²**, **280 °C** de extrusor y **110 °C** de cama son límites
+de máquina. Aplica en el laminador los ajustes de tu boquilla y filamento.
+La ficha JSON sirve como referencia para el envío manual.

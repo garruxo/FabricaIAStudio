@@ -15,6 +15,7 @@ from urllib.request import Request
 from desktop_clipboard import editor
 from desktop_runtime import API
 from desktop_voice import local_voice
+from flashforge_profile import PROFILE
 from desktop_peripherals import capture_reference, make_stand, print_pdf, printers, print_status
 
 BASE = "/api/production/orders"
@@ -385,16 +386,39 @@ class Orders(ttk.Frame):
     def prepare_stand(self):
         if self.busy:
             return
-        destination = filedialog.askdirectory(parent=self, title="Guardar soporte de 80 × 55 × 26 mm")
-        if not destination:
-            return
+        dialog = tk.Toplevel(self)
+        dialog.title(PROFILE["model"])
+        dialog.transient(self.winfo_toplevel())
+        ttk.Label(dialog, text="Volumen: 220 × 220 × 220 mm · CoreXY").pack(anchor="w", padx=12, pady=(12, 4))
+        ttk.Label(dialog, text="Límites de la máquina: 600 mm/s · 20.000 mm/s² · 280 °C / 110 °C").pack(anchor="w", padx=12)
+        ttk.Label(dialog, text="Boquilla instalada (mm)").pack(anchor="w", padx=12, pady=(8, 0))
+        nozzle = ttk.Combobox(dialog, values=PROFILE["nozzles_mm"], state="readonly")
+        nozzle.set("0.4")
+        nozzle.pack(fill="x", padx=12)
+        ttk.Label(dialog, text="Material").pack(anchor="w", padx=12, pady=(8, 0))
+        material = ttk.Combobox(dialog, values=PROFILE["materials"], state="readonly")
+        material.set("PLA")
+        material.pack(fill="x", padx=12)
+        ttk.Label(dialog, text="Usa el perfil de la impresora, boquilla y material en el laminador. "
+                  "Para PLA-CF y PETG-CF, comprueba los requisitos de la boquilla y del fabricante del filamento.",
+                  wraplength=420).pack(anchor="w", padx=12, pady=8)
 
-        def ready(directory):
-            self.status.set("Soporte generado. Abre soporte.stl en el laminador y selecciona Adventurer 5M.")
-            if messagebox.askyesno("Archivos 3D guardados", "¿Abrir la carpeta para revisar el diseño?", parent=self):
-                subprocess.Popen(["xdg-open", str(directory)])
+        def generate():
+            selected_nozzle, selected_material = nozzle.get(), material.get()
+            destination = filedialog.askdirectory(parent=dialog, title="Guardar soporte de 80 × 55 × 26 mm")
+            if not destination:
+                return
+            dialog.destroy()
 
-        self.execute(lambda: make_stand(destination), ready)
+            def ready(directory):
+                self.status.set(f"STL comprobado · {PROFILE['model']} · {selected_nozzle} mm · {selected_material}.")
+                if messagebox.askyesno("Archivos 3D guardados", "¿Abrir la carpeta para revisar el diseño?", parent=self):
+                    subprocess.Popen(["xdg-open", str(directory)])
+
+            self.execute(lambda: make_stand(destination, selected_nozzle, selected_material), ready)
+
+        ttk.Button(dialog, text="Generar y validar STL", command=generate).pack(pady=(0, 12))
+        dialog.grab_set()
 
     def speak(self):
         if self.busy:
