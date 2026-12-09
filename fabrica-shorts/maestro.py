@@ -25,6 +25,7 @@ import master_link
 import synapse
 import sentinel
 import telemetry
+import multimodal
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
@@ -113,6 +114,8 @@ def require_master_token(request: Request, authorization: str | None = Header(de
         return True
     raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
 
+
+app.include_router(multimodal.router, dependencies=[Depends(require_master_token)])
 
 def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
     """Solo el token maestro puede crear, consultar o revocar credenciales."""
