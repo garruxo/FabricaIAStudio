@@ -45,6 +45,7 @@ def test_https_public_routes_are_limited():
     assert ("/unirse/{code}", "GET") in routes
     assert ("/unirse/{code}", "POST") in routes
     assert routes == {
+        ("/", "GET"),  # Public login shell; MASTER API remains authenticated.
         ("/unirse/{code}", "GET"),
         ("/unirse/{code}", "POST"),
         ("/api/autolink/connect", "POST"),

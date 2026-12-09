@@ -150,6 +150,9 @@ final class AutoLink {
                 String pin = preferences.getString("fingerprint", "");
                 endpoint = LanLink.discover(pin);
             }
+            String trustedFingerprint = preferences.getString("fingerprint", "");
+            if (!trustedFingerprint.isEmpty() && !trustedFingerprint.equals(endpoint.fingerprint))
+                throw new IOException("La identidad de la centralita no coincide con la vinculación guardada");
             JSONObject data = contact(endpoint, "");
             if (!current(session)) return;
             if ("offered".equals(data.getString("status"))) {

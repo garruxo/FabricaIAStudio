@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MASTER STUDIO AI — escritorio independiente. El servidor es opcional."""
-import sqlite3, subprocess, threading, webbrowser
+import os, sqlite3, subprocess, threading, webbrowser
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk, messagebox
@@ -10,6 +10,8 @@ APP_DIR=Path(__file__).resolve().parent
 DATA_DIR=Path.home()/".local"/"share"/"master-studio-ai"
 DATA_DIR.mkdir(parents=True,exist_ok=True)
 DB_PATH=DATA_DIR/"studio.db"
+GENESIS_COMPOSE=["docker","compose","-p","genesis2","-f","docker-compose.yml","-f","docker-compose.https.yml"]
+GENESIS_ENV={**os.environ,"API_BIND":"127.0.0.1","API_PORT":"18080","GENESIS_HTTPS_PORT":"10443"}
 BG="#101820"; PANEL="#182631"; PANEL2="#203441"; TEXT="#edf4f5"; MUTED="#9db0b8"; ACCENT="#39c6a0"; ORANGE="#e9b86b"
 DEPARTMENTS=[("Guion y storyboard","Ideas, investigación, estructura y escenas.","✎"),("Estudio de cine","Planificación audiovisual y producción.","▣"),("Estudio de imagen","Concept art, diseños y recursos visuales.","◈"),("Audio y voces","Locución, sonido y diseño de audio.","♫"),("Montaje y render","Edición, subtítulos y exportación.","▶"),("Marketing y publicación","Títulos, campañas y distribución.","◎"),("Laboratorio I + D","Pruebas, automatización y nuevos flujos.","✦")]
 
@@ -143,9 +145,9 @@ class Studio:
   tk.Button(row,text="▶  Iniciar servidor",command=self.start_server,bg=ACCENT,fg="#08221b",relief="flat",padx=14,pady=9).pack(side="left",padx=(0,8))
   tk.Button(row,text="■  Detener servidor",command=self.stop_server,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(side="left",padx=(0,8))
   tk.Button(row,text="↻  Comprobar estado",command=self.refresh_server_status,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(side="left")
-  tk.Button(box,text="Abrir fábrica web / panel principal  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
-  tk.Button(box,text="Abrir mapa de nodos  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/network"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
-  tk.Button(box,text="Gestionar dispositivos y crear tokens  ↗",command=lambda:webbrowser.open("http://127.0.0.1:8080/"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
+  tk.Button(box,text="Abrir fábrica web / panel principal  ↗",command=lambda:webbrowser.open("http://127.0.0.1:18080/"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
+  tk.Button(box,text="Abrir mapa de nodos  ↗",command=lambda:webbrowser.open("http://127.0.0.1:18080/network"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
+  tk.Button(box,text="Gestionar dispositivos y crear tokens  ↗",command=lambda:webbrowser.open("http://127.0.0.1:18080/#device-management"),bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
   tk.Button(box,text="Copiar token maestro de administración",command=self.copy_master_token,bg=PANEL2,fg=TEXT,relief="flat",padx=14,pady=9).pack(anchor="w",pady=(8,0))
   tk.Label(self.content,text="Dependencias",bg=BG,fg=TEXT,font=("DejaVu Sans",12,"bold")).pack(anchor="w",pady=(24,8))
   for line in ["Docker y Docker Compose: solo para el modo servidor distribuido.","Ollama: opcional; se instala en los nodos que ejecuten modelos locales.","Sin servidor: puedes abrir el estudio, crear proyectos y guardar tareas localmente.","Android y los nodos LAN necesitan el servidor activo para comunicarse."]:
@@ -153,9 +155,9 @@ class Studio:
  def copy_master_token(self):
   try:
    result=subprocess.run(
-    ["docker","compose","exec","-T","maestro","sh","-lc",
+    GENESIS_COMPOSE+["exec","-T","maestro","sh","-lc",
      'if [ -f /app/salida/.master_admin_token ]; then cat /app/salida/.master_admin_token; else printf "%s" "$MASTER_API_TOKEN"; fi'],
-    cwd=APP_DIR,text=True,capture_output=True,timeout=15
+    cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=15
    )
    secret=result.stdout.strip()
    if result.returncode!=0 or not secret:
@@ -169,8 +171,8 @@ class Studio:
    self.root.after(0,lambda:messagebox.showerror("No encontrado","No se encuentra docker-compose.yml en "+str(APP_DIR)));return
   try:
    with self.compose_lock:
-    cmd=["docker","compose","up","-d","--build","redis","maestro"] if action=="up" else ["docker","compose","down","--remove-orphans"]
-    p=subprocess.run(cmd,cwd=APP_DIR,text=True,capture_output=True,timeout=900)
+    cmd=GENESIS_COMPOSE+(["up","-d","--build","redis","maestro","portal_https","autolink_discovery"] if action=="up" else ["stop","autolink_discovery","portal_https","maestro","redis"])
+    p=subprocess.run(cmd,cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=900)
    ok=p.returncode==0;msg=(p.stdout or p.stderr)[-1800:]
    if not self.closing:self.root.after(0,lambda:self._server_result(ok,msg,action))
   except Exception as e:
@@ -193,7 +195,7 @@ class Studio:
    try:
     if which("docker") and (APP_DIR/"docker-compose.yml").exists():
      with self.compose_lock:
-      subprocess.run(["docker","compose","down","--remove-orphans"],cwd=APP_DIR,text=True,capture_output=True,timeout=180)
+      subprocess.run(GENESIS_COMPOSE+["stop","autolink_discovery","portal_https","maestro","redis"],cwd=APP_DIR,env=GENESIS_ENV,text=True,capture_output=True,timeout=180)
    except Exception:
     pass
    try:self.root.after(0,self.root.destroy)
@@ -208,7 +210,7 @@ class Studio:
  def refresh_server_status(self):
   def check():
    try:
-    import urllib.request;urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=1).read();state="Servidor conectado · API disponible"
+    import urllib.request;urllib.request.urlopen("http://127.0.0.1:18080/health",timeout=1).read();state="Servidor conectado · API disponible"
    except Exception:state="Servidor apagado · modo independiente"
    self.root.after(0,lambda:self.server_state.set(state))
   threading.Thread(target=check,daemon=True).start()

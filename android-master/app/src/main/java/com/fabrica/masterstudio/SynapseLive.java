@@ -34,13 +34,17 @@ final class SynapseLive {
     private Endpoint endpoint;
     private String credential;
     private int retry;
+    private static final int MAX_UPDATE_CHARS = 1024 * 1024;
 
     SynapseLive(Listener listener) {
         this.listener = listener;
     }
 
     void start(Endpoint endpoint, String credential) {
-        if (this.endpoint == endpoint && credential.equals(this.credential)) return;
+        if (endpoint == null || credential == null || credential.isEmpty()) { stop(); return; }
+        if (this.endpoint != null && socket != null && endpoint.host.equals(this.endpoint.host)
+                && endpoint.port == this.endpoint.port && endpoint.fingerprint.equals(this.endpoint.fingerprint)
+                && credential.equals(this.credential)) return;
         stop();
         this.endpoint = endpoint;
         this.credential = credential;
@@ -73,7 +77,7 @@ final class SynapseLive {
                 client = new OkHttpClient.Builder().sslSocketFactory(ssl.getSocketFactory(), trust)
                     .hostnameVerifier((host, session) -> selected.host.equals(host))
                     .followRedirects(false).followSslRedirects(false)
-                    .connectTimeout(5, TimeUnit.SECONDS).build();
+                    .connectTimeout(5, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build();
             }
             Request request = new Request.Builder()
                 .url("wss://" + endpoint.host + ":" + endpoint.port + "/api/synapse/live")
@@ -88,6 +92,11 @@ final class SynapseLive {
                 }
 
                 @Override public void onMessage(WebSocket source, String text) {
+                    if (text.length() > MAX_UPDATE_CHARS) {
+                        source.cancel();
+                        failed(source, false);
+                        return;
+                    }
                     try {
                         JSONObject update = new JSONObject(text);
                         ui.post(() -> { if (socket == source) listener.data(update); });

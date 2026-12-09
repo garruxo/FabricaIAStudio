@@ -224,3 +224,48 @@ $("#join-revoke")?.addEventListener("click",async()=>{
  if(!lastJoinId)return;
  try{await api("/api/deployment/invitations/"+encodeURIComponent(lastJoinId),{method:"DELETE"});lastJoinId="";$("#join-link").value="";$("#join-revoke").disabled=true;$("#join-feedback").textContent="Invitación revocada.";}catch(err){$("#join-feedback").textContent=err.message;}
 });
+
+
+// Solicitudes de vinculación: comprobación periódica y aviso visible sin aprobación automática.
+let previousPendingIds = null;
+async function pollPendingLinks() {
+  if (!token || $("#dashboard")?.classList.contains("hidden")) return;
+  try {
+    const [masters, nodes] = await Promise.all([
+      api("/api/autolink/master/requests"),
+      api("/api/autolink/requests")
+    ]);
+    const masterList = masters.requests || [];
+    const nodeList = nodes.requests || [];
+    const ids = [...masterList.map(x=>"master:"+x.id),...nodeList.map(x=>"node:"+(x.id||x.node_id))];
+    const newIds = previousPendingIds === null ? [] : ids.filter(id=>!previousPendingIds.includes(id));
+    previousPendingIds = ids;
+    const panel = $("#master-link-requests");
+    if (panel) await loadMasterRequests();
+    let banner = document.getElementById("genesis-pending-alert");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "genesis-pending-alert";
+      banner.setAttribute("role","status");
+      banner.style.cssText = "position:fixed;right:18px;bottom:18px;z-index:1000;background:#17304b;color:#fff;padding:14px;border:1px solid #8ab7ff;border-radius:12px;box-shadow:0 6px 24px #0008;max-width:360px";
+      document.body.appendChild(banner);
+    }
+    const count = ids.length;
+    banner.hidden = count===0;
+    banner.textContent = count+" solicitud(es) pendientes: "+masterList.length+" MASTER y "+nodeList.length+" nodos. ";
+    if (count) {
+      const go = document.createElement("a");
+      go.href = "#device-management";
+      go.textContent = "Revisar solicitudes";
+      go.style.cssText = "color:#a8e7ff;text-decoration:underline;margin-left:8px";
+      banner.appendChild(go);
+    }
+    if (newIds.length) document.title = "("+count+" pendientes) MASTER STUDIO AI";
+    else if (!count) document.title = "MASTER STUDIO AI";
+  } catch (error) {
+    // Conservar el estado anterior si la conexión se interrumpe.
+  }
+}
+setInterval(pollPendingLinks,5000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)pollPendingLinks()});
+pollPendingLinks();

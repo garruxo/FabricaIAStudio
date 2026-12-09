@@ -42,6 +42,7 @@ public final class NeuralMap extends View {
     private final ScaleGestureDetector scale;
     private float zoom = 1, panX, panY;
     private boolean stale = true;
+    private boolean nodesOnly;
     private String selected = "";
 
     interface Listener {
@@ -88,10 +89,14 @@ public final class NeuralMap extends View {
 
     void setListener(Listener listener) { this.listener = listener; }
 
+    void setNodesOnly() { nodesOnly = true; }
+
     public void setData(JSONArray nodes) {
         entities.clear();
-        entities.put(CENTRAL, new Entity("GENESIS CENTRAL", 240, 218, CYAN, 32));
-        entities.put(FACTORY, new Entity("FÁBRICA IA", 240, 383, VIOLET, 23));
+        if (!nodesOnly) {
+            entities.put(CENTRAL, new Entity("GENESIS CENTRAL", 240, 218, CYAN, 32));
+            entities.put(FACTORY, new Entity("FÁBRICA IA", 240, 383, VIOLET, 23));
+        }
         int count = nodes == null ? 0 : nodes.length();
         for (int i = 0; i < count; i++) {
             JSONObject node = nodes.optJSONObject(i);
@@ -136,7 +141,7 @@ public final class NeuralMap extends View {
             JSONObject entry = history.optJSONObject(i);
             external |= entry != null && "production-client".equals(entry.optString("destination"));
         }
-        if (external) entities.put("production-client", new Entity("CLIENTE WEB", 394, 402, 0xff93adff, 12));
+        if (external && !nodesOnly) entities.put("production-client", new Entity("CLIENTE WEB", 394, 402, 0xff93adff, 12));
         else entities.remove("production-client");
         channels.clear();
         for (int i = 0; i < history.length(); i++) addChannel(history.optJSONObject(i));
@@ -183,6 +188,8 @@ public final class NeuralMap extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (getParent() != null && event.getActionMasked() == MotionEvent.ACTION_DOWN)
+            getParent().requestDisallowInterceptTouchEvent(true);
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) {
             getParent().requestDisallowInterceptTouchEvent(true);
         }

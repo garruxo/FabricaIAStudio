@@ -164,6 +164,19 @@ def connect() -> sqlite3.Connection:
     workflow_columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)").fetchall()}
     if "assets_task_id" not in workflow_columns:
         db.execute("ALTER TABLE shorts_workflows ADD COLUMN assets_task_id TEXT")
+    db.execute("""CREATE TABLE IF NOT EXISTS master_task_reviews (
+        task_id TEXT PRIMARY KEY, node_id TEXT, decision TEXT NOT NULL,
+        feedback TEXT NOT NULL, updated_at REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS node_review_memory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, node_id TEXT NOT NULL,
+        task_id TEXT NOT NULL, decision TEXT NOT NULL,
+        feedback TEXT NOT NULL, created_at REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS memory_changes (
+        id INTEGER PRIMARY KEY, node_id TEXT NOT NULL, lesson_id INTEGER NOT NULL,
+        action TEXT NOT NULL, at REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS task_revisions (
+        parent TEXT PRIMARY KEY, child TEXT NOT NULL UNIQUE)""")
+    _ensure_council_tables(db)
     sentinel.schema(db)
     db.commit()
     return db
@@ -334,7 +347,7 @@ def claim_for(node_id: str, *, android=False):
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              AND (kind IN ('node_image','node_video','node_audio','node_text'))=?
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
-                             LIMIT 100""", (android,)).fetchall()
+                              LIMIT 100""", (android,)).fetchall()
         online_juniors = db.execute(
             "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.id NOT LIKE 'android-%' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
             (now - 90,),
@@ -415,6 +428,8 @@ def claim_for(node_id: str, *, android=False):
                 continue
             kind = candidate["kind"]
             task_payload = json.loads(candidate["payload"])
+            if task_payload.get("council_source") and not sentinel.enabled():
+                continue
             targeted = task_payload.get("target_node_id") == node_id
             if android:
                 if kind not in caps or ANDROID_DEPARTMENTS[kind] not in assigned or (task_payload.get("target_node_id") and not targeted):
@@ -455,9 +470,17 @@ def claim_for(node_id: str, *, android=False):
         if not claimed.rowcount:
             return {"task": None}
         db.execute("UPDATE nodes SET active_tasks=active_tasks+1 WHERE id=?", (node_id,))
+        payload = json.loads(chosen["payload"])
+        if chosen["kind"] in {"text", "script", "marketing", "development", "rnd",
+                              "organization", "social", "quality", "archive"}:
+            lessons = db.execute("""SELECT m.feedback FROM node_review_memory m
+                                 JOIN tasks t ON t.id=m.task_id
+                                 WHERE m.node_id=? AND t.kind=?
+                                 ORDER BY m.id DESC LIMIT 3""", (node_id, chosen["kind"])).fetchall()
+            payload["review_lessons"] = [lesson["feedback"][:1000] for lesson in lessons]
         db.commit()
         return {"task": {"task_id": chosen["id"], "kind": chosen["kind"],
-                         "payload": json.loads(chosen["payload"]), "lease_until": lease}}
+                         "payload": payload, "lease_until": lease}}
 
 
 @router.post("/tasks/{task_id}/complete", dependencies=[Depends(auth)])
@@ -482,7 +505,8 @@ def complete_task(task_id: str, body: TaskCompletion, x_node_id: str = Header(al
                 if task["kind"] == "review" and isinstance(body.result.get("review"), dict):
                     review = body.result["review"]
                     value = json.dumps({key: v for key, v in review.items()
-                                        if key in {"length", "has_content", "contains_placeholder"}
+                                        if key in {"length", "has_content", "contains_placeholder",
+                                                   "script_fields_valid", "narration_words", "order_length"}
                                         and type(v) in {int, bool}})
                 if task["kind"] == "metadata":
                     value = json.dumps({"node_id": x_node_id})
@@ -694,10 +718,253 @@ def create_department_task(body: WorkTaskSubmission):
 
 
 @router.get("/work/tasks", dependencies=[Depends(auth_master)])
-def list_department_tasks(limit: int = 50):
+def list_department_tasks(limit: int = 50, node_id: str | None = None):
     limit = max(1, min(limit, 100))
     with connect() as db:
-        rows = db.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        rows = db.execute("""SELECT t.*, r.parent AS revision_of, m.decision AS master_decision,
+                             m.feedback AS master_feedback FROM tasks t
+                             LEFT JOIN task_revisions r ON r.child=t.id
+                             LEFT JOIN master_task_reviews m ON m.task_id=t.id
+                             WHERE (? IS NULL OR t.assigned_node=? OR
+                                  (t.status='queued' AND json_extract(t.payload,'$.target_node_id')=?))
+                             ORDER BY t.created_at DESC LIMIT ?""",
+                          (node_id, node_id, node_id, limit)).fetchall()
     return {"tasks": [{**dict(row), "payload": json.loads(row["payload"]),
                        "result": json.loads(row["result"]) if row["result"] else None}
                       for row in rows]}
+
+
+# Revisión humana de resultados. La decisión no borra el resultado original.
+class MasterReview(BaseModel):
+    decision: str
+    feedback: str = Field(default="", max_length=4000)
+
+
+@router.post("/work/tasks/{task_id}/review", dependencies=[Depends(auth_master)])
+def review_completed_work(task_id: str, body: MasterReview):
+    if body.decision not in {"approved", "revise", "rejected"}:
+        raise HTTPException(422, "Decisión no válida.")
+    if body.decision != "approved" and not body.feedback.strip():
+        raise HTTPException(422, "Indica el motivo de revisión o rechazo.")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        task = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if task is None:
+            raise HTTPException(404, "Tarea inexistente.")
+        if task["status"] != "completed":
+            raise HTTPException(409, "Solo pueden revisarse tareas terminadas.")
+        node_id = task["assigned_node"] if "assigned_node" in task.keys() else None
+        previous = db.execute("SELECT decision FROM master_task_reviews WHERE task_id=?", (task_id,)).fetchone()
+        if previous is not None:
+            raise HTTPException(409, "Esta tarea ya tiene una decisión. No se sobrescribe.")
+        now = time.time()
+        revision = None
+        if body.decision == "revise":
+            if not node_id or task["kind"] == "node_setup":
+                raise HTTPException(409, "Esta tarea no admite revisiones ejecutables.")
+            revision = str(uuid.uuid4())
+            payload = json.loads(task["payload"])
+            if task["kind"] in {"audio", "video", "render", "assets", "metadata", "review"}:
+                raise HTTPException(422, "Este motor requiere una nueva orden con parámetros explícitos.")
+            prompt_key = "instruction" if task["kind"] in ANDROID_TASKS else "instructions"
+            original = payload.get(prompt_key) or payload.get("text") or ""
+            prompt = f"{original}\n\nCorrección de MASTER:\n{body.feedback.strip()}"
+            if task["kind"] in ANDROID_TASKS and len(prompt) > 4000:
+                raise HTTPException(422, "La instrucción revisada supera el límite del motor.")
+            payload.update({prompt_key: prompt, "target_node_id": node_id})
+            db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                          VALUES(?,?,?,'queued',?,?)""",
+                       (revision, task["kind"], json.dumps(payload), now, now))
+            db.execute("INSERT INTO task_revisions VALUES(?,?)", (task_id, revision))
+        db.execute("INSERT INTO master_task_reviews VALUES(?,?,?,?,?)",
+                   (task_id, node_id, body.decision, body.feedback.strip(), now))
+        if body.decision != "approved" and node_id:
+            db.execute("INSERT INTO node_review_memory(node_id,task_id,decision,feedback,created_at) VALUES(?,?,?,?,?)",
+                       (node_id, task_id, body.decision, body.feedback.strip(), now))
+        db.commit()
+    return {"ok": True, "task_id": task_id, "decision": body.decision,
+            "revision_task_id": revision, "feedback_saved": bool(node_id and body.decision != "approved")}
+
+
+@router.get("/work/reviews", dependencies=[Depends(auth_master)])
+def list_master_reviews():
+    with connect() as db:
+        rows = db.execute("SELECT * FROM master_task_reviews ORDER BY updated_at DESC LIMIT 200").fetchall()
+    return {"reviews": [dict(row) for row in rows]}
+
+
+@router.get("/nodes/{node_id}/review-memory", dependencies=[Depends(auth_master)])
+def node_review_memory(node_id: str):
+    with connect() as db:
+        rows = db.execute("SELECT id,task_id,decision,feedback,created_at FROM node_review_memory WHERE node_id=? ORDER BY created_at DESC LIMIT 50", (node_id,)).fetchall()
+    return {"node_id": node_id, "lessons": [dict(row) for row in rows]}
+
+
+class LessonCorrection(BaseModel):
+    feedback: str = Field(min_length=1, max_length=4000)
+
+
+@router.put("/nodes/{node_id}/review-memory/{lesson_id}", dependencies=[Depends(auth_master)])
+def edit_lesson(node_id: str, lesson_id: int, body: LessonCorrection):
+    if not body.feedback.strip():
+        raise HTTPException(422, "Escribe la corrección de la lección.")
+    return change_lesson(node_id, lesson_id, feedback=body.feedback.strip())
+
+
+@router.delete("/nodes/{node_id}/review-memory/{lesson_id}", dependencies=[Depends(auth_master)])
+def delete_lesson(node_id: str, lesson_id: int):
+    return change_lesson(node_id, lesson_id)
+
+
+def change_lesson(node_id, lesson_id, *, feedback=None):
+    with connect() as db:
+        if feedback is None:
+            result = db.execute("DELETE FROM node_review_memory WHERE id=? AND node_id=?", (lesson_id, node_id))
+        else:
+            result = db.execute("UPDATE node_review_memory SET feedback=? WHERE id=? AND node_id=?",
+                                (feedback, lesson_id, node_id))
+        if not result.rowcount:
+            raise HTTPException(404, "Lección inexistente para este nodo.")
+        db.execute("INSERT INTO memory_changes(node_id,lesson_id,action,at) VALUES(?,?,?,?)",
+                   (node_id, lesson_id, "delete" if feedback is None else "edit", time.time()))
+        db.commit()
+    return {"ok": True}
+
+
+# Consejo previo al render: registra evaluaciones, sin conceder privilegios ni iniciar render.
+class PreRenderPolicy(BaseModel):
+    reviewer: str = "local"
+    external_provider: str | None = None
+
+class RewardProposal(BaseModel):
+    node_id: str
+    requested_capability: str = Field(min_length=3, max_length=160)
+    justification: str = Field(min_length=8, max_length=2000)
+
+def _ensure_council_tables(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS prerender_reviews (
+        task_id TEXT PRIMARY KEY, reviewer TEXT NOT NULL, provider TEXT,
+        status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS council_votes (
+        task_id TEXT NOT NULL, node_id TEXT NOT NULL, verdict TEXT NOT NULL,
+        reasoning TEXT NOT NULL, created_at REAL NOT NULL,
+        PRIMARY KEY(task_id,node_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS council_assignments (
+        source_task TEXT NOT NULL, reviewer TEXT NOT NULL, review_task TEXT UNIQUE NOT NULL,
+        PRIMARY KEY(source_task,reviewer))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS reward_proposals (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, node_id TEXT NOT NULL,
+        requested_capability TEXT NOT NULL, justification TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', created_at REAL NOT NULL)""")
+
+@router.post("/work/tasks/{task_id}/prerender", dependencies=[Depends(auth_master)])
+def configure_prerender_review(task_id: str, body: PreRenderPolicy):
+    if body.reviewer not in {"local", "external", "both", "none"}:
+        raise HTTPException(422, "Revisor no válido.")
+    if body.reviewer in {"external", "both"} and not body.external_provider:
+        raise HTTPException(422, "Selecciona un proveedor externo.")
+    with connect() as db:
+        _ensure_council_tables(db)
+        task = db.execute("SELECT id FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not task:
+            raise HTTPException(404, "Tarea inexistente.")
+        db.execute("""INSERT INTO prerender_reviews(task_id,reviewer,provider,status,created_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET reviewer=excluded.reviewer,
+            provider=excluded.provider,status='pending'""",
+            (task_id, body.reviewer, body.external_provider, "pending", time.time()))
+        db.commit()
+    return {"task_id": task_id, "status": "pending", "render_authorized": False}
+
+@router.post("/work/tasks/{task_id}/council", status_code=202, dependencies=[Depends(auth_master)])
+def assign_council(task_id: str):
+    if not sentinel.enabled():
+        raise HTTPException(409, "El consejo requiere identidades de nodo verificadas por SENTINEL.")
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        source = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if not source or source["kind"] not in {"script", "text"} or source["status"] != "completed":
+            raise HTTPException(409, "Selecciona un resultado de texto completo del departamento de guion.")
+        policy = db.execute("SELECT reviewer FROM prerender_reviews WHERE task_id=?", (task_id,)).fetchone()
+        if not policy or policy["reviewer"] not in {"none", "local"}:
+            raise HTTPException(409, "Configura revisión interna o local para este resultado.")
+        output = json.loads(source["result"] or "{}").get("output")
+        if not isinstance(output, str) or not output.strip() or len(output) > 16000:
+            raise HTTPException(422, "Este resultado no contiene texto evaluable.")
+        now = time.time()
+        payload = json.loads(source["payload"])
+        original = str(payload.get("instructions") or payload.get("text") or "")[:4000]
+        if policy["reviewer"] == "local":
+            raise HTTPException(409, "El adaptador del consejo con IA local aún no está disponible.")
+        candidates = db.execute("""SELECT id,capabilities FROM nodes WHERE
+                                id NOT LIKE 'android-%' AND status!='offline' AND last_seen>?
+                                AND id!=? AND NOT EXISTS (SELECT 1 FROM evolution_holds WHERE device IN (nodes.id,'*'))
+                                ORDER BY active_tasks,id""", (now - 90, source["assigned_node"] or "")).fetchall()
+        assignments = []
+        for candidate in candidates:
+            node_id = candidate["id"]
+            body = {"text":output, "original_order":original, "source_kind":source["kind"],
+                    "target_node_id":node_id, "council_source":task_id, "_priority":2}
+            if "review" not in json.loads(candidate["capabilities"]) or not sentinel.eligible(
+                    db, node_id, {"kind":"review", "payload":json.dumps(body)}):
+                continue
+            existing = db.execute("SELECT review_task FROM council_assignments WHERE source_task=? AND reviewer=?",
+                                  (task_id, node_id)).fetchone()
+            if existing:
+                assignments.append(existing["review_task"])
+                continue
+            review_id = str(uuid.uuid4())
+            db.execute("INSERT INTO council_assignments VALUES(?,?,?)", (task_id, node_id, review_id))
+            db.execute("""INSERT INTO tasks(id,kind,payload,status,created_at,updated_at)
+                          VALUES(?,'review',?,'queued',?,?)""", (review_id, json.dumps(body), now, now))
+            assignments.append(review_id)
+        if not assignments:
+            raise HTTPException(409, "No hay revisores elegibles conectados.")
+        return {"assignments": assignments, "render_authorized": False}
+
+
+@router.get("/work/tasks/{task_id}/council", dependencies=[Depends(auth_master)])
+def council_report(task_id: str):
+    with connect() as db:
+        policy = db.execute("SELECT * FROM prerender_reviews WHERE task_id=?", (task_id,)).fetchone()
+        rows = db.execute("""SELECT a.reviewer AS node_id,t.status,t.result FROM council_assignments a
+                          JOIN tasks t ON t.id=a.review_task WHERE a.source_task=?
+                          ORDER BY a.reviewer""", (task_id,)).fetchall()
+    votes = []
+    for row in rows:
+        if row["status"] != "completed":
+            continue
+        result = json.loads(row["result"] or "{}")
+        checks = json.loads(result.get("output") or "{}")
+        if not isinstance(checks.get("has_content"), bool) or not isinstance(checks.get("contains_placeholder"), bool):
+            continue
+        verdict = "pass" if (checks["has_content"] and not checks["contains_placeholder"]
+                             and checks.get("script_fields_valid", True)) else "revise"
+        votes.append({"node_id":row["node_id"], "verdict":verdict, "evidence":checks})
+    verdicts = {vote["verdict"] for vote in votes}
+    recommendation = next(iter(verdicts)) if len(votes) >= 2 and len(votes) == len(rows) and len(verdicts) == 1 else None
+    return {"review": dict(policy) if policy else None, "votes": votes, "assigned":len(rows),
+            "disagreement":len(verdicts)>1, "recommendation":recommendation,
+            "render_authorized": False, "master_decision_required": True}
+
+
+@router.post("/work/tasks/{task_id}/rewards", dependencies=[Depends(auth_master)])
+def propose_node_reward(task_id: str, body: RewardProposal):
+    with connect() as db:
+        _ensure_council_tables(db)
+        db.execute("BEGIN IMMEDIATE")
+        approved = db.execute("""SELECT 1 FROM master_task_reviews WHERE task_id=?
+                              AND node_id=? AND decision='approved'""", (task_id, body.node_id)).fetchone()
+        if not approved:
+            raise HTTPException(409, "La tarea debe estar aprobada por MASTER.")
+        previous = db.execute("SELECT id FROM reward_proposals WHERE task_id=? AND node_id=?",
+                              (task_id, body.node_id)).fetchone()
+        if previous:
+            raise HTTPException(409, "Ya existe una propuesta para este resultado.")
+        reward_id = str(uuid.uuid4())
+        db.execute("""INSERT INTO reward_proposals
+            (id,task_id,node_id,requested_capability,justification,status,created_at)
+            VALUES(?,?,?,?,?,'pending',?)""",
+            (reward_id,task_id,body.node_id,body.requested_capability,body.justification,time.time()))
+        db.commit()
+    return {"proposal_id": reward_id, "status": "pending_master_approval",
+            "capability_granted": False}

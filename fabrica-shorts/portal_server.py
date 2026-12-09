@@ -49,6 +49,53 @@ app = FastAPI(
     openapi_url=None,
 )
 
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def genesis_home():
+    """Authenticated, read-only MASTER network entrypoint over HTTPS."""
+    return HTMLResponse("""<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GÉNESIS 2.0 · Centro de control</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101820;color:#edf4f5}
+body{margin:0;padding:24px;max-width:1100px;margin-inline:auto}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:1.6rem;margin-bottom:4px}p{color:#b4c6cc}.panel{background:#182631;border:1px solid #34505b;border-radius:14px;padding:20px;margin-top:18px}
+input,button{padding:12px;border-radius:8px;font:inherit}input{background:#0b141a;border:1px solid #47616b;color:white;max-width:420px;width:100%;box-sizing:border-box}
+button{background:#39c6a0;color:#09241c;border:0;cursor:pointer;font-weight:650}button:disabled{opacity:.5}
+#nodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.node{background:#203441;border-radius:10px;padding:16px;overflow-wrap:anywhere}
+small{color:#a7bdc5}#message{min-height:1.5em}
+</style></head><body>
+<header><div><h1>GÉNESIS 2.0</h1><p>Centro de control · Dispositivos reales de la red</p></div><small>Conexión HTTPS</small></header>
+<section class="panel"><h2>Acceso MASTER</h2><p>Introduce tu credencial MASTER autorizada. No se almacena en el navegador.</p>
+<input id="token" type="password" autocomplete="off" placeholder="Credencial MASTER" aria-label="Credencial MASTER">
+<button id="connect">Conectar</button><p id="message" role="status">Pendiente de autenticación.</p></section>
+<section class="panel"><h2>Nodos conectados</h2><div id="nodes"><p>Conecta el MASTER para consultar los nodos.</p></div></section>
+<script>
+const button=document.getElementById('connect'),message=document.getElementById('message'),nodes=document.getElementById('nodes');
+button.addEventListener('click',async()=>{
+ const token=document.getElementById('token').value.trim();
+ if(!token){message.textContent='Introduce la credencial MASTER.';return;}
+ button.disabled=true;message.textContent='Consultando el servidor…';nodes.replaceChildren();
+ try{
+  const response=await fetch('/master/api/network',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+  if(!response.ok){message.textContent=response.status===403?'Credencial MASTER rechazada (403).':'Error de API: HTTP '+response.status;return;}
+  const data=await response.json();message.textContent='Conectado al servidor.';
+  const list=Array.isArray(data)?data:(Array.isArray(data.nodes)?data.nodes:(Array.isArray(data.devices)?data.devices:[]));
+  if(!list.length){nodes.textContent='No hay nodos disponibles o la API no devuelve una lista de nodos.';return;}
+  for(const node of list){
+   const card=document.createElement('article');card.className='node';
+   const title=document.createElement('strong');title.textContent=String(node.name||node.id||node.node_id||'Nodo');card.append(title);
+   for(const key of ['role','status','ip','address']){
+    if(node[key]!=null){const p=document.createElement('p');p.textContent=key+': '+String(node[key]);card.append(p);}
+   }
+   nodes.append(card);
+  }
+ }catch(e){message.textContent='No se pudo consultar la API: '+e.message;}
+ finally{button.disabled=false;document.getElementById('token').value='';}
+});
+</script></body></html>""")
+
+
 app.add_api_route(
     "/unirse/{code}", join_page,
     methods=["GET"], response_class=HTMLResponse,
@@ -65,10 +112,10 @@ app.add_api_route("/api/autolink/master/connect", master_link.enroll, methods=["
 
 # The mobile transport exposes only the routes used by MASTER.
 MOBILE_ROUTES = {
-    "GET": re.compile(r"/api/(estado|session|network|cluster/departments|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
-    "PUT": re.compile(r"/api/(cluster/nodes/[^/]+/departments|production/queue)"),
-    "POST": re.compile(r"/(crear-short-distribuido|api/(production/(queue|tasks/[^/]+/(retry|cancel))|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
-    "DELETE": re.compile(r"/api/autolink/nodes/[^/]+"),
+    "GET": re.compile(r"/api/(estado|session|network|cluster/(departments|work/(tasks(/[^/]+/(artifact|council))?|reviews)|nodes/[^/]+/review-memory)|ai/nodes|intelligence/(overview|recommend|task-types)|production/queue|autolink/requests|autolink/mobile/nodes|impact/council/live/[^/]+)"),
+    "PUT": re.compile(r"/api/(cluster/nodes/[^/]+/(departments|review-memory/[0-9]+)|production/queue)"),
+    "POST": re.compile(r"/(crear-short-distribuido|api/(production/(queue|tasks/[^/]+/(retry|cancel))|cluster/work/tasks/[^/]+/(review|council|prerender|rewards)|ai/nodes/[^/]+/(models|ollama|select-model)|impact/(generate|council(/live)?)|autolink/requests/[^/]+/approve|autolink/mobile/nodes/[^/]+/(approve|reject)))"),
+    "DELETE": re.compile(r"/api/(autolink/nodes/[^/]+|cluster/nodes/[^/]+/review-memory/[0-9]+)"),
 }
 
 
@@ -129,3 +176,5 @@ app.mount("/agent", maestro_app)
 maestro_app.add_api_route("/api/autolink/mobile/nodes", neural_core.mobile_requests, methods=["GET"])
 maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/approve", neural_core.mobile_approve, methods=["POST"])
 maestro_app.add_api_route("/api/autolink/mobile/nodes/{node_id}/reject", neural_core.mobile_reject, methods=["POST"])
+
+maestro_app.add_api_route("/api/cluster/work/tasks/{task_id}/artifact", neural_core.mobile_artifact, methods=["GET"])

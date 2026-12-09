@@ -171,6 +171,11 @@ def order(body: NodeOrder):
     }))
 
 
+def mobile_artifact(task_id: str, request: Request):
+    mobile_role(request)
+    return artifact(task_id, request)
+
+
 @router.get("/api/core/tasks/{task_id}/artifact", dependencies=[operator])
 def artifact(task_id: str, request: Request):
     data = cluster.task_status(task_id)

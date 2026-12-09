@@ -57,10 +57,13 @@ public class MainActivity extends Activity {
     private JSONArray activeTransfers = new JSONArray();
     private JSONArray transferHistory = new JSONArray();
     private JSONArray productionHistory = new JSONArray();
+    private final java.util.Set<String> shownResults = new java.util.HashSet<>();
+    private boolean productionBaseline;
     private TextView synapseStatus;
     private boolean synapseConnected;
     private String synapseLabel = "SYNAPSE · Conectando";
     private NeuralMap neuralMap;
+    private NeuralMap homeMap;
     private final android.os.Handler live = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean polling = false;
     private AlertDialog pairingDialog;
@@ -80,10 +83,11 @@ public class MainActivity extends Activity {
                     lastStatus = data;
                     connection.setText("● ONLINE");
                     connection.setTextColor(GREEN);
-                    if (polling && "Nodos".equals(currentPage)) {
+                    if (polling && ("Nodos".equals(currentPage) || "Inicio".equals(currentPage))) {
                         request("GET", "/api/network", null, network -> {
                             lastNetwork = network;
-                            if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
+                            if (neuralMap == homeMap && homeMap != null) homeMap.setData(connectedNodes(network.optJSONArray("nodes")));
+                            else if (neuralMap != null && !synapseConnected) neuralMap.setData(network.optJSONArray("nodes"));
                         }, error -> {});
                     }
                 }, error -> {
@@ -172,6 +176,14 @@ public class MainActivity extends Activity {
         TextView eyebrow = text("GENESIS · DIRECTOR OS", 9, MUTED, true);
         TextView name = text("MASTER STUDIO AI", 18, TEXT, true);
         brand.addView(eyebrow); brand.addView(name);
+        brand.setContentDescription("Abrir módulos de MASTER");
+        brand.setOnClickListener(v -> {
+            if (!masterLink.hasCredential() && !legacyConfigured()) return;
+            String[] pages = {"Inicio", "Nodos", "Producción", "Cinema Studio", "Creative Vault",
+                "Production Flow", "Synapse Council", "IA", "IMPACT", "Ajustes"};
+            new AlertDialog.Builder(this).setTitle("GENESIS MASTER")
+                .setItems(pages, (d, index) -> openStudioPage(pages[index])).show();
+        });
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         connection = text("SIN CONECTAR", 10, MUTED, true);
         header.addView(connection);
@@ -211,6 +223,11 @@ public class MainActivity extends Activity {
             return;
         }
         nav.setVisibility(View.VISIBLE);
+        if ("Inicio".equals(currentPage)) {
+            renderHome();
+            syncSynapse();
+            return;
+        }
         pageTitle = text(currentPage, 25, TEXT, true);
         content.addView(pageTitle);
         TextView subtitle = text("Tu estudio creativo, coordinado desde el móvil.", 13, MUTED, false);
@@ -221,6 +238,10 @@ public class MainActivity extends Activity {
         else if ("Producción".equals(currentPage)) renderProduction();
         else if ("Nodos".equals(currentPage)) renderNodes();
         else if ("IA".equals(currentPage)) renderAI();
+        else if ("Cinema Studio".equals(currentPage)) renderCinemaStudio();
+        else if ("Creative Vault".equals(currentPage)) renderCreativeVault();
+        else if ("Production Flow".equals(currentPage)) renderProductionFlow();
+        else if ("Synapse Council".equals(currentPage)) renderCouncilHub();
         else if ("IMPACT".equals(currentPage)) renderImpact();
         else renderSettings();
         renderNav();
@@ -253,60 +274,399 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void renderHome() {
-        LinearLayout hero = card();
-        TextView label = text("CENTRALITA", 10, MUTED, true);
-        hero.addView(label);
-        hero.addView(text("Centro de dirección", 21, TEXT, true));
-        hero.addView(text("Envía instrucciones al PC. La producción y los modelos se ejecutan en los equipos de la red.", 13, MUTED, false));
-        LinearLayout stats = new LinearLayout(this);
-        stats.setOrientation(LinearLayout.HORIZONTAL);
-        stats.addView(statBox("SERVIDOR", value(lastStatus, "centralita", "—")), new LinearLayout.LayoutParams(0, -2, 1));
-        stats.addView(statBox("RED / COLA", value(lastStatus, "redis", "—")), new LinearLayout.LayoutParams(0, -2, 1));
-        stats.addView(statBox("NODOS", value(lastStatus, "nodos_conectados", "0")), new LinearLayout.LayoutParams(0, -2, 1));
-        hero.addView(stats);
-        content.addView(hero);
+    private void openStudioPage(String page) {
+        currentPage = page;
+        renderPage();
+        if ("Production Flow".equals(page)) refreshNetwork();
+    }
 
-        LinearLayout order = card();
-        order.addView(text("Nueva orden", 18, TEXT, true));
-        order.addView(text("Describe qué quieres producir. MASTER enviará el trabajo al flujo de fábrica disponible.", 13, MUTED, false));
+    private void renderCinemaStudio() {
+        LinearLayout panel = card();
+        panel.addView(text("CINEMA STUDIO", 22, TEXT, true));
+        panel.addView(text("Preproducción, guion, audio y render: la ejecución sigue en la fábrica y sus nodos.", 13, MUTED, false));
+        Button order = actionButton("Crear una producción");
+        order.setOnClickListener(v -> createDistributedShort());
+        panel.addView(order);
+        Button nodes = secondaryButton("Seleccionar nodos y departamentos");
+        nodes.setOnClickListener(v -> openStudioPage("Nodos"));
+        panel.addView(nodes);
+        Button ai = secondaryButton("Configurar motores de IA");
+        ai.setOnClickListener(v -> openStudioPage("IA"));
+        panel.addView(ai);
+        content.addView(panel);
+    }
+
+    private void createDistributedShort() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18), dp(12), dp(18), dp(12));
         EditText topic = new EditText(this);
-        topic.setHint("Ej. Crear un vídeo sobre la historia de GTA VI");
-        topic.setTextColor(TEXT); topic.setHintTextColor(MUTED);
-        topic.setTextSize(14); topic.setMinLines(2); topic.setGravity(Gravity.TOP);
-        topic.setPadding(dp(12), dp(12), dp(12), dp(12));
-        topic.setBackground(round(PANEL2, 12));
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
-        ep.topMargin = dp(13); ep.bottomMargin = dp(12);
-        order.addView(topic, ep);
-        order.addView(text("Motor de IA local · Ollama",13,GREEN,true));
-        Button send = actionButton("ENVIAR A PRODUCCIÓN");
-        send.setOnClickListener(v -> {
-            String value = topic.getText().toString().trim();
-            if (value.length() < 3) { message("Escribe una orden de al menos 3 caracteres."); return; }
-            send.setEnabled(false); send.setText("ENVIANDO…");
-            JSONObject orderBody = new JSONObject();
-            try { orderBody.put("tema", value); orderBody.put("ai_provider", "local");
-                  orderBody.put("ai_model", ""); }
-            catch (Exception ignored) {}
-            request("POST", "/crear-short-distribuido", orderBody.toString(), result -> {
-                send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN");
-                message("Orden recibida por la centralita. ID: " + result.optString("workflow_id", result.optString("job_id", "creado")));
-                topic.setText(""); currentPage = "Producción"; renderPage(); refreshNetwork(); loadQueueState();
-            }, error -> { send.setEnabled(true); send.setText("ENVIAR A PRODUCCIÓN"); message(error); });
+        topic.setHint("Tema y encargo del vídeo");
+        topic.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+        form.addView(topic);
+        android.widget.CheckBox review = new android.widget.CheckBox(this);
+        review.setText("Solicitar mi aprobación antes del render");
+        review.setChecked(true);
+        form.addView(review);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Orden de producción")
+            .setView(form).setNegativeButton("Cancelar", null).setPositiveButton("Enviar", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String title = topic.getText().toString().trim();
+            if (title.length() < 3) { topic.setError("Describe el encargo"); return; }
+            JSONObject body = new JSONObject();
+            try {
+                body.put("tema", title);
+                body.put("require_master_review", review.isChecked());
+            } catch (org.json.JSONException invalid) { return; }
+            dialog.dismiss();
+            request("POST", "/crear-short-distribuido", body.toString(),
+                result -> { openStudioPage("Production Flow"); message("Orden registrada · " + result.optString("workflow_id")); },
+                this::message);
         });
-        order.addView(send);
-        content.addView(order);
+    }
 
-        LinearLayout quick = card();
-        quick.addView(text("Acceso rápido", 17, TEXT, true));
-        Button nodes = secondaryButton("Ver nodos conectados");
-        nodes.setOnClickListener(v -> { currentPage = "Nodos"; renderPage(); refreshNetwork(); });
-        quick.addView(nodes);
-        Button refresh = secondaryButton("Actualizar estado");
-        refresh.setOnClickListener(v -> refreshAll());
-        quick.addView(refresh);
-        content.addView(quick);
+    private void renderCreativeVault() {
+        LinearLayout panel = card();
+        panel.addView(text("CREATIVE VAULT", 22, TEXT, true));
+        panel.addView(text("Bloc privado de ideas en este móvil. No se envían a la fábrica hasta que tú lo decidas.", 13, MUTED, false));
+        EditText idea = new EditText(this);
+        idea.setHint("Idea, título, escena o instrucciones de producción");
+        idea.setTextColor(TEXT);
+        idea.setHintTextColor(MUTED);
+        idea.setMinLines(3);
+        idea.setText(prefs().getString("creative_vault_draft", ""));
+        panel.addView(idea);
+        Button save = actionButton("Guardar borrador en el móvil");
+        save.setOnClickListener(v -> {
+            boolean ok = prefs().edit().putString("creative_vault_draft", idea.getText().toString()).commit();
+            message(ok ? "Borrador guardado en este dispositivo" : "No se pudo guardar el borrador");
+        });
+        panel.addView(save);
+        Button production = secondaryButton("Abrir estudio de producción");
+        production.setOnClickListener(v -> openStudioPage("Cinema Studio"));
+        panel.addView(production);
+        content.addView(panel);
+    }
+
+    private void renderProductionFlow() {
+        LinearLayout panel = card();
+        panel.addView(text("PRODUCTION FLOW", 22, TEXT, true));
+        panel.addView(text("Seguimiento de tareas y estados reales comunicados por la centralita.", 13, MUTED, false));
+        Button refresh = actionButton("Actualizar flujo");
+        refresh.setOnClickListener(v -> refreshNetwork());
+        panel.addView(refresh);
+        JSONArray tasks = lastNetwork.optJSONArray("tasks");
+        if (tasks == null || tasks.length() == 0) {
+            panel.addView(text("No hay tareas registradas todavía.", 13, MUTED, false));
+        } else {
+            for (int i = 0; i < Math.min(tasks.length(), 20); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) continue;
+                panel.addView(text(task.optString("kind", "Tarea") + " · " +
+                    task.optString("status", "sin estado"), 14, TEXT, true));
+                panel.addView(text("Nodo: " + task.optString("node_name", "Pendiente"), 12, MUTED, false));
+            }
+        }
+        Button queue = secondaryButton("Gestionar cola y reintentos");
+        queue.setOnClickListener(v -> openStudioPage("Producción"));
+        panel.addView(queue);
+        content.addView(panel);
+    }
+
+    private void renderCouncilHub() {
+        LinearLayout panel = card();
+        panel.addView(text("SYNAPSE COUNCIL", 22, TEXT, true));
+        panel.addView(text("Coordinación de agentes y decisiones supervisadas. El panel IMPACT contiene las herramientas de consejo disponibles.", 13, MUTED, false));
+        Button impact = actionButton("Abrir consejo IMPACT");
+        impact.setOnClickListener(v -> openStudioPage("IMPACT"));
+        panel.addView(impact);
+        Button nodes = secondaryButton("Ver agentes y nodos");
+        nodes.setOnClickListener(v -> openStudioPage("Nodos"));
+        panel.addView(nodes);
+        content.addView(panel);
+    }
+
+    // HOME: node-first workspace. Tapping a node expands its work inside the same card.
+    private String expandedHomeNode = null;
+    private JSONArray homeTasks = new JSONArray();
+    private boolean homeTasksLoading = false;
+
+    private void loadHomeData() {
+        request("GET", "/api/network", null, data -> {
+            lastNetwork = data;
+            if ("Inicio".equals(currentPage)) renderPage();
+        }, error -> {
+            if ("Inicio".equals(currentPage)) message("No se pudieron cargar los nodos: " + error);
+        });
+        loadSelectedNodeTasks();
+    }
+
+    private void loadSelectedNodeTasks() {
+        String node = expandedHomeNode;
+        if (node == null || homeTasksLoading) return;
+        homeTasksLoading = true;
+        request("GET", "/api/cluster/work/tasks?limit=100&node_id=" + android.net.Uri.encode(node), null, data -> {
+            homeTasksLoading = false;
+            if (!node.equals(expandedHomeNode)) {
+                if ("Inicio".equals(currentPage)) loadSelectedNodeTasks();
+                return;
+            }
+            homeTasks = data.optJSONArray("tasks");
+            if (homeTasks == null) homeTasks = new JSONArray();
+            if ("Inicio".equals(currentPage)) renderPage();
+        }, error -> {
+            homeTasksLoading = false;
+            if (!node.equals(expandedHomeNode) && "Inicio".equals(currentPage)) loadSelectedNodeTasks();
+        });
+    }
+
+    private String firstField(JSONObject object, String... names) {
+        if (object == null) return "";
+        for (String name : names) {
+            String value = object.optString(name, "").trim();
+            if (!value.isEmpty() && !"null".equals(value)) return value;
+        }
+        return "";
+    }
+
+    private void showNodeText(LinearLayout card, String title, String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        card.addView(text(title, 12, GREEN, true));
+        TextView body = text(value.length() > 9000 ? value.substring(0, 9000) + "…" : value, 13, TEXT, false);
+        body.setTextIsSelectable(true);
+        card.addView(body);
+    }
+
+    private void showStoredArtifact(LinearLayout panel, String taskId, JSONObject result) {
+        JSONObject artifact = result == null ? null : result.optJSONObject("artifact");
+        if (artifact == null || !taskId.matches("[0-9a-f-]{36}")) return;
+        String name = artifact.optString("filename");
+        String hash = artifact.optString("sha256");
+        long size = artifact.optLong("size", -1);
+        showNodeText(panel, "ARCHIVO", name);
+        String extension = name.toLowerCase(java.util.Locale.ROOT).replaceFirst("^.*\\.", "");
+        if (!extension.matches("png|jpg|jpeg|webp|wav|m4a|mp3|mp4|txt") || !hash.matches("[a-f0-9]{64}")
+                || size <= 0 || size > 512L * 1024 * 1024 || masterLink.endpoint() == null) return;
+        Button preview = secondaryButton("Previsualizar " + name);
+        preview.setOnClickListener(v -> {
+            preview.setEnabled(false);
+            Endpoint endpoint = masterLink.endpoint();
+            String credential = masterLink.token();
+            io.execute(() -> {
+                java.io.File file = null;
+                try {
+                    file = java.io.File.createTempFile("genesis-preview-", "." + extension, getCacheDir());
+                    java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                    HttpURLConnection connection = LanLink.open(endpoint, "/master/api/cluster/work/tasks/" + taskId + "/artifact");
+                    connection.setRequestProperty("Authorization", "Bearer " + credential);
+                    try {
+                        try (InputStream input = connection.getInputStream(); OutputStream output = new java.io.FileOutputStream(file)) {
+                            byte[] buffer = new byte[65536];
+                            long bytes = 0;
+                            for (int count; (count = input.read(buffer)) != -1;) {
+                                if ((bytes += count) > size) throw new java.io.IOException("Tamaño inesperado");
+                                digest.update(buffer, 0, count);
+                                output.write(buffer, 0, count);
+                            }
+                            if (bytes != size || !hash.equals(LanLink.hex(digest.digest())))
+                                throw new java.io.IOException("Integridad incorrecta");
+                        }
+                    } finally { connection.disconnect(); }
+                    java.io.File verified = file;
+                    runOnUiThread(() -> {
+                        preview.setEnabled(true);
+                        if (!polling || !preview.isAttachedToWindow()) { verified.delete(); return; }
+                        openStoredPreview(name, extension, verified);
+                    });
+                } catch (Exception failure) {
+                    if (file != null) file.delete();
+                    runOnUiThread(() -> { preview.setEnabled(true); if (polling) message("No se pudo verificar el archivo."); });
+                }
+            });
+        });
+        panel.addView(preview);
+    }
+
+    private void openStoredPreview(String name, String extension, java.io.File file) {
+        View view;
+        android.widget.VideoView player = new android.widget.VideoView(this);
+        if ("txt".equals(extension)) {
+            try (InputStream input = new java.io.FileInputStream(file)) {
+                byte[] sample = new byte[16000];
+                int read = input.read(sample);
+                view = text(read < 0 ? "" : new String(sample, 0, read, StandardCharsets.UTF_8), 14, TEXT, false);
+            } catch (java.io.IOException error) { file.delete(); return; }
+        } else if (extension.matches("png|jpg|jpeg|webp")) {
+            android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+            options.inSampleSize = 1;
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048) options.inSampleSize *= 2;
+            options.inJustDecodeBounds = false;
+            android.widget.ImageView image = new android.widget.ImageView(this);
+            image.setAdjustViewBounds(true);
+            image.setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.getPath(), options));
+            view = image;
+        } else {
+            android.widget.MediaController controls = new android.widget.MediaController(this);
+            player.setMediaController(controls);
+            player.setVideoPath(file.getPath());
+            player.setMinimumHeight(dp(200));
+            view = player;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(name).setView(view)
+            .setPositiveButton("Cerrar", null).create();
+        dialog.setOnDismissListener(d -> { player.stopPlayback(); file.delete(); });
+        dialog.show();
+        if (view == player) player.start();
+    }
+
+    private void openTaskCouncil(String taskId) {
+        if (!taskId.matches("[0-9a-f-]{36}")) return;
+        String task = "/api/cluster/work/tasks/" + taskId;
+        request("GET", task + "/council", null, data -> {
+            StringBuilder details = new StringBuilder("Evaluaciones recibidas: ");
+            JSONArray votes = data.optJSONArray("votes");
+            details.append(votes == null ? 0 : votes.length()).append(" / ").append(data.optInt("assigned"));
+            if (votes != null) for (int i = 0; i < votes.length(); i++) {
+                JSONObject vote = votes.optJSONObject(i);
+                if (vote != null) details.append("\n\n").append(vote.optString("node_id")).append(" · ")
+                    .append(vote.optString("verdict")).append("\n").append(vote.optString("evidence"));
+            }
+            if (!data.isNull("recommendation")) details.append("\n\nRecomendación: ").append(data.optString("recommendation"));
+            if (data.optBoolean("disagreement")) details.append("\n\nLos revisores discrepan.");
+            new AlertDialog.Builder(this).setTitle("SYNAPSE COUNCIL")
+                .setMessage(details.toString())
+                .setNegativeButton("Cerrar", null)
+                .setPositiveButton("Solicitar revisión interna", (d, w) ->
+                    request("POST", task + "/prerender", "{\"reviewer\":\"none\"}", policy ->
+                        request("POST", task + "/council", "{}", queued -> openTaskCouncil(taskId), this::message),
+                        this::message)).show();
+        }, this::message);
+    }
+
+    private void submitHomeReview(String taskId, String decision, String feedback) {
+        JSONObject body = new JSONObject();
+        try { body.put("decision", decision); body.put("feedback", feedback); }
+        catch (Exception ignored) { return; }
+        request("POST", "/api/cluster/work/tasks/" + taskId + "/review", body.toString(),
+            result -> { message("Decisión guardada."); loadHomeData(); },
+            error -> message("No se pudo guardar la decisión: " + error));
+    }
+
+    private void promptHomeReview(String taskId, String decision) {
+        EditText reason = new EditText(this);
+        reason.setHint("Indica el error y cómo corregirlo");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("revise".equals(decision) ? "Solicitar revisión" : "Rechazar resultado")
+            .setView(reason)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar", (dialog, which) -> {
+                String feedback = reason.getText().toString().trim();
+                if (feedback.isEmpty()) { message("Debes indicar el motivo para que el nodo pueda aprender."); return; }
+                submitHomeReview(taskId, decision, feedback);
+            }).show();
+    }
+
+    private void renderHome() {
+        nav.setVisibility(View.GONE);
+        JSONArray nodes = connectedNodes(lastNetwork.optJSONArray("nodes"));
+        if (homeMap == null) {
+            homeMap = new NeuralMap(this);
+            homeMap.setNodesOnly();
+            homeMap.setListener((id, transfer) -> {
+                if (transfer != null) return;
+                expandedHomeNode = id.equals(expandedHomeNode) ? null : id;
+                homeTasks = new JSONArray();
+                renderPage();
+                loadSelectedNodeTasks();
+            });
+        }
+        neuralMap = homeMap;
+        homeMap.setData(nodes);
+        homeMap.setConnected(synapseConnected);
+        homeMap.transfers(activeTransfers, transferHistory);
+        content.addView(homeMap, new LinearLayout.LayoutParams(-1, dp(365)));
+        if (nodes.length() == 0) content.addView(text("Sin nodos conectados", 15, MUTED, false));
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.optJSONObject(i);
+            if (node == null || !"online".equals(node.optString("status"))) continue;
+            String id = node.optString("id");
+            if (id.isEmpty()) continue;
+            if (!id.equals(expandedHomeNode)) continue;
+            LinearLayout nodeCard = card();
+            String name = node.optString("name", "Nodo");
+            TextView heading = text(name, 19, TEXT, true);
+            nodeCard.addView(heading);
+            nodeCard.addView(text(node.optString("status", "desconocido").toUpperCase(java.util.Locale.ROOT)
+                + " · " + node.optString("role", "worker"), 12, MUTED, true));
+            showNodeText(nodeCard, "TAREAS ACTIVAS", node.optString("active_tasks", "0"));
+            JSONObject metadata = node.optJSONObject("metadata");
+            JSONArray departments = node.optJSONArray("departments");
+            if (departments != null && departments.length() > 0) showNodeText(nodeCard, "DEPARTAMENTOS ASIGNADOS", departments.toString());
+            showNodeText(nodeCard, "IDENTIDAD", id);
+            showNodeText(nodeCard, "IP", firstField(metadata, "ip_address", "ip"));
+            JSONArray capabilities = node.optJSONArray("capabilities");
+            if (capabilities != null && capabilities.length() > 0) showNodeText(nodeCard, "CAPACIDADES", capabilities.toString());
+            int shown = 0;
+            for (int t = 0; t < homeTasks.length(); t++) {
+                JSONObject task = homeTasks.optJSONObject(t);
+                if (task == null) continue;
+                String owner = firstField(task, "assigned_node", "node_id", "worker_id");
+                JSONObject payload = task.optJSONObject("payload");
+                if (!id.equals(owner) && !id.equals(firstField(payload, "target_node_id"))) continue;
+                shown++;
+                nodeCard.addView(text("TAREA · " + firstField(task, "kind", "type", "department")
+                    + " · " + task.optString("status", ""), 12, GREEN, true));
+                JSONObject result = task.optJSONObject("result");
+                showNodeText(nodeCard, "ENCARGO", firstField(payload, "title", "instructions", "instruction"));
+                showNodeText(nodeCard, "RESULTADO", firstField(result, "output", "text"));
+                showStoredArtifact(nodeCard, task.optString("id"), result);
+                showNodeText(nodeCard, "REVISIÓN DE", firstField(task, "revision_of"));
+                showNodeText(nodeCard, "OBSERVACIONES", firstField(task, "master_feedback"));
+                if ("completed".equals(task.optString("status"))) {
+                    String taskId = task.optString("id");
+                    if (task.optString("kind").matches("script|text")) {
+                        Button council = secondaryButton("Consejo de revisión");
+                        council.setOnClickListener(v -> openTaskCouncil(taskId));
+                        nodeCard.addView(council);
+                    }
+                    String decision = task.optString("master_decision", "");
+                    if ("null".equals(decision)) decision = "";
+                    if (!decision.isEmpty()) {
+                        nodeCard.addView(text("DECISIÓN MASTER: " + decision.toUpperCase(java.util.Locale.ROOT), 12, GREEN, true));
+                    } else if (!taskId.isEmpty()) {
+                        nodeCard.addView(text("RESULTADO PENDIENTE DE TU APROBACIÓN", 12, GREEN, true));
+                        Button approve = actionButton("APROBAR");
+                        approve.setOnClickListener(v -> submitHomeReview(taskId, "approved", ""));
+                        nodeCard.addView(approve);
+                        Button revise = secondaryButton("SOLICITAR REVISIÓN");
+                        revise.setOnClickListener(v -> promptHomeReview(taskId, "revise"));
+                        nodeCard.addView(revise);
+                        Button reject = secondaryButton("RECHAZAR");
+                        reject.setOnClickListener(v -> promptHomeReview(taskId, "rejected"));
+                        nodeCard.addView(reject);
+                    }
+                }
+                if (shown >= 12) break;
+            }
+            if (shown == 0) nodeCard.addView(text("No hay resultados de tareas asociados a este nodo.", 12, MUTED, false));
+            Button close = secondaryButton("Cerrar información");
+            close.setOnClickListener(v -> { expandedHomeNode = null; renderPage(); });
+            nodeCard.addView(close);
+            content.addView(nodeCard);
+        }
+    }
+
+    private static JSONArray connectedNodes(JSONArray nodes) {
+        JSONArray connected = new JSONArray();
+        if (nodes != null) for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.optJSONObject(i);
+            if (node != null && !node.optString("id").isEmpty() && "online".equals(node.optString("status")))
+                connected.put(node);
+        }
+        return connected;
     }
 
     private LinearLayout statBox(String title, String value) {
@@ -482,13 +842,37 @@ public class MainActivity extends Activity {
     private void updateSynapse(JSONObject update) {
         if ("topology".equals(update.optString("type"))) {
             liveTopology = update;
-            if (neuralMap != null) neuralMap.setData(update.optJSONArray("nodes"));
+            if (neuralMap != null && neuralMap != homeMap) neuralMap.setData(update.optJSONArray("nodes"));
         } else if ("snapshot".equals(update.optString("type"))) {
             if (update.has("active")) activeTransfers = update.optJSONArray("active");
             if (update.has("history")) transferHistory = update.optJSONArray("history");
-            if (update.has("production")) productionHistory = update.optJSONArray("production");
+            if (update.has("production")) updateProductionStatus(update.optJSONArray("production"));
             if (neuralMap != null) neuralMap.transfers(update.optJSONArray("active"), update.optJSONArray("history"));
         }
+    }
+
+    private void updateProductionStatus(JSONArray rows) {
+        if (rows == null) return;
+        productionHistory = rows;
+        boolean newResult = false;
+        java.util.Set<String> visible = new java.util.HashSet<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject item = rows.optJSONObject(i);
+            if (item != null && "processed".equals(item.optString("state"))) {
+                String task = item.optString("task_id");
+                if (!task.isEmpty()) {
+                    visible.add(task);
+                    newResult |= !shownResults.contains(task);
+                }
+            }
+        }
+        shownResults.clear();
+        shownResults.addAll(visible);
+        if (productionBaseline && newResult && polling) {
+            android.widget.Toast.makeText(this, "Nuevo resultado de producción disponible", android.widget.Toast.LENGTH_SHORT).show();
+            if ("Inicio".equals(currentPage)) loadSelectedNodeTasks();
+        }
+        productionBaseline = true;
     }
 
     private String entityName(String id) {
@@ -1110,6 +1494,8 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = null;
             try {
                 if (base.isEmpty()) throw new Exception("Configura primero la dirección del PC.");
+                if (!autoLinked && !base.startsWith("https://"))
+                    throw new Exception("La conexión antigua por HTTP está deshabilitada. Vincula MASTER mediante AutoLink HTTPS.");
                 conn = autoLinked ? LanLink.open(endpoint, "/master" + path)
                     : (HttpURLConnection)new URL(base + path).openConnection();
                 conn.setInstanceFollowRedirects(false); conn.setRequestMethod(method); conn.setConnectTimeout(10000); conn.setReadTimeout(path.equals("/api/impact/council") ? 420000 : path.equals("/api/impact/generate") ? 210000 : 20000);
@@ -1144,6 +1530,7 @@ public class MainActivity extends Activity {
         request("GET", "/api/estado", null, data -> {
             lastStatus = data; connection.setText("● ONLINE"); connection.setTextColor(GREEN);
             renderPage();
+            if ("Inicio".equals(currentPage)) loadHomeData();
         }, error -> {
             connection.setText("● SIN CONEXIÓN"); connection.setTextColor(Color.rgb(255,130,130));
             if (currentPage.equals("Inicio")) renderPage();
@@ -1154,7 +1541,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshNetwork() {
-        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción")) renderPage(); },
+        request("GET", "/api/network", null, data -> { lastNetwork = data; if (currentPage.equals("Nodos") || currentPage.equals("Producción") || currentPage.equals("Inicio") || currentPage.equals("Production Flow")) renderPage(); },
             error -> message("No se pudo cargar la red: " + error));
     }
 
@@ -1165,6 +1552,7 @@ public class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (!"Inicio".equals(currentPage)) { currentPage = "Inicio"; renderPage(); }
+        else if (expandedHomeNode != null) { expandedHomeNode = null; renderPage(); }
         else super.onBackPressed();
     }
     @Override protected void onActivityResult(int requestCode, int resultCode, android.content.Intent result) {

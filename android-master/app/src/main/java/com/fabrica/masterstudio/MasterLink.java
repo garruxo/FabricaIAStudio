@@ -34,8 +34,8 @@ final class MasterLink {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Runnable tick = this::attempt;
-    private boolean active;
-    private int generation;
+    private volatile boolean active;
+    private volatile int generation;
     private byte[] enrollmentSecret;
     private String pendingPin = "";
     private String confirmationCode = "";
@@ -67,6 +67,8 @@ final class MasterLink {
         active = false;
         generation++;
         ui.removeCallbacks(tick);
+        connectedEndpoint = null;
+        token = "";
     }
 
     void close() {
@@ -173,6 +175,7 @@ final class MasterLink {
                 }
             }
             if (endpoint == null) endpoint = LanLink.discover(pin);
+            if (!pin.equals(endpoint.fingerprint)) throw new IOException("Identidad de centralita incorrecta");
             Endpoint verified = endpoint;
             JSONObject identity = exchange(endpoint, "/master/api/session", credential, null);
             if (!"master".equals(identity.getString("role"))) throw new IOException("Rol inválido");
@@ -181,6 +184,7 @@ final class MasterLink {
                 boolean changed = connectedEndpoint != verified;
                 connectedEndpoint = verified;
                 token = credential;
+                preferences.edit().putString("last_address", PairingUi.address(verified)).apply();
                 if (changed) listener.updated("● CONECTADO", false);
                 schedule(10_000);
             });

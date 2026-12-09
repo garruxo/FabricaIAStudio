@@ -69,6 +69,7 @@ class ShortRequest(BaseModel):
     tema: Annotated[str, Field(min_length=3, max_length=500)]
     ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
     ai_model: str = Field(default="", max_length=120)
+    require_master_review: bool = True
 
 
 class DeviceTokenRequest(BaseModel):
@@ -676,15 +677,23 @@ def _workflow_update(workflow_id: str, **fields):
         db.commit()
 
 
-def _workflow_task(task_id: str, timeout: int = DISTRIBUTED_TIMEOUT) -> dict:
+def _workflow_task(task_id: str, timeout: int = DISTRIBUTED_TIMEOUT, *, reviewed=False) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         with cluster.connect() as db:
             row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            decision = db.execute("""SELECT m.decision,r.child FROM master_task_reviews m
+                                  LEFT JOIN task_revisions r ON r.parent=m.task_id WHERE m.task_id=?""",
+                                  (task_id,)).fetchone() if reviewed else None
         if not row:
             raise RuntimeError(f"No existe la tarea distribuida {task_id}")
         if row["status"] == "completed":
-            return json.loads(row["result"] or "{}")
+            if not reviewed or (decision and decision["decision"] == "approved"):
+                return json.loads(row["result"] or "{}")
+            if decision and decision["decision"] == "rejected":
+                raise RuntimeError(f"MASTER rechazó el resultado de {task_id}.")
+            if decision and decision["child"]:
+                task_id = decision["child"]
         if row["status"] == "failed":
             raise RuntimeError(row["error"] or f"Falló la tarea {task_id}")
         time.sleep(3)
@@ -746,7 +755,8 @@ def _download_pexels_background(query: str, workflow_id: str) -> str:
     return _store_master_file(target, workflow_id)
 
 
-def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = ""):
+def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = "",
+                          require_master_review: bool = True):
     try:
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
         script_task = cluster.create_department_task(WorkTaskSubmission(
@@ -757,7 +767,9 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
             context="La locución debe ser breve, natural y apta para público general.",
             priority=2, ai_provider=ai_provider, ai_model=ai_model))
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
-        script_result = _workflow_task(script_task["task_id"])
+        if require_master_review:
+            _workflow_update(workflow_id, stage="APROBACION_GUION")
+        script_result = _workflow_task(script_task["task_id"], reviewed=require_master_review)
         from utils import parse_script
         script = parse_script(script_result.get("output", ""))
         _workflow_update(workflow_id, stage="AUDIO")
@@ -765,7 +777,9 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
             kind="audio", payload={"text": script["locucion"], "voice": TTS_VOICE},
             priority=2))
         _workflow_update(workflow_id, audio_task_id=audio_task["task_id"])
-        audio_result = _workflow_task(audio_task["task_id"])
+        if require_master_review:
+            _workflow_update(workflow_id, stage="APROBACION_AUDIO")
+        audio_result = _workflow_task(audio_task["task_id"], reviewed=require_master_review)
         audio_file_id = (audio_result.get("artifact") or {}).get("file_id")
         if not audio_file_id:
             raise RuntimeError("El nodo Senior no devolvió el archivo de audio.")
@@ -773,7 +787,9 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         assets_task = cluster.submit_task(TaskSubmission(
             kind="assets", payload={"query": script["busqueda_video"]}, priority=2))
         _workflow_update(workflow_id, assets_task_id=assets_task["task_id"])
-        assets_result = _workflow_task(assets_task["task_id"])
+        if require_master_review:
+            _workflow_update(workflow_id, stage="APROBACION_RECURSOS")
+        assets_result = _workflow_task(assets_task["task_id"], reviewed=require_master_review)
         video_file_id = (assets_result.get("artifact") or {}).get("file_id")
         if not video_file_id:
             raise RuntimeError("El nodo Senior no devolvió el recurso de vídeo.")
@@ -817,7 +833,8 @@ def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks)
                       VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
                    (workflow_id, request.tema.strip(), now, now))
         db.commit()
-    background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model)
+    background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model,
+                        request.require_master_review)
     return {"job_id": workflow_id, "workflow_id": workflow_id,
             "estado": "EN_COLA", "modo": "distribuido"}
 
@@ -843,6 +860,7 @@ def network_overview():
             "id": n["id"], "name": n["name"], "role": n["role"],
             "status": "online" if n["status"] != "offline" and now - n["last_seen"] < 90 else "offline",
             "last_seen": n["last_seen"], "active_tasks": n["active_tasks"],
+            "capabilities": json.loads(n["capabilities"]),
             "departments": departments.get(n["id"], []),
             "metadata": json.loads(n["metadata"] or "{}")
         } for n in nodes],

@@ -1,42 +1,42 @@
-# MASTER STUDIO AI — Escritorio independiente para Kali Linux
+# MASTER STUDIO AI — instalación en Kali Linux
 
-## Qué cambia
+La aplicación de escritorio se abre con Python/Tkinter. Al abrirla inicia los servicios de GÉNESIS 2.0 mediante Docker Compose, con proyecto aislado `genesis2`. La fábrica antigua `fabrica-shorts` no se modifica.
 
-La aplicación se abre directamente con Python/Tkinter. No arranca Docker, Redis, FastAPI ni Ollama al iniciar. Los proyectos y las tareas preparadas se guardan localmente en `~/.local/share/master-studio-ai/studio.db`.
+## Actualizar un clon existente
 
-El servidor distribuido queda como servicio opcional dentro de **Centro de control**. Al activarlo, la aplicación ejecuta `docker compose up -d --build` en esta carpeta. Al detenerlo ejecuta `docker compose down`.
-
-## Instalar
-
-Desde la carpeta `fabrica-shorts`:
+Desde la carpeta del repositorio (no desde `fabrica-shorts`):
 
 ```bash
-sudo apt update
+git fetch origin
+git switch feature/genesis-center-hardening
+git pull --ff-only origin feature/genesis-center-hardening
+cd fabrica-shorts
 sudo apt install -y python3 python3-tk
-bash scripts/install-kali.sh
+bash scripts/install-desktop-kali.sh
 ```
 
-El instalador de compatibilidad `install-kali.sh` ya no sustituye el icono por un acceso directo que abre solo la web de Shorts. Ambos instaladores dejan el acceso directo principal apuntando a la aplicación Tkinter. Si conservas un icono anterior, vuelve a ejecutar el instalador.
+El instalador escribe el acceso del menú `~/.local/share/applications/master-studio-ai.desktop` y el acceso de escritorio `MASTER-STUDIO-AI.desktop`. Ambos ejecutan el script local `scripts/run-desktop.sh`, que abre `desktop_app.py`. No abre directamente una URL antigua.
 
-Abre **MASTER STUDIO AI** desde el menú de aplicaciones o desde el escritorio.
+## Requisitos para el servidor
 
-## Uso independiente
+Docker Engine y Docker Compose v2 deben estar instalados, con permisos de Docker para el usuario actual. Los certificados `certificates/server.crt` y `certificates/server.key` deben existir antes de arrancar HTTPS. La aplicación usa los puertos locales `127.0.0.1:18080` (panel web) y `10443` (HTTPS), y conserva la configuración y los datos del proyecto `genesis2`. Comprueba que esos puertos no estén ocupados por otro servicio.
 
-- Resumen: departamentos y accesos de producción.
-- Nueva tarea: guarda instrucciones localmente; no se envían a nodos mientras el servidor esté apagado.
-- Proyectos: crea y conserva proyectos en la base de datos local.
-- Centro de control: inicia/detiene el backend distribuido y abre el mapa web de nodos.
+## Tres botones del Centro de control
 
-## Servidor distribuido
+- Abrir fábrica: `http://127.0.0.1:18080/`
+- Abrir mapa de nodos: `http://127.0.0.1:18080/network`
+- Gestionar dispositivos y crear tokens: `http://127.0.0.1:18080/#device-management`
 
-Para usar nodos Android/PC por Wi-Fi, Docker Engine y Docker Compose deben estar instalados y configurados. Prepara `.env` siguiendo `INSTALL_KALI.md`. Después inicia el servidor desde Centro de control.
+El acceso a las API protegidas requiere autenticación. La interfaz se puede abrir sin servidor, pero los tres botones requieren que GÉNESIS esté iniciado.
 
-La interfaz de escritorio es independiente, pero las operaciones remotas, la cola distribuida y el panel web siguen necesitando la API y Redis del backend existente. Ollama continúa siendo opcional y debe instalarse en nodos adecuados; no es requisito de la aplicación de escritorio.
-
-## Diagnóstico
+## Diagnóstico sin modificar servicios
 
 ```bash
-python3 desktop_app.py
+grep '^Exec=' ~/.local/share/applications/master-studio-ai.desktop
+docker compose -p genesis2 -f docker-compose.yml -f docker-compose.https.yml ps
+curl -I http://127.0.0.1:18080/
+curl -I http://127.0.0.1:18080/network
+curl -I http://127.0.0.1:18080/
 ```
 
-Si Tkinter no está instalado: `sudo apt install -y python3-tk`.
+Si el escritorio no arranca, ejecuta `python3 desktop_app.py` desde `fabrica-shorts` para ver el error. Evita cerrar la aplicación durante una producción activa: el cierre detiene los servicios `maestro`, `redis` y `portal_https` del proyecto `genesis2`.
