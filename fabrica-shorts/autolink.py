@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 import cluster
 import sentinel
 import pairing
+import liverpool_proposals
 from telemetry import measured_fields
 
 TTL = 300
@@ -27,6 +28,7 @@ class Enrollment(BaseModel):
     renew: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     platform: str = Field(default="Android", pattern=r"^(Android|Linux)$")
     device_model: str | None = Field(default=None, max_length=80)
+    proposal_ack: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
     telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=12)
 
 
@@ -82,9 +84,13 @@ def connect_node(body: Enrollment, request: Request, response: Response,
             else:
                 db.execute("UPDATE nodes SET last_seen=?,status='online' WHERE id=?", (now, node_id))
             if body.platform == "Linux" and body.device_model == "PS4 Liverpool":
+                acknowledged = None
+                if body.proposal_ack:
+                    acknowledged = liverpool_proposals.acknowledge(db, node_id, body.proposal_ack)
                 return {"status": "connected", "node_id": node_id,
                         "liverpool_protocol": 1, "production_enabled": False,
-                        "task": None}
+                        "task": None, "proposal": liverpool_proposals.pending(db, node_id),
+                        "proposal_acknowledged": acknowledged}
             return {"status": "connected", "node_id": node_id}
         if not body.enroll:
             raise HTTPException(403, "Vinculación desconocida.")
