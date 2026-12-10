@@ -316,6 +316,10 @@ def claim_for(node_id: str, *, android=False):
             raise HTTPException(404, "Nodo desconocido.")
         if sentinel.enabled() and not sentinel.active(db, node_id):
             return {"task": None}
+        # AutoLink Linux nodes retain their pairing ID but must not claim Android jobs.
+        metadata = json.loads(node["metadata"] or "{}")
+        if metadata.get("platform") == "Linux" and metadata.get("autolink"):
+            return {"task": None}
         if node_id.startswith("android-") != android:
             return {"task": None}
         if now - node["last_seen"] > 90:
