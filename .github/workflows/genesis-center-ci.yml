@@ -1,7 +1,7 @@
 name: GENESIS Center validation and APKs
 on:
   push:
-    branches: [feature/genesis-center-hardening]
+    branches: [feature/genesis-center-hardening, research/genesis-liverpool-engine]
   workflow_dispatch:
 permissions:
   contents: read
