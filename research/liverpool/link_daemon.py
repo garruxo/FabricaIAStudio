@@ -38,8 +38,11 @@ def main():
                 if protocol == 1 and result.get("production_enabled") is not False:
                     raise ValueError("Unexpected production state")
                 if protocol == 1:
-                    if ack is not None and result.get("proposal_acknowledged") is True:
-                        ack = None
+                    if ack is not None:
+                        confirmed = result.get("proposal_acknowledged")
+                        if confirmed is True or confirmed is False:
+                            print(json.dumps({"proposal_ack": ack, "acknowledged": confirmed}), flush=True)
+                            ack = None
                     proposal = result.get("proposal")
                     if proposal is not None and ack is None:
                         verdict = respond(proposal)
