@@ -1,4 +1,4 @@
-"""Liverpool 0.3: authenticated telemetry only, no enrollment or task execution."""
+"""Liverpool: authenticated telemetry and protected protocol negotiation, no enrollment or task execution."""
 import argparse
 import json
 import re
@@ -25,7 +25,17 @@ def main():
                 result = send(a, key, payload())
                 if result.get("status") != "connected":
                     raise ValueError("Node not connected")
-                print(json.dumps({"link":"connected","production_enabled":False}), flush=True)
+                protocol = result.get("liverpool_protocol")
+                if protocol is not None and (type(protocol) is not int or protocol != 1):
+                    raise ValueError("Unsupported Liverpool protocol")
+                if result.get("task") is not None:
+                    raise ValueError("Unexpected task while protected")
+                if protocol == 1 and result.get("production_enabled") is not False:
+                    raise ValueError("Unexpected production state")
+                print(json.dumps({"link":"connected",
+                                  "protocol":protocol,
+                                  "mode":"protected" if protocol == 1 else "legacy",
+                                  "production_enabled":False}), flush=True)
                 delay = 5
             except Exception as exc:
                 print(json.dumps({"link":"unavailable","error_type":type(exc).__name__,"production_enabled":False}), flush=True)
