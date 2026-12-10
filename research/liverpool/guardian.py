@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 from node_status import snapshot
+import diagnostics
 
 def evaluate(data):
     temps = data.get("temperature_c", {})
@@ -28,7 +29,9 @@ def main():
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--output", type=Path,
                         default=Path.home() / "genesis-liverpool/logs/node-status.json")
+    parser.add_argument("--diagnostic-interface", default=None)
     args = parser.parse_args()
+    previous = None
     while True:
         try:
             data = evaluate(snapshot())
@@ -36,6 +39,21 @@ def main():
             data = {"state": "PROTECTED", "production_enabled": False,
                     "protection_reasons": ["TELEMETRY_ERROR"],
                     "error_type": type(exc).__name__}
+        if args.diagnostic_interface:
+            try:
+                interface = args.diagnostic_interface
+                if interface not in [p.name for p in Path('/sys/class/net').iterdir()]:
+                    raise ValueError('Unknown interface')
+                current = diagnostics.snapshot(interface)
+                if previous is None:
+                    data['diagnostics'] = {'status': 'WARMING_UP'}
+                else:
+                    data['diagnostics'] = diagnostics.compare(previous, current)
+                    data['diagnostics']['interface'] = interface
+                previous = current
+            except Exception as exc:
+                previous = None
+                data['diagnostics'] = {'status': 'UNAVAILABLE', 'error_type': type(exc).__name__}
         write_status(args.output, data)
         if args.once:
             print(json.dumps(data, indent=2))
