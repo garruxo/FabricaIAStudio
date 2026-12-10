@@ -10,6 +10,7 @@ import re
 import secrets
 import ssl
 from node_status import snapshot
+from diagnostic_bridge import read_diagnostics
 
 def payload():
     s = snapshot()
@@ -26,7 +27,7 @@ def payload():
                           "vram_total_mb": mib(gpu.get("vram_total_bytes")),
                           "vram_used_mb": mib(gpu.get("vram_used_bytes")),
                           "gpu_validated": 0, "thermal_review_pending": 1,
-                          "production_enabled": 0}}
+                          "production_enabled": 0, **read_diagnostics()}}
 
 def identity(path, enroll):
     if not path.exists():
