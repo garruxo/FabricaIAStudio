@@ -1,0 +1,18 @@
+[Unit]
+Description=Genesis Liverpool read-only Guardian
+
+[Service]
+Type=simple
+User=abc
+WorkingDirectory=/home/abc/genesis-liverpool/src
+Environment=HOME=/home/abc
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+Restart=on-failure
+RestartSec=10
+ExecStart=/usr/bin/python3 /home/abc/genesis-liverpool/src/guardian.py
+
+[Install]
+WantedBy=multi-user.target
