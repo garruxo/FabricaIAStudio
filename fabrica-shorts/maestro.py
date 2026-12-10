@@ -400,6 +400,42 @@ def current_session():
     return {"role": "master", "permissions": ["production:read", "production:write", "nodes:manage", "devices:manage", "ai:manage", "marketing:approve"]}
 
 
+class LiverpoolDiagnostic(BaseModel):
+    node_id: str = Field(pattern=r"^android-[a-f0-9]{32}$")
+    kind: str = Field(pattern=r"^(media_probe|video_encode|audio_mix|render_scene)$")
+
+
+@app.post("/api/liverpool/proposals", status_code=201, dependencies=[Depends(require_master_token)])
+def create_liverpool_proposal(body: LiverpoolDiagnostic):
+    import liverpool_proposals as mailbox
+    with closing(autolink.database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT n.metadata FROM nodes n JOIN autolink a ON a.id=n.id
+                            WHERE n.id=? AND a.approved=1""", (body.node_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Nodo no autorizado")
+        metadata = json.loads(row["metadata"] or "{}")
+        if metadata.get("platform") != "Linux" or metadata.get("device_model") != "PS4 Liverpool":
+            raise HTTPException(409, "Nodo incompatible")
+        identifier = uuid.uuid4().hex
+        mailbox.offer(db, body.node_id, identifier, body.kind)
+    return {"proposal_id": identifier, "production_enabled": False}
+
+
+@app.get("/api/liverpool/proposals/{proposal_id}", dependencies=[Depends(require_master_token)])
+def read_liverpool_proposal(proposal_id: str):
+    import liverpool_proposals as mailbox
+    with closing(autolink.database()) as db, db:
+        mailbox.schema(db)
+        row = db.execute("SELECT * FROM liverpool_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Propuesta desconocida")
+        return {"proposal_id": row["id"], "node_id": row["node"],
+                "task": json.loads(row["task"]), "created": row["created"],
+                "response": json.loads(row["response"]) if row["response"] else None,
+                "production_enabled": False}
+
+
 @app.get("/api/production/queue", dependencies=[Depends(require_master_token)])
 def production_queue_state():
     with cluster.connect() as db:
