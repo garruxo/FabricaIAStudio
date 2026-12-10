@@ -25,6 +25,8 @@ class Enrollment(BaseModel):
     protocol: int = Field(default=2, ge=2, le=3)
     activate: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     renew: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    platform: str = Field(default="Android", pattern=r"^(Android|Linux)$")
+    device_model: str | None = Field(default=None, max_length=80)
     telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=12)
 
 
@@ -73,7 +75,7 @@ def connect_node(body: Enrollment, request: Request, response: Response,
             if sentinel.enabled() and not sentinel.active(db, node_id):
                 return {"status": "maintenance", "node_id": node_id}
             if body.telemetry:
-                metadata = json.dumps({"platform":"Android", "autolink": True,
+                metadata = json.dumps({"platform":body.platform, "device_model":body.device_model, "autolink": True,
                                        "telemetry": measured_fields(body.telemetry)})
                 db.execute("UPDATE nodes SET last_seen=?,status='online',metadata=? WHERE id=?",
                            (now, metadata, node_id))
