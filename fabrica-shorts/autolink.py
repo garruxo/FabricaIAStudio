@@ -81,6 +81,10 @@ def connect_node(body: Enrollment, request: Request, response: Response,
                            (now, metadata, node_id))
             else:
                 db.execute("UPDATE nodes SET last_seen=?,status='online' WHERE id=?", (now, node_id))
+            if body.platform == "Linux" and body.device_model == "PS4 Liverpool":
+                return {"status": "connected", "node_id": node_id,
+                        "liverpool_protocol": 1, "production_enabled": False,
+                        "task": None}
             return {"status": "connected", "node_id": node_id}
         if not body.enroll:
             raise HTTPException(403, "Vinculación desconocida.")
