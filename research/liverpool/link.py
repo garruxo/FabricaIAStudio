@@ -13,10 +13,20 @@ from node_status import snapshot
 
 def payload():
     s = snapshot()
+    gpu = next(iter(s["gpu"]), {})
+    memory = s["memory_bytes"]
+    def mib(value):
+        return value // 1048576 if value is not None else None
     return {"name": "PS4 Liverpool", "protocol": 3, "enroll": False,
+            "platform": "Linux", "device_model": "PS4 Liverpool",
             "telemetry": {"cpu_temperature_c": max(s["temperature_c"].values(), default=None),
-                          "ram_available_mb": s["memory_bytes"].get("MemAvailable", 0) // 1048576,
-                          "gpu_percent": next((g["busy_percent"] for g in s["gpu"]), None)}}
+                          "ram_available_mb": mib(memory.get("MemAvailable")),
+                          "ram_total_mb": mib(memory.get("MemTotal")),
+                          "gpu_percent": gpu.get("busy_percent"),
+                          "vram_total_mb": mib(gpu.get("vram_total_bytes")),
+                          "vram_used_mb": mib(gpu.get("vram_used_bytes")),
+                          "gpu_validated": 0, "thermal_review_pending": 1,
+                          "production_enabled": 0}}
 
 def identity(path, enroll):
     if not path.exists():
