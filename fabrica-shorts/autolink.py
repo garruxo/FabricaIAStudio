@@ -29,7 +29,7 @@ class Enrollment(BaseModel):
     platform: str = Field(default="Android", pattern=r"^(Android|Linux)$")
     device_model: str | None = Field(default=None, max_length=80)
     proposal_ack: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
-    telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=12)
+    telemetry: dict[str, float | int | None] = Field(default_factory=dict, max_length=48)
 
 
 def database():
