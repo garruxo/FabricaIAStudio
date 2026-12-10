@@ -40,3 +40,17 @@ KEYS = set(("cpu_percent gpu_percent ram_available_mb disk_free_gb cpu_temperatu
 def measured_fields(data):
     return {key: value for key, value in data.items() if key in KEYS and type(value) in (int, float)
             and -100 <= value < 2**63}
+
+# Genesis Liverpool Diagnostic Engine
+KEYS.update({
+    "cpu_max_core_percent",
+    "softirq_max_percent",
+    "irq_per_second",
+    "irq_packet_ratio",
+    "diagnostic_alert_count",
+    "diagnostic_age_seconds",
+    "alert_high_core_softirq",
+    "alert_high_irq_packet_ratio",
+})
+KEYS.update(f"cpu{i}_{metric}_percent" for i in range(8) for metric in ("busy", "softirq"))
+KEYS.update({"ram_used_mb", "vram_mb"})
