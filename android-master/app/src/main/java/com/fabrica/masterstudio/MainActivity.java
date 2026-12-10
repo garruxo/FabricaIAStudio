@@ -897,16 +897,30 @@ public class MainActivity extends Activity {
         return device == null || device.isNull(name) ? "No disponible" : device.optString(name) + " " + unit;
     }
 
+    private String flagMetric(JSONObject metrics, String key, String yes, String no) {
+        if (metrics == null || metrics.isNull(key)) return "No disponible";
+        double value = metrics.optDouble(key, Double.NaN);
+        return value == 1 ? yes : value == 0 ? no : "No disponible";
+    }
+
     private void showLiveEntity(String id) {
         JSONObject node = liveNode(id);
         JSONObject metrics = node == null ? null : node.optJSONObject("telemetry");
         if ("genesis-central".equals(id)) metrics = liveTopology.optJSONObject("central_telemetry");
+        JSONObject metadata = node == null ? null : node.optJSONObject("metadata");
+        if (metrics == null && metadata != null) metrics = metadata.optJSONObject("telemetry");
         StringBuilder text = new StringBuilder();
         if (!synapseConnected) text.append("Última información recibida\n\n");
         text.append("CPU: ").append(metric(metrics, "cpu_percent", "%"))
             .append("\nCPU de la app: ").append(metric(metrics, "app_cpu_percent", "%"))
             .append("\nGPU: ").append(metric(metrics, "gpu_percent", "%"))
             .append("\nRAM disponible: ").append(metric(metrics, "ram_available_mb", "MiB"))
+            .append("\nRAM total: ").append(metric(metrics, "ram_total_mb", "MiB"))
+            .append("\nVRAM total: ").append(metric(metrics, "vram_total_mb", "MiB"))
+            .append("\nVRAM utilizada: ").append(metric(metrics, "vram_used_mb", "MiB"))
+            .append("\nGPU validada: ").append(flagMetric(metrics, "gpu_validated", "Sí", "No"))
+            .append("\nRevisión térmica: ").append(flagMetric(metrics, "thermal_review_pending", "Pendiente", "No pendiente"))
+            .append("\nProducción: ").append(flagMetric(metrics, "production_enabled", "Habilitada (reportada)", "Deshabilitada"))
             .append("\nAlmacenamiento libre: ").append(metric(metrics, "disk_free_gb", "GiB"))
             .append("\nTemperatura CPU: ").append(metric(metrics, "cpu_temperature_c", "°C"))
             .append("\nTemperatura batería: ").append(metric(metrics, "battery_temperature_c", "°C"))
