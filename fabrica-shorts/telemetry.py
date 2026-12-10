@@ -34,7 +34,7 @@ def sample(path):
 
 
 KEYS = set(("cpu_percent gpu_percent ram_available_mb disk_free_gb cpu_temperature_c "
-            "battery_percent network_rx_bytes network_tx_bytes battery_temperature_c app_cpu_percent").split())
+            "battery_percent network_rx_bytes network_tx_bytes battery_temperature_c app_cpu_percent ram_total_mb vram_total_mb vram_used_mb gpu_validated thermal_review_pending production_enabled").split())
 
 
 def measured_fields(data):
