@@ -14,24 +14,33 @@ import java.io.FileNotFoundException;
 public final class EvolutionProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
+    private File packageFile(Uri uri) {
+        if ("/package".equals(uri.getPath())) return new File(getContext().getFilesDir(), Evolution.APK);
+        if ("/github-master".equals(uri.getPath()) && "com.fabrica.masterstudio".equals(getContext().getPackageName()))
+            return new File(getContext().getCacheDir(), "genesis-master-release.apk");
+        return null;
+    }
+
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"/package".equals(uri.getPath()) || !"r".equals(mode)) throw new FileNotFoundException();
-        return ParcelFileDescriptor.open(new File(getContext().getFilesDir(), Evolution.APK),
+        File file = packageFile(uri);
+        if (file == null || !"r".equals(mode)) throw new FileNotFoundException();
+        return ParcelFileDescriptor.open(file,
                 ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override public String getType(Uri uri) {
-        return "/package".equals(uri.getPath()) ? "application/vnd.android.package-archive" : null;
+        return packageFile(uri) != null ? "application/vnd.android.package-archive" : null;
     }
 
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
-        if (!"/package".equals(uri.getPath())) return null;
+        File file = packageFile(uri);
+        if (file == null) return null;
         String[] columns = projection != null ? projection : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         MatrixCursor cursor = new MatrixCursor(columns);
         MatrixCursor.RowBuilder row = cursor.newRow();
         for (String column : columns) {
-            if (OpenableColumns.DISPLAY_NAME.equals(column)) row.add(Evolution.APK);
-            else if (OpenableColumns.SIZE.equals(column)) row.add(new File(getContext().getFilesDir(), Evolution.APK).length());
+            if (OpenableColumns.DISPLAY_NAME.equals(column)) row.add(file.getName());
+            else if (OpenableColumns.SIZE.equals(column)) row.add(file.length());
             else row.add(null);
         }
         return cursor;

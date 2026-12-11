@@ -1,6 +1,7 @@
 """LAN discovery responder. It reads only the public TLS certificate."""
 import hashlib
 import os
+import signal
 import socket
 import ssl
 from pathlib import Path
@@ -26,5 +27,10 @@ def serve():
                 sock.sendto(payload + reply, address)
 
 
+def terminate(_signal, _frame):
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     serve()

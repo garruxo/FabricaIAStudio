@@ -343,15 +343,18 @@ def claim_for(node_id: str, *, android=False):
         department_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS)) if assigned else set()
         allowed = (allowed & {"text", "review", "metadata", "node_setup"}) | department_tasks
         db.execute("""UPDATE tasks SET payload=json_set(payload,'$.ai_provider','local','$.ai_model','') WHERE status='queued' AND json_extract(payload,'$.ai_provider')='cloud'""")
+        if not android:
+            from orchestra import reconcile, schema
+            schema(db)
+            reconcile(db)
         db.commit()
         rows = db.execute("""SELECT * FROM tasks WHERE status='queued'
                              AND (kind IN ('node_image','node_video','node_audio','node_text'))=?
                              ORDER BY json_extract(payload,'$._priority') ASC,created_at ASC
                               LIMIT 100""", (android,)).fetchall()
-        online_juniors = db.execute(
-            "SELECT n.capabilities,n.active_tasks,GROUP_CONCAT(nd.department) AS departments FROM nodes n LEFT JOIN node_departments nd ON nd.node_id=n.id WHERE n.role='junior' AND n.id NOT LIKE 'android-%' AND n.status!='offline' AND n.last_seen>? GROUP BY n.id",
-            (now - 90,),
-        ).fetchall()
+        running = {row["assigned_node"]: row["total"] for row in db.execute(
+            "SELECT assigned_node,COUNT(*) AS total FROM tasks WHERE status='running' GROUP BY assigned_node"
+        )}
         def can_run(kind: str, payload: dict[str, Any]) -> bool:
             target = payload.get("target_node_id")
             if kind == "node_setup":
@@ -367,19 +370,33 @@ def claim_for(node_id: str, *, android=False):
             "SELECT * FROM nodes WHERE (id LIKE 'android-%')=? AND status!='offline' AND last_seen>?",
             (android, now - 90),
         ).fetchall()
-        def routing_score(candidate_node, kind: str, task_payload: dict[str, Any] | None = None) -> float:
-            if db.execute("SELECT 1 FROM evolution_holds WHERE device IN (?, '*')", (candidate_node["id"],)).fetchone():
+        from intelligence import TASK_REQUIREMENTS
+
+        def routing_score(candidate_node, kind, task_payload):
+            identifier = candidate_node["id"]
+            target = task_payload.get("target_node_id")
+            if target and target != identifier:
+                return -1
+            if db.execute("SELECT 1 FROM evolution_holds WHERE device IN (?, '*')", (identifier,)).fetchone():
+                return -1
+            occupied = max(running.get(identifier, 0), candidate_node["active_tasks"])
+            meta = json.loads(candidate_node["metadata"] or "{}")
+            hw = meta.get("benchmark") if isinstance(meta, dict) else None
+            hw = hw if isinstance(hw, dict) else {}
+            capacity = 1 if android or hw.get("serial_execution") is True else max(1, int(candidate_node["capacity"]))
+            if occupied >= capacity:
                 return -1
             if android:
-                if candidate_node["active_tasks"] or kind not in json.loads(candidate_node["capabilities"]):
+                if kind not in json.loads(candidate_node["capabilities"]):
                     return -1
                 if not db.execute("SELECT 1 FROM node_departments WHERE node_id=? AND department=?",
-                                  (candidate_node["id"], ANDROID_DEPARTMENTS[kind])).fetchone():
+                                  (identifier, ANDROID_DEPARTMENTS[kind])).fetchone():
                     return -1
                 metrics = json.loads(candidate_node["metadata"] or "{}").get("telemetry") or {}
-                return min(100, metrics.get("ram_available_mb", 0) / 128)
+                ram = metrics.get("ram_available_mb")
+                return min(100, max(0, ram) / 128) if type(ram) in {int, float} and math.isfinite(ram) else 0
             if kind == "node_setup":
-                return 1000.0 if task_payload and task_payload.get("target_node_id") == candidate_node["id"] else -1
+                return 1000.0 if target == identifier else -1
             role = candidate_node["role"]
             node_caps = set(json.loads(candidate_node["capabilities"]))
             if role == "junior" and kind not in JUNIOR_TASKS:
@@ -391,11 +408,8 @@ def claim_for(node_id: str, *, android=False):
                 (candidate_node["id"],),
             ).fetchall()}
             dep_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in deps if d in DEPARTMENTS)) if deps else set()
-            if kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
+            if not target and kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
                 return -1
-            meta = json.loads(candidate_node["metadata"] or "{}")
-            hw = meta.get("benchmark") if isinstance(meta, dict) else None
-            hw = hw if isinstance(hw, dict) else {}
             reported_tools = hw.get("tools", [])
             tools = {tool for tool in reported_tools if isinstance(tool, str)} if isinstance(reported_tools, list) else set()
 
@@ -410,14 +424,19 @@ def claim_for(node_id: str, *, android=False):
                 # No asignar IA local a un nodo que solo tenga el binario instalado
                 # pero cuyo servicio Ollama no esté respondiendo.
                 return -1
-            if hw and required_tool and required_tool not in tools:
+            if isinstance(reported_tools, list) and "tools" in hw and required_tool and required_tool not in tools:
                 return -1
             score = 50.0 + min(25.0, measured("ram_available_mb", 0) / 1024 * 3)
             score += min(20.0, measured("cpu_cores", 1) * 2)
-            if kind == "render" and hw.get("gpu_available"):
-                score += 15
+            requirements = TASK_REQUIREMENTS.get(kind, {})
+            for field, minimum in (("ram_available_mb", requirements.get("ram", 0)),
+                                   ("cpu_cores", requirements.get("cpu", 0))):
+                if minimum and measured(field, minimum) < minimum:
+                    return -1
+            if kind in {"render", "video", "assets"} and measured("disk_free_gb", 1) < 1:
+                return -1
             score -= measured("load_percent", 0) * 0.6
-            score -= int(candidate_node["active_tasks"]) * 20
+            score -= occupied * 20
             score += min(10.0, float(candidate_node["capacity"]) * 2)
             if role == "junior" and kind in JUNIOR_TASKS:
                 score += 12
@@ -438,12 +457,7 @@ def claim_for(node_id: str, *, android=False):
                 continue
             candidates = ([other for other in live_nodes if sentinel.eligible(db, other["id"], candidate)]
                           if sentinel.enabled() else live_nodes)
-            if task_payload.get("target_node_id"):
-                ranked = [((routing_score(other, kind, task_payload) if android else 1000.0)
-                           if other["id"] == task_payload.get("target_node_id") else -1,
-                           other["id"]) for other in candidates]
-            else:
-                ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in candidates]
+            ranked = [(routing_score(other, kind, task_payload), other["id"]) for other in candidates]
             ranked = [(score, candidate_id) for score, candidate_id in ranked if score >= 0]
             # Si ningún nodo vivo cumple los requisitos (por ejemplo, Ollama
             # no está respondiendo), la tarea debe quedarse en cola. Antes,
@@ -458,15 +472,17 @@ def claim_for(node_id: str, *, android=False):
         if not chosen:
             return {"task": None}
         lease = now + LEASE_SECONDS
-        if sentinel.enabled():
-            db.execute("BEGIN IMMEDIATE")
-            if not sentinel.eligible(db, node_id, chosen):
-                return {"task": None}
+        db.execute("BEGIN IMMEDIATE")
+        if sentinel.enabled() and not sentinel.eligible(db, node_id, chosen):
+            return {"task": None}
         claimed = db.execute("""UPDATE tasks SET status='running',assigned_node=?,lease_until=?,
                       updated_at=?,attempts=attempts+1 WHERE id=? AND status='queued'
-                      AND (?=0 OR NOT EXISTS (SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'))
+                      AND (SELECT COUNT(*) FROM tasks WHERE assigned_node=? AND status='running')
+                          < (SELECT CASE WHEN ? OR json_extract(metadata,'$.benchmark.serial_execution')=1
+                                        THEN 1 ELSE MAX(1, CAST(capacity AS INTEGER)) END
+                             FROM nodes WHERE id=? AND status!='offline' AND last_seen>?)
                       AND NOT EXISTS (SELECT 1 FROM evolution_holds WHERE device IN (?, '*'))""",
-                   (node_id, lease, now, chosen["id"], android, node_id, node_id))
+                   (node_id, lease, now, chosen["id"], node_id, android, node_id, now - 90, node_id))
         if not claimed.rowcount:
             return {"task": None}
         db.execute("UPDATE nodes SET active_tasks=active_tasks+1 WHERE id=?", (node_id,))

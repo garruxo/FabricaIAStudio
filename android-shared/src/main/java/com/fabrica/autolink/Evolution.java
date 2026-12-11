@@ -86,6 +86,19 @@ public final class Evolution implements AutoCloseable {
                 if (held() && installed >= preferences.getLong("build", Long.MAX_VALUE)) clear();
                 JSONObject profile = new JSONObject().put("os", "android").put("arch", "any").put("build", installed);
                 status = json(session, "POST", "/devices/" + component + "/self/check", profile);
+                JSONObject available = status.optJSONObject("available");
+                if (!interactive && available != null) {
+                    String tag = available.optString("tag");
+                    if (!tag.isEmpty() && !tag.equals(preferences.getString("notified_tag", ""))) {
+                        preferences.edit().putString("notified_tag", tag).apply();
+                        activity.runOnUiThread(() -> {
+                            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                                android.widget.Toast.makeText(activity, "Actualización disponible: " + tag,
+                                    android.widget.Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
+                }
                 JSONObject job = status.optJSONObject("job");
                 if (held() && (job == null || !job.optString("id").equals(preferences.getString("job", "")))) clear();
                 if (!interactive && job != null && !held() && !"manual".equals(status.optString("mode"))) {
@@ -210,8 +223,12 @@ public final class Evolution implements AutoCloseable {
         throw new IOException("El paquete no coincide con esta aplicación.");
     }
 
-    @SuppressWarnings("deprecation")
     private void verifyApk(File path, long build) throws Exception {
+        verifyApk(activity, path, build);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void verifyApk(Activity activity, File path, long build) throws Exception {
         PackageManager manager = activity.getPackageManager();
         PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNATURES);
         PackageInfo candidate = manager.getPackageArchiveInfo(path.getAbsolutePath(), PackageManager.GET_SIGNATURES);

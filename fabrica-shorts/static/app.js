@@ -90,7 +90,7 @@ async function loadMasterRequests() {
       button.className = "button secondary";
       button.textContent = "Revisar";
       button.addEventListener("click", () => {
-        selectedMasterRequest = request.id;
+        selectedMasterRequest = {id: request.id, challenge: request.challenge || null};
         $("#master-link-form").reset();
         $("#master-link-device").textContent = request.name;
         $("#master-link-feedback").textContent = "";
@@ -110,9 +110,9 @@ $("#master-link-form")?.addEventListener("submit", async event => {
   const button = event.submitter;
   button.disabled = true;
   try {
-    await api("/api/autolink/master/requests/" + encodeURIComponent(selectedMasterRequest) + "/approve", {
+    await api("/api/autolink/master/requests/" + encodeURIComponent(selectedMasterRequest.id) + "/approve", {
       method: "POST",
-      body: JSON.stringify({code: $("#master-link-code").value, grant_master: $("#master-link-grant").checked})
+      body: JSON.stringify({code: $("#master-link-code").value, grant_master: $("#master-link-grant").checked, challenge: selectedMasterRequest.challenge})
     });
     masterLinkDialog.close();
     await loadDevices();
@@ -123,8 +123,68 @@ $("#master-link-form")?.addEventListener("submit", async event => {
   }
 });
 
+let selectedNodeRequest = null;
+const nodeLinkDialog = $("#node-link-dialog");
+
+async function loadNodeRequests() {
+  const panel = $("#node-link-requests");
+  if (!panel) return;
+  try {
+    const {requests} = await api("/api/autolink/requests");
+    panel.replaceChildren();
+    if (!requests.length) {
+      panel.textContent = "No hay solicitudes NODE pendientes.";
+      return;
+    }
+    for (const request of requests) {
+      const row = document.createElement("article");
+      row.className = "device-row";
+      const name = document.createElement("strong");
+      name.textContent = request.name || request.id;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button secondary";
+      button.textContent = "Revisar NODE";
+      button.addEventListener("click", () => {
+        selectedNodeRequest = {id: request.id, challenge: request.challenge || null};
+        $("#node-link-form").reset();
+        $("#node-link-device").textContent = request.name || request.id;
+        $("#node-link-feedback").textContent = "";
+        nodeLinkDialog.showModal();
+      });
+      row.append(name, button);
+      panel.append(row);
+    }
+  } catch (error) {
+    panel.textContent = error.message;
+  }
+}
+
+$("#node-link-cancel")?.addEventListener("click", () => nodeLinkDialog.close());
+$("#node-link-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!selectedNodeRequest) return;
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const code = $("#node-link-code").value;
+    if (!selectedNodeRequest.challenge) throw new Error("Solicitud antigua: renueva la vinculación desde NODE.");
+    await api("/api/desktop/requests/node/" + encodeURIComponent(selectedNodeRequest.id), {
+      method: "POST",
+      body: JSON.stringify({code, challenge: selectedNodeRequest.challenge})
+    });
+    nodeLinkDialog.close();
+    await loadNodeRequests();
+    await loadDevices();
+  } catch (error) {
+    $("#node-link-feedback").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function loadDevices(){
-  await loadMasterRequests();
+  await Promise.all([loadMasterRequests(), loadNodeRequests()]);
   const data=await api("/api/devices"),root=$("#device-list");
   root.innerHTML=data.devices.length?data.devices.map(d=>'<article class="device-row"><div><strong>'+escapeHtml(d.name)+' · '+(d.role==='master'?'MASTER':'WORKER')+'</strong><small>'+(d.ip_address==='AutoLink'?'AutoLink HTTPS':'IP: '+escapeHtml(d.ip_address))+' · Creado: '+new Date(d.created_at*1000).toLocaleString()+'</small><small class="'+(d.revoked_at?'status ready':'status')+'">'+(d.revoked_at?'REVOCADO':(d.role==='master'?'CONTROL TOTAL':'COLABORADOR'))+'</small></div>'+(!d.revoked_at?'<button class="button secondary revoke-device" data-id="'+escapeHtml(d.id)+'" type="button">Revocar</button>':'')+'</article>').join(""):'<p class="empty">Todavía no hay dispositivos autorizados.</p>';
   root.querySelectorAll(".revoke-device").forEach(button=>button.addEventListener("click",async()=>{
@@ -242,6 +302,7 @@ async function pollPendingLinks() {
     previousPendingIds = ids;
     const panel = $("#master-link-requests");
     if (panel) await loadMasterRequests();
+    if ($("#node-link-requests")) await loadNodeRequests();
     let banner = document.getElementById("genesis-pending-alert");
     if (!banner) {
       banner = document.createElement("div");

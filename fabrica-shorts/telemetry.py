@@ -25,6 +25,7 @@ def sample(path):
         "cpu_percent": read(psutil.cpu_percent),
         "gpu_percent": None,
         "ram_available_mb": memory.available // (1024 ** 2) if memory else None,
+        "ram_used_mb": (memory.total - memory.available) // (1024 ** 2) if memory else None,
         "disk_free_gb": round(disk.free / (1024 ** 3), 2) if disk else None,
         "cpu_temperature_c": max(cpu_sensors, default=None),
         "battery_percent": battery.percent if battery else None,
@@ -33,7 +34,7 @@ def sample(path):
     }
 
 
-KEYS = set(("cpu_percent gpu_percent ram_available_mb disk_free_gb cpu_temperature_c "
+KEYS = set(("cpu_percent gpu_percent vram_mb ram_available_mb ram_used_mb disk_free_gb cpu_temperature_c "
             "battery_percent network_rx_bytes network_tx_bytes battery_temperature_c app_cpu_percent").split())
 
 

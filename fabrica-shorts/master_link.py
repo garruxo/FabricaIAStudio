@@ -139,7 +139,14 @@ def authorized(authorization):
     if not authorization or not authorization.startswith(prefix):
         return False
     digest = hashlib.sha256(authorization[7:].encode()).hexdigest()
-    with closing(cluster.connect()) as db:
-        return bool(db.execute("""SELECT 1 FROM device_tokens
+    with closing(cluster.connect()) as db, db:
+        now = time.time()
+        row = db.execute("""SELECT id,last_used FROM device_tokens
             WHERE ip_address=? AND role='master' AND token_hash=? AND revoked_at IS NULL""",
-                               (AUTO_IP, digest)).fetchone())
+                         (AUTO_IP, digest)).fetchone()
+        if not row:
+            return False
+        if row["last_used"] is None or now - row["last_used"] >= 10:
+            db.execute("UPDATE device_tokens SET last_used=? WHERE id=? AND revoked_at IS NULL",
+                       (now, row["id"]))
+        return True

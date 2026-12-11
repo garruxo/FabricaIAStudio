@@ -370,3 +370,60 @@ def test_local_ai_task_is_not_assigned_when_ollama_is_not_running(tmp_path, monk
     with cluster.connect() as db:
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task["task_id"],)).fetchone()
     assert row["status"] == "queued"
+
+
+def test_remote_ollama_is_not_started_on_the_worker(monkeypatch, tmp_path):
+    import pytest
+    import node_agent
+
+    monkeypatch.setattr(node_agent, "WORK_DIR", tmp_path)
+    monkeypatch.setenv("OLLAMA_URL", "http://kali.local:11434")
+    for action in ("install_ollama", "start_ollama"):
+        with pytest.raises(RuntimeError, match="en ese servidor"):
+            node_agent.install_setup_action({"action": action}, "test")
+
+
+def test_scheduler_uses_compatibility_resources_and_capacity(tmp_path, monkeypatch):
+    monkeypatch.setattr(cluster, "ROOT", tmp_path)
+    monkeypatch.setattr(cluster, "DB", tmp_path / "cluster.sqlite3")
+    monkeypatch.setattr(cluster, "FILES", tmp_path / "cluster_files")
+
+    def node(name, ram, cores):
+        key = cluster.register_node(cluster.NodeRegistration(
+            name=name, role="auto", capabilities=["render"], capacity=4,
+            metadata={"benchmark": {"serial_execution": True, "tools": ["ffmpeg"], "ram_available_mb": ram,
+                                    "cpu_cores": cores, "disk_free_gb": 10}}
+        ))["node_id"]
+        cluster.assign_departments(key, cluster.DepartmentAssignment(departments=["audio"]))
+        return key
+
+    faster = node("Potente", 16000, 12)
+    fallback = node("Disponible", 4000, 4)
+    weak = node("Ligero", 1200, 2)
+    first = cluster.submit_task(cluster.TaskSubmission(kind="render", payload={}))["task_id"]
+    second = cluster.submit_task(cluster.TaskSubmission(kind="render", payload={}))["task_id"]
+    pinned = cluster.submit_task(cluster.TaskSubmission(kind="render", payload={"target_node_id": weak}))["task_id"]
+    assert cluster.claim_task(fallback)["task"] is None
+    assert cluster.claim_task(faster)["task"]["task_id"] == first
+    cluster.heartbeat(faster, cluster.Heartbeat(active_tasks=0, status="online"))
+    assert cluster.claim_task(faster)["task"] is None
+    assert cluster.claim_task(fallback)["task"]["task_id"] == second
+    assert cluster.claim_task(weak)["task"] is None
+    assert cluster.task_status(pinned)["status"] == "queued"
+
+
+def test_agent_keeps_node_identity_when_central_is_temporarily_unreachable(monkeypatch, tmp_path):
+    import pytest
+    import node_agent
+
+    monkeypatch.setattr(node_agent, "NODE_ID", "existing")
+    monkeypatch.setattr(node_agent, "NODE_ID_FILE", tmp_path / "node_id")
+
+    def offline(method, path, **kwargs):
+        assert path.endswith("/existing/heartbeat")
+        raise node_agent.requests.ConnectionError("Centralita desconectada")
+
+    monkeypatch.setattr(node_agent, "api", offline)
+    with pytest.raises(node_agent.requests.ConnectionError):
+        node_agent.register()
+    assert node_agent.NODE_ID == "existing"

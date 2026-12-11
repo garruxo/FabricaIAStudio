@@ -81,6 +81,20 @@
             <button type="submit" class="button">Conceder rol MASTER</button>
           </form>
         </dialog>
+        <h3>Vincular GENESIS NODE</h3>
+        <p>Solicitudes de nodos Android pendientes. Verifica el código de ocho cifras mostrado en NODE antes de autorizar.</p>
+        <div id="node-link-requests" class="device-list" aria-live="polite"></div>
+        <dialog id="node-link-dialog">
+          <form id="node-link-form">
+            <h3>Autorizar dispositivo NODE</h3>
+            <p id="node-link-device"></p>
+            <label>Código del nodo <input id="node-link-code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="off"></label>
+            <label><input id="node-link-grant" type="checkbox" required> Confirmo que este nodo es mío y autorizo su vinculación.</label>
+            <p id="node-link-feedback" role="status"></p>
+            <button type="button" class="button secondary" id="node-link-cancel">Cancelar</button>
+            <button type="submit" class="button">Autorizar NODE</button>
+          </form>
+        </dialog>
         <h3>Credenciales manuales para dispositivos anteriores</h3>
         <form id="device-form" class="device-form">
           <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>

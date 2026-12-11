@@ -151,3 +151,83 @@ bash scripts/install-desktop-kali.sh
 ~~~
 
 Consulta [DESKTOP_KALI.md](./DESKTOP_KALI.md). El escritorio permite crear proyectos y guardar tareas localmente; el servidor distribuido, Redis y la conexión Android se activan bajo demanda desde **Centro de control**. Las tareas guardadas localmente todavía no se envían automáticamente a los nodos: para producción distribuida se usa el backend existente.
+
+### Órdenes multimodales de MASTER
+
+Abre **Órdenes MASTER** en el estudio de Kali o **Centro de producción — Órdenes MASTER**
+en Android. Android también acepta imágenes y vídeos desde el menú **Compartir**.
+Selecciona los archivos, escribe la instrucción y guarda el borrador. El selector
+múltiple, el Photo Picker en Android 13+ y Compartir funcionan con los permisos
+de cada archivo. El listado de órdenes en ambas aplicaciones consulta la misma
+centralita; usa **Consultar progreso** para refrescar una orden abierta.
+Para habilitar arrastrar y soltar en Kali, instala `tkinterdnd2` en el mismo
+entorno Python desde el que ejecutas el escritorio. El selector funciona con Tk estándar.
+
+Las referencias se almacenan en `salida/production_references` y la base de
+producción conserva su relación con cada orden. Los límites de la centralita
+son `GENESIS_REFERENCE_MAX_MB`, `GENESIS_ORDER_MAX_MB` y `GENESIS_ORDER_MAX_FILES`
+(128 MiB por archivo, 384 MiB por orden y 12 archivos por defecto).
+Android limita la preparación local a 128 MiB por archivo y 12 referencias.
+Ambas aplicaciones verifican el SHA-256 cuando descargan una referencia.
+
+Para analizar imágenes y vídeo, configura `GENESIS_VISION_OLLAMA_URL` con la URL
+de una instancia local de confianza y `GENESIS_VISION_MODEL` con un modelo visual
+ya instalado en esa instancia. Pulsa **Analizar referencias** para iniciar el análisis.
+Los fotogramas se extraen con FFmpeg. Si falta el modelo, la orden conserva los
+originales. Los guiones admiten planificación y producción mediante un nodo
+Linux conectado con capacidad `script` y departamento Guion. La locución utiliza
+un NODE Android que anuncia `node_audio` dentro del departamento Audio: lee el
+texto de la orden y genera un WAV revisable. Revisa el plan antes de enviar.
+Los demás tipos pueden guardarse como borrador con referencias.
+PDF y un ejecutor 3D conectado a esta consola quedan pendientes.
+
+### Herramientas locales de Kali
+
+En **Órdenes MASTER**, **Imprimir PDF** usa una cola existente de CUPS
+(`lp` y `lpstat`). Abre primero el PDF con el visor del sistema y pide
+confirmación antes de enviarlo. **Capturar referencia** toma una foto de
+`/dev/video0` con FFmpeg y permite revisarla antes de adjuntarla.
+**Preparar soporte 3D** requiere Blender y genera un soporte de sobremesa
+editable y un STL de 80 × 55 × 26 mm. Abre el STL en el laminador con el
+perfil de la Adventurer 5M para comprobar las dimensiones y preparar el
+envío manual.
+
+**Hablar con GÉNESIS** ejecuta una consulta de cola en modo de solo lectura.
+Requiere `arecord`, `aplay`, Piper, Ollama en el loopback de Kali y
+`faster-whisper` en el mismo Python del escritorio. Configura
+`GENESIS_VOICE_WHISPER_MODEL` como carpeta del modelo descargado,
+`GENESIS_VOICE_PIPER_MODEL` como fichero ONNX y
+`GENESIS_VOICE_OLLAMA_MODEL` como nombre de un modelo instalado localmente.
+La grabación comienza al pulsar el botón y dura cinco segundos. Para
+validar una instalación sin Internet, arranca Ollama en modo local y prueba
+el micrófono, el altavoz y la consulta de cola con Internet desconectado.
+
+El diálogo **Preparar soporte 3D** permite seleccionar la boquilla Quick Swap
+(0,25, 0,4, 0,6 u 0,8 mm) y el material (PLA, PETG, TPU, PLA-CF o PETG-CF).
+GÉNESIS mide el STL exportado y comprueba que quepa en los **220 × 220 × 220 mm**
+de la Adventurer 5M en la orientación exportada. Guarda `soporte.json` junto
+al STL y el diseño editable como ficha del trabajo. Los **600 mm/s**,
+**20.000 mm/s²**, **280 °C** de extrusor y **110 °C** de cama son límites
+de máquina. Aplica en el laminador los ajustes de tu boquilla y filamento.
+La ficha JSON sirve como referencia para el envío manual.
+
+### Motores multimedia
+
+En MASTER Android, **Motores de este MASTER** genera tarjetas gráficas PNG,
+tarjetas animadas MP4 (si el dispositivo anuncia el codificador compatible)
+y locución WAV (requiere una voz española sin conexión instalada).
+Puedes previsualizar y guardar el resultado para adjuntarlo a una orden.
+NODE usa esos mismos motores para sus tareas locales y las órdenes
+compatibles de la centralita. Ambos limitan la concurrencia local y
+comprueban el estado térmico donde Android proporciona ese dato.
+
+En Kali, adjunta un archivo local en **Órdenes MASTER**, selecciónalo y
+pulsa **Preparar archivo multimedia**. FFmpeg genera una referencia PNG,
+H.264/MP4 o PCM/WAV, conserva el original y añade el resultado a la selección
+del borrador. El agente Linux mantiene el montaje y la exportación de
+vídeo de los proyectos distribuidos. **Preparar soporte 3D** sigue usando
+Blender para generar geometría editable y un STL.
+
+Para adjuntar una vista del soporte, activa **Renderizar vista PNG de la
+pieza con Blender** en el diálogo de la Adventurer 5M. Blender Cycles produce
+una previsualización de 640 × 480 por CPU y la incorpora al borrador editable.

@@ -25,6 +25,7 @@ import master_link
 import synapse
 import sentinel
 import telemetry
+import multimodal
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
@@ -61,7 +62,10 @@ app = FastAPI(
     description="Centralita local para coordinar departamentos y trabajadores de IA.",
 )
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+from orchestra import router as orchestra_router
+
 app.include_router(cluster_router)
+app.include_router(orchestra_router)
 app.include_router(intelligence_router)
 
 
@@ -111,6 +115,8 @@ def require_master_token(request: Request, authorization: str | None = Header(de
     raise HTTPException(status_code=401, detail="Token no válido, ausente o revocado.")
 
 
+app.include_router(multimodal.router, dependencies=[Depends(require_master_token)])
+
 def require_admin_token(request: Request, authorization: str | None = Header(default=None)):
     """Solo el token maestro puede crear, consultar o revocar credenciales."""
     if getattr(request.state, "autolink_master", False):
@@ -146,6 +152,67 @@ app.add_api_route("/api/autolink/requests/{node_id}/approve", autolink.approve_n
                   dependencies=[Depends(require_admin_token)])
 app.add_api_route("/api/autolink/nodes/{node_id}", autolink.revoke_node, methods=["DELETE"],
                   dependencies=[Depends(require_admin_token)])
+
+
+# The desktop uses the same operator credential and AutoLink tables.
+@app.get("/api/desktop/requests", dependencies=[Depends(require_kali_operator)])
+def desktop_requests():
+    from neural_core import requests as pairing_requests
+    return pairing_requests()
+
+
+class DesktopPairingDecision(BaseModel):
+    code: str | None = Field(default=None, pattern=r"^[0-9]{8}$")
+    challenge: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    grant_master: bool = False
+
+
+@app.post("/api/desktop/requests/{role}/{device}", dependencies=[Depends(require_kali_operator)])
+def desktop_approve(role: str, device: str, body: DesktopPairingDecision):
+    if not body.code:
+        raise HTTPException(422, "Introduce el código de vinculación.")
+    if role == "node":
+        return autolink.approve_node(device, code=body.code, challenge=body.challenge)
+    if role == "master":
+        return master_link.approve(device, master_link.Approval(**body.model_dump()))
+    raise HTTPException(404)
+
+
+@app.post("/api/desktop/requests/{role}/{device}/reject", dependencies=[Depends(require_kali_operator)])
+def desktop_reject(role: str, device: str, body: DesktopPairingDecision):
+    from neural_core import Rejection, reject_pairing
+    if not body.challenge:
+        raise HTTPException(422, "La solicitud no admite rechazo.")
+    return reject_pairing(role, device, Rejection(challenge=body.challenge))
+
+
+class DesktopActivity(BaseModel):
+    workers: int = Field(ge=0, le=100)
+
+
+@app.post("/api/desktop/activity", dependencies=[Depends(require_kali_operator)])
+def desktop_activity(body: DesktopActivity):
+    with cluster.connect() as db:
+        for table, statuses in (("tasks", "'running','queued'"),
+                                ("shorts_workflows", "'RUNNING','QUEUED'")):
+            if db.execute(f"SELECT 1 FROM {table} WHERE status IN ({statuses}) LIMIT 1").fetchone():
+                return {"busy": True}
+    from evolution_guard import QUEUES
+    from redis import Redis
+    from worker import REDIS_URL
+    try:
+        with Redis.from_url(REDIS_URL, socket_connect_timeout=1, socket_timeout=1) as broker:
+            if any(broker.llen(queue) for queue in QUEUES):
+                return {"busy": True}
+        if body.workers:
+            inspector = celery_app.control.inspect(timeout=1)
+            for query in (inspector.active, inspector.reserved, inspector.scheduled):
+                data = query() or {}
+                if len(data) != body.workers or any(data.values()):
+                    return {"busy": True}
+    except Exception:
+        raise HTTPException(503, "No se pudo confirmar el estado de producción.") from None
+    return {"busy": False}
 
 
 # Independent, expiring invitations for locally hosted NODE installers.
@@ -404,7 +471,8 @@ def current_session():
 def production_queue_state():
     with cluster.connect() as db:
         row = db.execute("SELECT value FROM system_settings WHERE key='queue_paused'").fetchone()
-    return {"paused": bool(row and row["value"] == "true")}
+        queued = db.execute("SELECT count(*) FROM tasks WHERE status='queued'").fetchone()[0]
+    return {"paused": bool(row and row["value"] == "true"), "queued_count": queued}
 
 
 @app.put("/api/production/queue", dependencies=[Depends(require_master_token)])
@@ -422,6 +490,7 @@ def control_production_queue(body: QueueControlRequest):
 @app.post("/api/production/tasks/{task_id}/cancel", dependencies=[Depends(require_master_token)])
 def cancel_production_task(task_id: str):
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Tarea no encontrada.")
@@ -436,6 +505,7 @@ def cancel_production_task(task_id: str):
 @app.post("/api/production/tasks/{task_id}/retry", dependencies=[Depends(require_master_token)])
 def retry_production_task(task_id: str):
     with cluster.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Tarea no encontrada.")
@@ -853,17 +923,26 @@ def network_overview():
     departments = {}
     for item in assignments:
         departments.setdefault(item["node_id"], []).append(item["department"])
+    with cluster.connect() as db:
+        masters = db.execute("""SELECT id,name,last_used FROM device_tokens
+                             WHERE role='master' AND revoked_at IS NULL""").fetchall()
+        allowed = {row["id"] for row in nodes if sentinel.active(db, row["id"])} if sentinel.enabled() else None
+    registered = {row["id"] for row in nodes}
     return {
         "server": {"name": os.uname().nodename if hasattr(os, "uname") else "MASTER SERVER", "status": "online"},
         "factory": {"name": "Fábrica Shorts IA", "status": "online"},
         "nodes": [{
             "id": n["id"], "name": n["name"], "role": n["role"],
-            "status": "online" if n["status"] != "offline" and now - n["last_seen"] < 90 else "offline",
+            "status": "online" if n["status"] != "offline" and now - n["last_seen"] < 90
+                          and (allowed is None or n["id"] in allowed) else "offline",
             "last_seen": n["last_seen"], "active_tasks": n["active_tasks"],
             "capabilities": json.loads(n["capabilities"]),
             "departments": departments.get(n["id"], []),
             "metadata": json.loads(n["metadata"] or "{}")
-        } for n in nodes],
+        } for n in nodes] + [{"id": row["id"], "name": row["name"], "role": "master",
+                            "status": "online" if row["last_used"] and now - row["last_used"] < 90 else "offline",
+                            "last_seen": row["last_used"], "metadata": {}} for row in masters
+                           if row["id"] not in registered],
         "tasks": [{
             "id": t["id"], "kind": t["kind"], "status": t["status"],
             "node_id": t["assigned_node"], "node_name": t["node_name"],
@@ -921,11 +1000,6 @@ def synapse_topology():
                       for key in ("origin", "destination")}
     if "github-releases" in transfer_nodes:
         network["nodes"].append({"id":"github-releases","name":"GitHub Releases","status":"external","metadata":{}})
-    if any(device.startswith("master-") for device in transfer_nodes):
-        with cluster.connect() as db:
-            for device in db.execute("SELECT id,name FROM device_tokens WHERE role='master' AND revoked_at IS NULL"):
-                if device["id"] in transfer_nodes:
-                    network["nodes"].append({"id":device["id"],"name":device["name"],"status":"online","metadata":{}})
     for node in network["nodes"]:
         metadata = node.pop("metadata")
         benchmark = metadata.get("benchmark") or {}
@@ -950,8 +1024,9 @@ def synapse_topology():
                              AVG(updated_at-created_at) AS mean_elapsed_seconds
                              FROM tasks WHERE status='completed' AND assigned_node IS NOT NULL
                              GROUP BY assigned_node""").fetchall()
-        workflows = db.execute("""SELECT id,status,stage,created_at,updated_at FROM shorts_workflows
-                                  ORDER BY updated_at DESC LIMIT 50""").fetchall()
+        workflows = db.execute("""SELECT id,status,stage,created_at,updated_at,
+                                         script_task_id,audio_task_id,assets_task_id,render_task_id
+                                  FROM shorts_workflows ORDER BY updated_at DESC LIMIT 50""").fetchall()
     return {"type": "topology", **network, "workflows": [dict(row) for row in workflows],
             "performance": {row["assigned_node"]: dict(row) for row in stats},
             "central_telemetry": telemetry.measured_fields(telemetry.sample(SALIDA_DIR))}

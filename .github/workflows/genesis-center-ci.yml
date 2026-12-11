@@ -1,7 +1,7 @@
 name: GENESIS Center validation and APKs
 on:
   push:
-    branches: [feature/genesis-center-hardening]
+    branches: [feature/genesis-center-hardening, feature/genesis-kali-neural]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,11 +13,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install Tk dependencies
+        run: sudo apt-get update && sudo apt-get install -y python3-venv python3-tk xvfb xauth ffmpeg
       - name: Install dependencies
-        run: python -m pip install -r fabrica-shorts/requirements.txt pytest httpx
+        run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/genesis-venv"
+          "$RUNNER_TEMP/genesis-venv/bin/pip" install -r fabrica-shorts/requirements.txt pytest httpx
       - name: Run backend tests
         working-directory: fabrica-shorts
-        run: python -m pytest -q
+        run: |
+          env -u DISPLAY "$RUNNER_TEMP/genesis-venv/bin/python" -m pytest -q
+          xvfb-run -a "$RUNNER_TEMP/genesis-venv/bin/python" -m pytest -q tests/test_desktop_clipboard.py tests/test_desktop_neural.py
       - name: Validate compose
         working-directory: fabrica-shorts
         run: docker compose -f docker-compose.yml -f docker-compose.https.yml config --quiet
@@ -40,7 +46,21 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - name: Build debug APK
-        run: gradle -p "${{ matrix.module }}" --no-daemon :app:assembleDebug
+        env:
+          MODULE: ${{ matrix.module }}
+        run: |
+          set -o pipefail
+          gradle -p "$MODULE" --no-daemon :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log" || {
+            awk -v root="$GITHUB_WORKSPACE/" '
+              /:[0-9]+: error:/ {
+                sub(root, "")
+                split($0, error, ":")
+                message = substr($0, index($0, ": error:") + 9)
+                gsub(/%/, "%25", message)
+                printf "::error file=%s,line=%s::%s\n", error[1], error[2], message
+              }' "$RUNNER_TEMP/gradle-build.log"
+            exit 1
+          }
       - name: Verify debug APK and build unsigned candidate
         env:
           MODULE: ${{ matrix.module }}

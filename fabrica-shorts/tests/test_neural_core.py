@@ -120,3 +120,33 @@ def test_linux_node_setup_still_uses_original_queue(tmp_path, monkeypatch):
     node = cluster.register_node(cluster.NodeRegistration(name="Linux",role="junior",capabilities=["node_setup"]))["node_id"]
     task = cluster.submit_task(cluster.TaskSubmission(kind="node_setup",payload={"target_node_id":node}))
     assert cluster.claim_task(node)["task"]["task_id"] == task["task_id"]
+
+
+def test_master_mobile_orders_require_approved_compatible_node(portal):
+    key = "af" * 32
+    node_id = enroll(portal, key)
+    master = "GMASTER_" + "ac" * 32
+    with cluster.connect() as db:
+        db.execute("""INSERT INTO device_tokens(id,name,ip_address,token_hash,created_at,role)
+                      VALUES('test-master','MASTER','AutoLink',?,0,'master')""",
+                   (hashlib.sha256(master.encode()).hexdigest(),))
+    path = "/master/api/cluster/work/orders"
+    order = {"kind": "node_audio", "node_id": node_id, "instruction": " Texto para voz. "}
+    assert portal.post(path, headers=auth(key), json=order).status_code == 403
+    assert portal.post(path, headers=auth(master), json=order).status_code == 409
+    assert portal.post(NODE + "/profile", headers=auth(key), json={"capabilities": ["node_audio"]}).status_code == 200
+    department_path = CORE + f"/nodes/{node_id}/departments"
+    assert portal.put(department_path, headers=auth(maestro.MASTER_API_TOKEN),
+                      json={"departments": ["audio"]}).status_code == 200
+    response = portal.post(path, headers=auth(master), json=order)
+    assert response.status_code == 202
+    edit = path + "/" + response.json()["task_id"]
+    change = {"node_id": node_id, "instruction": " Texto corregido. ", "priority": 2}
+    assert portal.put(edit, headers=auth(key), json=change).status_code == 403
+    assert portal.put(edit, headers=auth(master), json=change).status_code == 200
+    task = portal.get(NODE + "/tasks/next", headers=auth(key)).json()["task"]
+    assert task["task_id"] == response.json()["task_id"]
+    assert task["kind"] == "node_audio"
+    assert task["payload"]["instruction"] == "Texto corregido."
+    assert task["payload"]["_priority"] == 2
+    assert portal.put(edit, headers=auth(master), json=change).status_code == 409

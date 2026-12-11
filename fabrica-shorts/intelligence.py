@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/intelligence", tags=["factory-intelligence"])
 
 
 class Benchmark(BaseModel):
+    serial_execution: bool = False
     cpu_cores: int = Field(default=1, ge=1, le=512)
     cpu_score: float = Field(default=1, ge=0, le=100000)
     ram_total_mb: int = Field(default=512, ge=128, le=2_000_000)
