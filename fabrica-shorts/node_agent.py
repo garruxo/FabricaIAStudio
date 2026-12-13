@@ -22,12 +22,18 @@ API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
 NODE_ID = os.getenv("NODE_ID", "")
 NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
-ROLE = os.getenv("NODE_ROLE", "junior").lower()
+NODE_TYPE = os.getenv("NODE_TYPE", "standard").lower()
+# Nodo PS4 (GENESIS-LIVERPOOL paso 6): se registra como senior pero solo acepta render FFmpeg por CPU.
+PS4_KINDS = {"video", "render"}
+PS4_MAX_TEMP_C = float(os.getenv("PS4_MAX_TEMP_C", "75"))
+ROLE = "senior" if NODE_TYPE == "ps4" else os.getenv("NODE_ROLE", "junior").lower()
 NAME = os.getenv("NODE_NAME", socket.gethostname())
 DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organization,social,quality,archive"
                 if ROLE == "junior" else
                 "text,review,metadata,script,marketing,development,rnd,organization,social,quality,archive,audio,video,render")
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
+if NODE_TYPE == "ps4":
+    CAPABILITIES = [c for c in CAPABILITIES if c in PS4_KINDS] or sorted(PS4_KINDS)
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 AI_CONFIG_FILE = WORK_DIR / "node_ai.json"
 MODEL_CATALOG = [
@@ -180,7 +186,7 @@ def register():
             NODE_ID = ""
     info = {"platform": platform.platform(), "python": platform.python_version(),
             "processor": platform.processor(), "cpu_count": os.cpu_count(),
-            "tools": hardware_benchmark()["tools"]}
+            "tools": hardware_benchmark()["tools"], "node_type": NODE_TYPE}
     data = api("POST", "/api/cluster/nodes/register", json={
         "name": NAME, "role": ROLE, "capabilities": CAPABILITIES,
         "capacity": float(os.getenv("NODE_CAPACITY", "1")), "metadata": info
@@ -372,8 +378,24 @@ def install_setup_action(payload: dict, task_id: str) -> dict:
     raise ValueError("Acción de configuración desconocida.")
 
 
+def max_temperature_c() -> float:
+    temps = []
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+        try:
+            temps.append(int(zone.read_text().strip()) / 1000)
+        except (OSError, ValueError):
+            pass
+    return max(temps, default=0.0)
+
+
 def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
+    if NODE_TYPE == "ps4":
+        if kind not in PS4_KINDS:
+            raise PermissionError(f"Nodo PS4: solo acepta render FFmpeg por CPU, no '{kind}'.")
+        temp = max_temperature_c()
+        if temp >= PS4_MAX_TEMP_C:
+            raise RuntimeError(f"Nodo PS4 en pausa térmica: {temp:.0f} °C >= {PS4_MAX_TEMP_C:.0f} °C.")
     if kind == "node_setup":
         if TOKEN.startswith("GS1_"):
             raise PermissionError("SENTINEL reserva la instalación para el operador.")
@@ -565,13 +587,16 @@ def execute(task: dict) -> dict:
             srt_path = WORK_DIR / f"{task['task_id']}.srt"
             srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
             filters += f",subtitles={srt_path}:force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=70'"
+        cpu_only = ["-hwaccel", "none"] if NODE_TYPE == "ps4" else []
         command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                   "-stream_loop", "-1", "-i", str(video), "-i", str(audio),
+                   *cpu_only, "-stream_loop", "-1", "-i", str(video), "-i", str(audio),
                    "-vf", filters, "-map", "0:v:0", "-map", "1:a:0",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                    "-shortest", "-movflags", "+faststart", str(output)]
-        subprocess.run(command, check=True, timeout=900)
+        if NODE_TYPE == "ps4":
+            command[-1:-1] = ["-threads", os.getenv("PS4_FFMPEG_THREADS", "6")]
+        subprocess.run(command, check=True, timeout=float(os.getenv("RENDER_TIMEOUT", "3600" if NODE_TYPE == "ps4" else "900")))
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
     raise ValueError(f"Tipo de tarea no implementado: {kind}")
 
