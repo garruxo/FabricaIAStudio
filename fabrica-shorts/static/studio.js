@@ -1,0 +1,305 @@
+// GÉNESIS MASTER STUDIO · panel del cerebro máster.
+// Todo lo que se muestra sale de /api/studio/overview; si un dato no existe se enseña "—" o un estado vacío.
+"use strict";
+const $ = s => document.querySelector(s);
+const TOKEN_KEY = "masterStudioToken";            // compartido con el panel principal
+const POLL_MS = 4000, HISTORY = 90;
+let token = localStorage.getItem(TOKEN_KEY) || "";
+let selected = null, videoFor = null, lastData = null;
+const prodHistory = [], synHistory = [];
+
+// Dispositivos conocidos del clúster. Los no registrados aparecen como "sin conectar".
+const ROSTER = [
+  {label: "Poco", sub: "Obrero IA", keys: ["poco"], kind: "phone", g: "linear-gradient(160deg,#ff3df2,#5b2dff 55%,#1a1060)", c: "#22e07a"},
+  {label: "Xiaomi", sub: "Obrero", keys: ["xiaomi", "redmi"], kind: "phone", g: "linear-gradient(150deg,#ffcf3a,#ff6a00 45%,#2a0a3a)", c: "#ff7a2f"},
+  {label: "PS4", sub: "Render", keys: ["ps4"], type: "ps4", kind: "console", g: "linear-gradient(150deg,#7a4dff,#2a12a8 60%,#120a40)", c: "#b06bff"},
+  {label: "HP 620", sub: "Servidor central", keys: ["hp 620", "hp620", "hp-620"], kind: "laptop", g: "linear-gradient(160deg,#3ad0ff,#1060ff 60%,#0a1a60)", c: "#21d4ff"},
+  {label: "Lenovo T10", sub: "Obrero", keys: ["lenovo", "tab", "t10"], kind: "tablet", g: "linear-gradient(160deg,#78b6ff,#2a4ad0 60%,#0a1450)", c: "#3b8cff"},
+  {label: "OPPO", sub: "Obrero", keys: ["oppo"], kind: "phone", g: "linear-gradient(160deg,#8fe9ff,#2a7aff 55%,#10204a)", c: "#21d4ff"},
+  {label: "Realme", sub: "Obrero", keys: ["realme"], kind: "phone", g: "linear-gradient(160deg,#9dffb0,#15b0a0 50%,#0a3050)", c: "#22e07a"},
+];
+// Posiciones en elipse alrededor del cerebro (porcentaje del escenario), como en el diseño.
+const SPOTS = [[50, 12], [83, 24], [83, 64], [50, 86], [17, 80], [17, 50], [17, 20], [83, 92], [50, 50]];
+
+const STAGES = [
+  {name: "Guion", kind: "script", ic: "✔", verb: "Generando…"},
+  {name: "Voz / Audio", kind: "audio", ic: "🔊", verb: "Generando…"},
+  {name: "Personajes", kind: "assets", ic: "👤", verb: "Modelando…"},
+  {name: "Escenarios", kind: "assets", ic: "⛰", verb: "Construyendo…"},
+  {name: "Animación", kind: null, ic: "🏃", verb: "Animando…"},
+  {name: "Render", kind: "render", ic: "🎬", verb: "Renderizando…"},
+  {name: "Revisión", kind: "review", ic: "⌛", verb: "Revisando…"},
+];
+
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const num = v => typeof v === "number" && isFinite(v) ? v : null;
+const pct = v => v == null ? "—" : Math.round(v) + "%";
+const setBar = (id, v) => { $(id).style.width = (v == null ? 0 : Math.max(0, Math.min(100, v))) + "%"; };
+const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); return [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":"); };
+const fmtRate = b => b == null ? "—" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB/s" : b >= 1024 ? (b / 1024).toFixed(0) + " KB/s" : Math.round(b) + " B/s";
+
+async function api(path, raw) {
+  const r = await fetch(path, {headers: {Authorization: "Bearer " + token}});
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Token no válido."), {auth: true});
+  if (!r.ok) throw new Error("Error " + r.status);
+  return raw ? r : r.json();
+}
+
+function matchNodes(nodes) {
+  const used = new Set(), out = [];
+  for (const d of ROSTER) {
+    const n = nodes.find(n => !used.has(n.id) && ((d.type && n.metadata?.node_type === d.type) ||
+      d.keys.some(k => n.name.toLowerCase().includes(k))));
+    if (n) used.add(n.id);
+    out.push({...d, node: n || null});
+  }
+  for (const n of nodes) if (!used.has(n.id) && out.length < SPOTS.length)
+    out.push({label: n.name, sub: n.role, keys: [], kind: "phone", g: "linear-gradient(160deg,#9fb6ff,#3b5cff 60%,#101a50)", c: "#8b5cff", node: n});
+  return out;
+}
+
+function nodeSub(d) {
+  const n = d.node;
+  if (!n) return "Sin conectar";
+  if (n.status !== "online") return "Desconectado";
+  const role = n.metadata?.worker_role || n.metadata?.role_label || (n.departments || [])[0];
+  return role ? String(role) : d.sub;
+}
+
+function ring(value, color) {
+  const r = 20, c = 2 * Math.PI * r, v = value == null ? 0 : Math.max(0, Math.min(100, value));
+  return `<svg viewBox="0 0 50 50"><circle class="bg" cx="25" cy="25" r="${r}"/><circle class="fg" cx="25" cy="25" r="${r}"
+    stroke-dasharray="${c * v / 100} ${c}" style="stroke:${color}"/></svg><span>${pct(value)}</span>`;
+}
+
+function drawStage(data) {
+  const list = matchNodes(data.nodes);
+  const box = $("#nodes"), links = $("#links");
+  box.innerHTML = ""; links.innerHTML = "";
+  list.forEach((d, i) => {
+    const [x, y] = SPOTS[i], n = d.node, on = n && n.status === "online";
+    const el = document.createElement("div");
+    el.className = `node ${d.kind}${on ? "" : " off"}${n && selected === n.id ? " sel" : ""}`;
+    el.style.cssText = `left:${x}%;top:${y}%;--c:${d.c};--g:${d.g}`;
+    el.innerHTML = `<div class="pod"></div><div class="dev"></div>
+      <div class="tag"><b>${esc(d.label)}</b><small>${esc(nodeSub(d))}</small></div>
+      <div class="ring">${ring(on ? num(n.metadata?.cpu_percent) : null, d.c)}</div>`;
+    el.title = n ? `${n.name} · ${n.role} · tareas activas: ${n.active_tasks}` : `${d.label}: aún no registrado en el clúster`;
+    if (n) el.onclick = () => { selected = n.id; render(lastData); };
+    box.append(el);
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M50 47 Q${(50 + x) / 2} ${(47 + y) / 2 + (y < 47 ? 8 : -8)} ${x - 3} ${y + 6}`);
+    p.style.stroke = d.c; p.style.color = d.c;
+    if (!on) p.classList.add("off");
+    links.append(p);
+  });
+}
+
+function stageState(stage, project) {
+  if (!project) return {cls: "", text: "Esperando"};
+  if (!stage.kind) return {cls: "na", text: "No disponible"};
+  if (stage.kind === "review") {
+    const r = project.stages.find(s => s.kind === "render");
+    if (r?.review === "approved") return {cls: "completed", text: "Aprobado"};
+    if (r?.review) return {cls: "running", text: "Revisión solicitada"};
+    return {cls: "", text: r?.status === "completed" ? "Pendiente de revisar" : "Esperando"};
+  }
+  const s = project.stages.find(x => x.kind === stage.kind);
+  switch (s?.status) {
+    case "completed": return {cls: "completed", text: "Completado", who: s.node_name};
+    case "running": return {cls: "running", text: stage.verb, who: s.node_name};
+    case "queued": case "pending": return {cls: "", text: "En cola"};
+    case "failed": return {cls: "failed", text: "Error"};
+    default: return {cls: "", text: "Esperando"};
+  }
+}
+
+function drawProject(p) {
+  const badge = $("#p-badge"), rb = $("#r-badge");
+  if (!p) {
+    $("#p-title").textContent = "Sin proyecto";
+    $("#p-sub").textContent = "Envía un short desde Tareas para empezar.";
+    $("#p-pct").textContent = "—"; setBar("#p-bar", 0);
+    badge.className = rb.className = "badge"; badge.textContent = rb.textContent = "En espera";
+  } else {
+    $("#p-title").textContent = p.topic; $("#p-title").title = p.topic;
+    $("#p-sub").textContent = "Short vertical · " + new Date(p.created_at * 1000).toLocaleString("es-ES", {dateStyle: "short", timeStyle: "short"});
+    const done = p.stages.filter(s => s.status === "completed").length;
+    const v = Math.round(done / p.stages.length * 100);
+    $("#p-pct").textContent = v + "%"; setBar("#p-bar", v);
+    const map = {RUNNING: ["live", "Producción en curso", "EN PRODUCCIÓN"], COMPLETED: ["done", "Completado", "COMPLETADO"],
+      FAILED: ["err", "Error", "ERROR"]}[p.status] || ["", "En cola", "EN COLA"];
+    badge.className = rb.className = "badge " + map[0]; badge.textContent = map[1]; rb.textContent = map[2];
+  }
+  $("#flow").innerHTML = STAGES.map(s => {
+    const st = stageState(s, p);
+    return `<li class="${st.cls}"${st.who ? ` title="Nodo: ${esc(st.who)}"` : ""}><span class="ic">${st.cls === "completed" ? "✔" : s.ic}</span><div><b>${s.name}</b><small>${esc(st.text)}</small></div></li>`;
+  }).join("");
+}
+
+function pickDetailNode(data) {
+  const online = data.nodes.filter(n => n.status === "online");
+  return data.nodes.find(n => n.id === selected) ||
+    online.find(n => n.metadata?.node_type === "ps4") ||
+    online.slice().sort((a, b) => b.active_tasks - a.active_tasks)[0] || null;
+}
+
+function drawDetail(data) {
+  const n = pickDetailNode(data), m = n?.metadata || {};
+  $("#d-name").textContent = n ? n.name.toUpperCase() : "—";
+  const cpu = num(m.cpu_percent), gpu = num(m.gpu_percent);
+  const vu = num(m.vram_used_mb), vt = num(m.vram_total_mb) ?? num(m.vram_mb);
+  const temp = num(m.cpu_temperature_c) ?? num(m.battery_temperature_c);
+  $("#d-cpu").textContent = pct(cpu); setBar("#d-cpu-b", cpu);
+  $("#d-gpu").textContent = pct(gpu); setBar("#d-gpu-b", gpu);
+  $("#d-vram").textContent = vu != null && vt ? `${(vu / 1024).toFixed(1)} / ${(vt / 1024).toFixed(0)} GB` : "—";
+  setBar("#d-vram-b", vu != null && vt ? vu / vt * 100 : null);
+  $("#d-temp").textContent = temp == null ? "—" : Math.round(temp) + " °C";
+  const t = n && data.tasks.find(t => t.node_id === n.id && t.status === "running");
+  if (!t) { $("#task").innerHTML = `<p class="muted">${n ? "Sin tarea en ejecución." : "Ningún nodo conectado."}</p>`; return; }
+  const pl = t.payload || {};
+  const rows = [["Tipo", t.kind], ["Tema", pl.topic || pl.tema], ["Instrucción", pl.instructions || pl.instruction],
+    ["Resolución", pl.resolution], ["Formato", pl.format], ["En curso desde", new Date(t.created_at * 1000).toLocaleTimeString("es-ES")]];
+  $("#task").innerHTML = rows.filter(r => r[1]).map(([k, v]) => `<p><span class="muted">${k}:</span> ${esc(String(v).slice(0, 90))}</p>`).join("");
+}
+
+function drawResources(data) {
+  const on = data.nodes.filter(n => n.status === "online").map(n => n.metadata || {});
+  const avg = k => { const v = on.map(m => num(m[k])).filter(v => v != null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; };
+  const tot = on.filter(m => num(m.ram_total_mb) && num(m.ram_available_mb) != null);
+  const ram = tot.length ? 100 - tot.reduce((a, m) => a + m.ram_available_mb, 0) / tot.reduce((a, m) => a + m.ram_total_mb, 0) * 100 : null;
+  const cpu = avg("cpu_percent"), gpu = avg("gpu_percent");
+  $("#r-cpu").textContent = pct(cpu); setBar("#r-cpu-b", cpu);
+  $("#r-gpu").textContent = pct(gpu); setBar("#r-gpu-b", gpu);
+  $("#r-ram").textContent = pct(ram); setBar("#r-ram-b", ram);
+}
+
+function line(canvas, series, colors) {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const g = canvas.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const max = Math.max(1, ...series.flat());
+  if (!series[0].length) { g.fillStyle = "#8ea0c8"; g.font = "12px sans-serif"; g.textAlign = "center"; g.fillText("Recogiendo datos…", w / 2, h / 2); return; }
+  series.forEach((s, i) => {
+    g.beginPath(); g.strokeStyle = colors[i]; g.lineWidth = 2; g.shadowColor = colors[i]; g.shadowBlur = 8;
+    s.forEach((v, j) => { const x = j / Math.max(1, s.length - 1) * w, y = h - 4 - v / max * (h - 10); j ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  });
+}
+
+function drawCharts(data) {
+  const kinds = ["script", "audio", "assets", "animation", "render"];
+  const sample = kinds.map(k => data.tasks.filter(t => t.status === "running" && t.kind === k).length);
+  prodHistory.push(sample); if (prodHistory.length > HISTORY) prodHistory.shift();
+  line($("#prod-chart"), kinds.map((_, i) => prodHistory.map(s => s[i])), ["#21d4ff", "#22e07a", "#ffd23f", "#e05cff", "#9b6bff"]);
+  const s = data.synapse || {};
+  synHistory.push([s.rate_in || 0, s.rate_out || 0]); if (synHistory.length > HISTORY) synHistory.shift();
+  line($("#syn-chart"), [synHistory.map(v => v[0] + v[1])], ["#22e07a"]);
+  $("#s-out").textContent = fmtRate(num(s.rate_out)); $("#s-in").textContent = fmtRate(num(s.rate_in));
+}
+
+// Vídeo final real de la producción y tira de fotogramas extraídos en el navegador.
+async function loadVideo(p) {
+  const id = p?.has_video ? p.id : null;
+  if (id === videoFor) return;
+  videoFor = id;
+  const v = $("#video");
+  if (!id) { v.hidden = true; v.removeAttribute("src"); $("#v-empty").hidden = false; $("#frames").innerHTML = '<p class="none">Sin fotogramas todavía.</p>'; $("#v-seek").disabled = true; return; }
+  try {
+    const blob = await (await api("/descargas-distribuidas/" + encodeURIComponent(id), true)).blob();
+    if (v.src) URL.revokeObjectURL(v.src);
+    v.src = URL.createObjectURL(blob); v.hidden = false; $("#v-empty").hidden = true; $("#v-seek").disabled = false;
+    v.onloadedmetadata = () => { $("#v-total").textContent = fmtTime(v.duration); buildFrames(v.src, v.duration); };
+  } catch (e) { $("#v-empty").textContent = "No se pudo cargar el vídeo: " + e.message; videoFor = null; }
+}
+
+async function buildFrames(src, duration) {
+  const probe = document.createElement("video"); probe.muted = true; probe.src = src;
+  await new Promise(r => probe.onloadeddata = r);
+  const c = document.createElement("canvas"); c.width = 160; c.height = 100;
+  const out = [];
+  for (let i = 0; i < 8; i++) {
+    const t = duration * (i + .5) / 8;
+    probe.currentTime = t; await new Promise(r => probe.onseeked = r);
+    c.getContext("2d").drawImage(probe, 0, 0, c.width, c.height);
+    out.push({t, url: c.toDataURL("image/jpeg", .7)});
+  }
+  if (!$("#p-thumb img")) $("#p-thumb").innerHTML = `<img alt="" src="${out[Math.min(3, out.length - 1)].url}">`;
+  $("#frames").innerHTML = out.map(f => `<figure data-t="${f.t}"><img alt="" src="${f.url}"><figcaption>${fmtTime(f.t)}</figcaption></figure>`).join("");
+  $("#frames").querySelectorAll("figure").forEach(f => f.onclick = () => { $("#video").currentTime = +f.dataset.t; });
+}
+
+function bindVideo() {
+  const v = $("#video");
+  $("#v-play").onclick = () => v.src && v.play();
+  $("#v-pause").onclick = () => v.pause();
+  $("#v-seek").oninput = e => { if (v.duration) v.currentTime = e.target.value / 1000 * v.duration; };
+  v.ontimeupdate = () => {
+    $("#v-time").textContent = fmtTime(v.currentTime);
+    if (v.duration) $("#v-seek").value = v.currentTime / v.duration * 1000;
+    const figs = [...document.querySelectorAll("#frames figure")];
+    figs.forEach(f => f.classList.toggle("on", f === figs.filter(x => +x.dataset.t <= v.currentTime + .01).pop()));
+  };
+  const strip = $("#frames");
+  $("#f-prev").onclick = () => { if (v.duration) v.currentTime = Math.max(0, v.currentTime - v.duration / 8); };
+  $("#f-next").onclick = () => { if (v.duration) v.currentTime = Math.min(v.duration, v.currentTime + v.duration / 8); };
+  strip.innerHTML = '<p class="none">Sin fotogramas todavía.</p>';
+}
+
+function render(data) {
+  if (!data) return;
+  const online = data.nodes.filter(n => n.status === "online").length;
+  $("#cluster-count").textContent = `${online} ${online === 1 ? "nodo activo" : "nodos activos"}`;
+  $("#cluster-dot").classList.toggle("ok", online > 0);
+  drawStage(data); drawProject(data.project); drawDetail(data); drawResources(data);
+}
+
+async function tick() {
+  try {
+    const data = await api("/api/studio/overview");
+    lastData = data; $("#wifi").classList.add("ok");
+    render(data); drawCharts(data); loadVideo(data.project);
+  } catch (e) {
+    $("#wifi").classList.remove("ok"); $("#cluster-count").textContent = "Sin conexión";
+    if (e.auth) { localStorage.removeItem(TOKEN_KEY); token = ""; askToken(e.message); return; }
+  }
+  setTimeout(tick, document.hidden ? POLL_MS * 4 : POLL_MS);
+}
+
+function askToken(msg) {
+  $("#login-error").textContent = msg || "";
+  $("#login").showModal();
+}
+
+$("#login-form").addEventListener("submit", () => {
+  token = $("#token").value.trim(); localStorage.setItem(TOKEN_KEY, token); tick();
+});
+
+// Conversación con la IA local del máster.
+const chat = [];
+function chatLine(cls, text) {
+  const p = document.createElement("p"); p.className = cls; p.textContent = text;
+  $("#chat-log").append(p); $("#chat-log").scrollTop = $("#chat-log").scrollHeight; return p;
+}
+$("#chat-open").onclick = () => { if (!token) return askToken(); $("#chat").showModal(); $("#chat-input").focus(); };
+$("#chat-close").onclick = () => $("#chat").close();
+$("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
+$("#chat-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#chat-input").value.trim(); if (!text) return;
+  $("#chat-input").value = ""; chat.push({role: "user", content: text}); chatLine("user", text);
+  const wait = chatLine("wait", "La IA está pensando…"); $("#chat-send").disabled = true;
+  try {
+    const r = await fetch("/api/studio/chat", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: JSON.stringify({messages: chat.slice(-20)})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || "Error " + r.status);
+    chat.push({role: "assistant", content: d.reply}); wait.remove(); chatLine("assistant", d.reply);
+    $("#chat-model").textContent = "Ollama · " + d.model;
+  } catch (err) { chat.pop(); wait.remove(); chatLine("err", err.message); }
+  finally { $("#chat-send").disabled = false; }
+});
+
+bindVideo();
+drawProject(null);
+if (token) tick(); else askToken();

@@ -908,6 +908,86 @@ def network_overview():
     }
 
 
+@app.get("/studio", include_in_schema=False)
+def studio_panel():
+    """GÉNESIS MASTER STUDIO: panel del cerebro máster con datos reales del clúster."""
+    return FileResponse(BASE_DIR / "static" / "studio.html")
+
+
+STUDIO_STAGES = (("script", "script_task_id"), ("audio", "audio_task_id"),
+                 ("assets", "assets_task_id"), ("render", "render_task_id"))
+
+
+@app.get("/api/studio/overview", dependencies=[Depends(require_master_token)])
+def studio_overview():
+    """Proyecto actual, etapas, nodos, tareas y tráfico Synapse. Sin valores inventados:
+    lo que no se mide se devuelve como null o lista vacía."""
+    data = network_overview()
+    project = None
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM shorts_workflows ORDER BY created_at DESC LIMIT 1").fetchone()
+        if row:
+            stages = []
+            for kind, column in STUDIO_STAGES:
+                task = None
+                if row[column]:
+                    task = db.execute("""SELECT t.id,t.status,t.updated_at,t.assigned_node,n.name AS node_name,
+                                         r.decision AS review FROM tasks t
+                                         LEFT JOIN nodes n ON n.id=t.assigned_node
+                                         LEFT JOIN master_task_reviews r ON r.task_id=t.id
+                                         WHERE t.id=?""", (row[column],)).fetchone()
+                stages.append({"kind": kind, "task_id": row[column],
+                               "status": task["status"] if task else None,
+                               "node_name": task["node_name"] if task else None,
+                               "review": task["review"] if task else None})
+            project = {"id": row["id"], "topic": row["topic"], "status": row["status"],
+                       "stage": row["stage"], "error": row["error"], "created_at": row["created_at"],
+                       "updated_at": row["updated_at"], "stages": stages,
+                       "has_video": row["status"] == "COMPLETED" and bool(row["result"])}
+    try:
+        view = synapse.snapshot()
+        active = view["active"]
+    except Exception:
+        active = []
+    data["project"] = project
+    data["synapse"] = {"active": len(active),
+                       "rate_in": sum(t["rate"] for t in active if t["destination"] == synapse.CENTRAL),
+                       "rate_out": sum(t["rate"] for t in active if t["origin"] == synapse.CENTRAL)}
+    data["now"] = time.time()
+    return data
+
+
+class StudioChatMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class StudioChatRequest(BaseModel):
+    messages: list[StudioChatMessage] = Field(min_length=1, max_length=20)
+
+
+@app.post("/api/studio/chat", dependencies=[Depends(require_master_token)])
+def studio_chat(body: StudioChatRequest):
+    """Conversación con la IA local del máster (Ollama). Nada sale de la red local."""
+    model = os.getenv("STUDIO_CHAT_MODEL") or os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    system = ("Eres GÉNESIS, la IA local del estudio de producción de vídeo. Responde en español, "
+              "de forma breve y práctica. No inventes datos, cifras ni fuentes; si no sabes algo, dilo.")
+    try:
+        response = requests.post(
+            os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
+            json={"model": model, "stream": False,
+                  "messages": [{"role": "system", "content": system}] + [m.model_dump() for m in body.messages],
+                  "options": {"num_predict": 700}},
+            timeout=(5, 180), allow_redirects=False)
+        response.raise_for_status()
+        reply = response.json()["message"]["content"].strip()
+        if not reply:
+            raise ValueError("empty")
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(503, "La IA local (Ollama) no responde. Comprueba que está en marcha y el modelo descargado.")
+    return {"reply": reply, "model": model}
+
+
 @app.get("/trabajos-distribuidos/{workflow_id}",
          dependencies=[Depends(require_master_token)])
 def estado_short_distribuido(workflow_id: str):

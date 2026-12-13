@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GÉNESIS MASTER STUDIO</title>
+<link rel="icon" href="/static/studio/logo.webp">
+<link rel="stylesheet" href="/static/studio.css">
+<script src="/static/studio.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/static/studio/logo.webp" alt=""><div><strong>GÉNESIS</strong><small>MASTER STUDIO</small></div></div>
+  <nav>
+    <a class="on" href="/studio"><i>▣</i>Producción</a>
+    <a href="/network"><i>⌬</i>Nodos</a>
+    <a href="/"><i>◷</i>Tareas</a>
+    <a href="/"><i>▤</i>Proyectos</a>
+    <a href="/"><i>✦</i>IA Studio</a>
+    <a href="/neural-core"><i>▭</i>Archivos</a>
+    <a href="/neural-core"><i>⚙</i>Ajustes</a>
+  </nav>
+  <button type="button" class="chat-btn" id="chat-open"><i>✦</i>Conversar con la IA</button>
+  <div class="wifi" id="wifi" title="Conexión con la centralita">
+    <svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.4"/></svg>
+  </div>
+  <div class="cluster-pill"><span class="dot" id="cluster-dot"></span><div><strong>Cluster GENESIS</strong><small id="cluster-count">Sin conexión</small></div></div>
+</header>
+
+<main class="grid">
+  <aside class="left">
+    <section class="card project">
+      <h2>Proyecto Actual</h2>
+      <h3 id="p-title">Sin proyecto</h3>
+      <p class="muted" id="p-sub">Envía un short desde Tareas para empezar.</p>
+      <div class="p-row">
+        <div class="p-thumb" id="p-thumb"><span>🎬</span></div>
+        <div class="p-state">
+          <span class="badge" id="p-badge">En espera</span>
+          <b id="p-pct">—</b>
+          <div class="bar"><i id="p-bar"></i></div>
+        </div>
+      </div>
+    </section>
+    <section class="card flow">
+      <h2><i>▣</i>Flujo de Producción</h2>
+      <ol id="flow"></ol>
+    </section>
+  </aside>
+
+  <section class="card stage" id="stage">
+    <svg class="links" id="links" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+    <div class="floor"></div>
+    <div class="brain"><img src="/static/studio/brain.webp" alt="GÉNESIS · Cluster de Producción IA"></div>
+    <div id="nodes"></div>
+  </section>
+
+  <section class="card render">
+    <header class="r-head"><h2><i>▣</i>Render <span>· Vista en tiempo real</span></h2><span class="badge" id="r-badge">En espera</span></header>
+    <div class="viewer" id="viewer">
+      <video id="video" muted playsinline preload="metadata" hidden></video>
+      <div class="empty" id="v-empty">Aún no hay un render terminado.<br><small>Aquí verás el vídeo final de la producción.</small></div>
+    </div>
+    <div class="transport">
+      <button type="button" id="v-pause" aria-label="Pausar">❚❚</button>
+      <button type="button" id="v-play" aria-label="Reproducir">▶</button>
+      <div class="scrub">
+        <div class="scrub-l"><span>Tiempo: <b id="v-time">—</b></span><span id="v-total">—</span></div>
+        <input type="range" id="v-seek" min="0" max="1000" value="0" disabled aria-label="Posición">
+      </div>
+    </div>
+    <div class="frames"><button type="button" id="f-prev" aria-label="Anterior">‹</button><div id="frames"></div><button type="button" id="f-next" aria-label="Siguiente">›</button></div>
+    <div class="detail-row">
+      <div class="detail">
+        <h3>Detalle del nodo: <span id="d-name">—</span></h3>
+        <div class="meter"><span>CPU</span><b id="d-cpu">—</b><div class="bar"><i id="d-cpu-b"></i></div></div>
+        <div class="meter"><span>GPU</span><b id="d-gpu">—</b><div class="bar cyan"><i id="d-gpu-b"></i></div></div>
+        <div class="meter"><span>VRAM</span><b id="d-vram">—</b><div class="bar green"><i id="d-vram-b"></i></div></div>
+        <div class="meter"><span class="hot">Temp.</span><b class="hot" id="d-temp">—</b></div>
+      </div>
+      <div class="task">
+        <h3>Tarea actual</h3>
+        <div id="task"><p class="muted">Sin tarea en ejecución.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="bottom-row">
+  <section class="card bottom chart">
+    <h2><i>◎</i>Producción en tiempo real</h2>
+    <canvas id="prod-chart" height="70"></canvas>
+    <ul class="legend"><li class="c1">Guion</li><li class="c2">Audio</li><li class="c3">Modelado</li><li class="c4">Animación</li><li class="c5">Render</li></ul>
+  </section>
+  <section class="card bottom res">
+    <h2><i>⌬</i>Vista de recursos del cluster</h2>
+    <div class="res-row">
+      <div class="rs"><span>▦ CPU</span><b id="r-cpu">—</b><div class="bar green"><i id="r-cpu-b"></i></div></div>
+      <div class="rs"><span>▤ GPU</span><b id="r-gpu">—</b><div class="bar green"><i id="r-gpu-b"></i></div></div>
+      <div class="rs"><span>▣ RAM</span><b id="r-ram">—</b><div class="bar green"><i id="r-ram-b"></i></div></div>
+    </div>
+  </section>
+  <section class="card bottom syn">
+    <h2><i>⟁</i>Actividad de datos (Synapse)</h2>
+    <div class="syn-row"><canvas id="syn-chart" height="60"></canvas>
+      <div class="rates"><span class="up">↑ <b id="s-out">—</b></span><span class="down">↓ <b id="s-in">—</b></span></div></div>
+  </section>
+  </div>
+</main>
+
+<dialog id="chat" class="chat"><div class="chat-head"><h2>✦ IA local GÉNESIS</h2><small id="chat-model">Ollama · máster</small>
+  <button type="button" id="chat-close" aria-label="Cerrar">✕</button></div>
+  <div id="chat-log" aria-live="polite"><p class="sys">Pregunta lo que necesites. La conversación no sale de tu red.</p></div>
+  <form id="chat-form"><textarea id="chat-input" rows="2" maxlength="4000" required placeholder="Escribe un mensaje… (Enter para enviar)"></textarea><button id="chat-send">Enviar</button></form>
+</dialog>
+<dialog id="login"><form method="dialog" id="login-form">
+  <img src="/static/studio/logo.webp" alt=""><h2>GÉNESIS MASTER STUDIO</h2>
+  <label>Token de MASTER <input id="token" type="password" required autocomplete="current-password"></label>
+  <p id="login-error" role="alert"></p><button>Conectar</button>
+</form></dialog>
+</body>
+</html>
