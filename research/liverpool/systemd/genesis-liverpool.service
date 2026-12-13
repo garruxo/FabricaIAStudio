@@ -1,0 +1,21 @@
+[Unit]
+Description=Genesis Liverpool telemetry link
+Wants=network-online.target genesis-guardian.service
+After=network-online.target genesis-guardian.service
+
+[Service]
+Type=simple
+User=abc
+WorkingDirectory=/home/abc/genesis-liverpool/src
+Environment=HOME=/home/abc
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+Restart=on-failure
+RestartSec=10
+EnvironmentFile=/etc/genesis-liverpool/link.env
+ExecStart=/usr/bin/python3 /home/abc/genesis-liverpool/src/link_daemon.py --host ${GENESIS_HOST} --port ${GENESIS_PORT} --ca /home/abc/genesis-liverpool/config/genesis-ca.crt --pin ${GENESIS_PIN}
+
+[Install]
+WantedBy=multi-user.target

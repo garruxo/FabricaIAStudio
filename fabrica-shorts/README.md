@@ -4,29 +4,27 @@ Este módulo contiene la API de la centralita, la PWA de control móvil y el pri
 
 ## Arquitectura
 
-- **PC Linux:** servidor central y procesamiento de IA.
-- **Android:** PWA que se conecta al PC por Wi-Fi/LAN.
+- **PC Linux:** centralita ligera, API, Redis privado y panel de control; no necesita Ollama ni render local.
+- **Android:** aplicación nativa MASTER STUDIO AI que se conecta al PC por Wi-Fi/LAN; la PWA web también está disponible.
 - **API:** FastAPI en el puerto 8080.
 - **Cola:** Redis + Celery.
-- **IA de guion:** Ollama.
+- **IA de guion:** Ollama opcional en los nodos que ejecuten tareas de IA.
 - **Voz:** Edge-TTS.
 - **Subtítulos:** Faster-Whisper.
 - **Montaje:** FFmpeg.
 - **Vídeo de fondo:** Pexels.
 
-El teléfono solo envía órdenes, consulta estados y descarga los resultados. El trabajo pesado se realiza en el PC.
+El teléfono con credencial de rol MASTER puede emitir órdenes, consultar la actividad, gestionar nodos y modelos de IA, pausar o reanudar la cola y administrar autorizaciones. Los nodos colaboradores ejecutan las tareas asignadas; el trabajo pesado se realiza en los equipos de la red.
 
 ## Instalar en el PC
 
 ~~~bash
 cp .env.example .env
-openssl rand -hex 32
 ~~~
 
-Copia el token generado en MASTER_API_TOKEN dentro de .env. Añade tu clave Pexels a PEXELS_API_KEY y revisa OLLAMA_URL y OLLAMA_MODEL.
+La primera vez, MASTER STUDIO AI genera automáticamente el token maestro y lo guarda en `salida/.master_admin_token`. En el programa de escritorio, abre **Centro de control** y pulsa **Copiar token maestro de administración** para entrar en el panel. No hace falta editar el token a mano. Añade tu clave Pexels a PEXELS_API_KEY si usarás ese catálogo. Ollama es opcional y debe instalarse en los nodos de IA, no en la central.
 
 ~~~bash
-ollama pull qwen2.5:7b
 mkdir -p salida
 docker compose up -d --build
 docker compose ps
@@ -39,20 +37,40 @@ El servicio se publica en la interfaz definida por API_BIND. Para control desde 
 1. En el PC, ejecuta hostname -I y anota la IP local.
 2. Conecta el móvil a la misma Wi-Fi.
 3. Abre http://IP_LOCAL_DEL_PC:8080 en Chrome.
-4. Introduce el valor de MASTER_API_TOKEN.
-5. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
+4. Entra inicialmente en el panel con el token maestro que copias desde **Centro de control** en el programa de escritorio.
+5. En **Dispositivos y autorizaciones**, introduce un nombre, la IP local del móvil y selecciona su rol.
+6. Para el móvil principal, elige **MASTER · Control total**. Para un equipo colaborador, elige **Colaborador / Worker**.
+7. Copia el token generado (solo se muestra una vez) y pégalo en Ajustes de la app Android junto a la IP del servidor. La app móvil de control requiere un token MASTER; un token Worker no puede administrar la producción ni las credenciales.
+8. Puedes instalar el APK del artefacto de GitHub Actions. Como alternativa, abre el panel en Chrome; para una instalación PWA completa en LAN se recomienda HTTPS.
 
-La PWA se sirve desde el propio servidor. Además, el repositorio incluye una aplicación Android nativa ligera que abre esa misma centralita en un WebView y permite configurar la IP del PC al iniciar. El APK de depuración se genera como artefacto de GitHub Actions. El móvil no necesita Ollama ni modelos locales.
+La PWA se sirve desde el propio servidor. El APK Android incluye una interfaz nativa (sin WebView) con inicio, órdenes, producción, nodos, gestión de IA y ajustes. Cada dispositivo tiene un token individual y un rol MASTER o Worker. Los tokens se almacenan como hash en SQLite y solo se muestran al crearlos; cada petición valida también la IP LAN registrada. Reserva una IP fija en el router. Si el Xiaomi ya tenía un token Worker, revócalo y crea uno nuevo con rol MASTER para habilitar el control completo.
 
 ## Funciones de la centralita
 
-- Estado del servidor y conexión a Redis/trabajadores.
+- Estado del servidor, mapa de red y conexión de nodos.
 - Panel de departamentos y módulos previstos.
 - Envío de trabajos a Fábrica Shorts IA.
-- Seguimiento de tareas y descarga de MP4.
+- Seguimiento de tareas, nodos que aportan a cada Short y descarga de MP4.
+- Herramientas de guion, audio, recursos, montaje, marketing e I+D con asignación a nodos.
+- Acceso directo de escritorio para Kali: `bash scripts/install-kali.sh`.
+- Mapa de nodos: `http://IP_DEL_SERVIDOR:8080/network`.
 - Autenticación Bearer mediante token local.
+- Gestión de dispositivos: crear credenciales individuales por IP/nombre con rol MASTER o Worker y revocarlas desde **Dispositivos y autorizaciones**. Solo el token maestro o un dispositivo con rol MASTER puede administrar credenciales.
 
 Los módulos Cine, Guiones, Imagen y Audio se muestran como preparados, pero no se deben considerar departamentos funcionales hasta integrar sus motores.
+
+
+## Control MASTER de producción
+
+El dispositivo con rol **MASTER** tiene autoridad para administrar la producción: consultar nodos y tareas, asignar departamentos, crear órdenes, pausar o reanudar la cola, cancelar tareas que aún están en cola y reintentar tareas fallidas. Una tarea que ya está ejecutándose no se interrumpe a la fuerza. Los dispositivos Worker conservan permisos de comunicación y ejecución de tareas, pero no pueden administrar la centralita ni crear o revocar credenciales.
+
+## Gestión de IA local y cloud
+
+- Desde el panel web o la pestaña **IA** de la app Android MASTER se puede instalar/iniciar Ollama en nodos compatibles, descargar varios modelos locales en una sola orden y seleccionar el modelo activo de cada nodo.
+- La fábrica comprueba RAM, CPU y espacio disponible antes de enviar una descarga. Los modelos se instalan en el nodo elegido, no en el servidor central por defecto.
+- Para IA cloud se puede seleccionar OpenAI (GPT), Anthropic (Claude), Google (Gemini) o un endpoint propio compatible con OpenAI. Cada proveedor utiliza su formato y autenticación nativos; se configura el identificador exacto del modelo y la clave API. La clave se guarda en salida/.cloud_ai.json con permisos restrictivos y nunca se envía al agente Worker.
+- Las órdenes de guion y texto pueden elegir IA local o cloud. El nodo ejecutor solicita la respuesta cloud a través de la centralita; la clave permanece en MASTER. La conexión se prueba desde **Probar conexión** antes de autorizar tareas.
+- El uso de una API cloud es independiente de una suscripción de ChatGPT, Claude o Gemini: necesitas habilitar el acceso API y sus condiciones de facturación pueden ser distintas. El contenido de la tarea se envía al proveedor seleccionado. Revisa privacidad, límites y precios antes de activar la integración. Para IA local, el nodo solo se considera apto cuando Ollama está respondiendo, no solo instalado.
 
 ## Crear un Short
 
@@ -77,3 +95,59 @@ No uses el token de ejemplo. No publiques Redis ni la API en Internet. Si necesi
 python -m pip install -r requirements.txt pytest
 pytest -q
 ~~~
+
+## Nodos distribuidos Senior y Junior
+
+La centralita expone una API autenticada para registrar nodos, asignar trabajos automáticamente y transferir archivos. Redis permanece interno y no se publica el puerto 6379. Consulta [NODE_SETUP.md](./NODE_SETUP.md) para instalar agentes en otros PCs y [CLUSTER_API.md](./CLUSTER_API.md) para la API.
+
+- Junior: texto, revisión y metadatos.
+- Senior: lo anterior más generación de audio y render de vídeo local con FFmpeg.
+- Los archivos se transfieren por HTTP autenticado y se almacenan en `salida/cluster_files`.
+- Pexels prioriza archivos de hasta 1080p y aplica un límite de descarga configurable.
+
+El formulario principal de la app utiliza `/crear-short-distribuido`: MASTER crea una tarea de guion en un nodo con IA local, envía la locución a un nodo con motor de audio y encarga el render final a un nodo con FFmpeg. La centralita coordina, transfiere archivos y reúne el MP4 final. El estado de cada etapa se consulta desde el panel y el MP4 se guarda en `salida/<workflow_id>/SHORT_FINAL.mp4`. La ruta `/crear-short` y la cadena Celery original se conservan como modo heredado. Para el flujo distribuido hacen falta al menos un nodo con el departamento Guion asignado y un nodo Senior con Audio asignado; Pexels debe estar configurado en `.env`.
+
+
+## Inteligencia dual y roles adaptativos
+
+La arquitectura incorpora dos capas:
+
+- **Factory Intelligence:** motor ligero en la centralita que inventaría nodos, analiza perfiles comunicados por los agentes y recomienda el mejor equipo para guion, audio, vídeo o render. El scheduler compara los nodos vivos compatibles por hardware y carga, en lugar de asignar por orden de llegada.
+- **Node Intelligence:** el agente de cada dispositivo detecta CPU, RAM disponible, espacio libre, GPU NVIDIA cuando existe y herramientas instaladas (Ollama, FFmpeg, Edge-TTS). Envía el perfil a la central y ejecuta localmente las tareas que tiene disponibles.
+
+Los roles `junior` y `senior` se mantienen por compatibilidad. Se añade `auto`: el dispositivo anuncia sus capacidades y la fábrica selecciona tareas según los recursos y herramientas. Los departamentos siguen siendo una política de autorización/asignación que se puede configurar desde la consola.
+
+## Aplicación universal de nodo
+
+- Consola central: `http://IP_DEL_SERVIDOR:8080/`
+- Portal de gestión del nodo: `http://IP_DEL_SERVIDOR:8080/node`
+- El portal funciona como interfaz web instalable en equipos y móviles compatibles.
+- Para ejecutar tareas reales en segundo plano, cada equipo de cómputo debe instalar y mantener activo `node_agent.py`, junto con Ollama/FFmpeg/Edge-TTS según su función. Un navegador o WebView no puede ejecutar esos motores ni medir toda la telemetría del hardware.
+- El portal web solo puede estimar recursos limitados del navegador; las métricas fiables llegan desde el agente.
+
+Consulta [INSTALL_KALI.md](./INSTALL_KALI.md) para instalar el servidor en el Packard Bell y crear el icono de acceso directo. El mapa de red se abre en `/network`; el panel muestra conexiones, departamentos y las tareas asignadas a cada nodo.
+
+Consulta [INTELLIGENCE.md](./INTELLIGENCE.md) para endpoints, criterios y limitaciones.
+
+
+### Motores locales de la aplicación Nodo
+
+La app Nodo ofrece instalación y estado de:
+- Ollama (runtime local) y selección de un modelo Qwen3 ajustado a RAM/CPU/VRAM/espacio.
+- Edge TTS para voces.
+- FFmpeg para montaje y render de vídeo.
+Las órdenes `node_setup` se enrutan exclusivamente al dispositivo cuyo `NODE_ID` coincide con el destino. Android/Termux admite FFmpeg mediante `pkg`; Ollama no se instala automáticamente allí porque no tiene un instalador oficial equivalente.
+
+
+## Aplicación de escritorio independiente (Kali Linux)
+
+La aplicación principal ya puede abrirse sin Docker ni servidor. Instala la interfaz de escritorio con:
+
+~~~bash
+sudo apt update
+sudo apt install -y python3 python3-tk
+cd ~/FabricaIAStudio/fabrica-shorts
+bash scripts/install-desktop-kali.sh
+~~~
+
+Consulta [DESKTOP_KALI.md](./DESKTOP_KALI.md). El escritorio permite crear proyectos y guardar tareas localmente; el servidor distribuido, Redis y la conexión Android se activan bajo demanda desde **Centro de control**. Las tareas guardadas localmente todavía no se envían automáticamente a los nodos: para producción distribuida se usa el backend existente.

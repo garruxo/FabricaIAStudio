@@ -62,3 +62,9 @@ La PWA permite conectarse al servidor, consultar el estado de la centralita, ver
 ## Artefactos
 
 GitHub Actions valida el backend, construye la imagen Docker, empaqueta el proyecto ZIP y genera el APK Android como artefactos descargables.
+
+## Arquitectura distribuida (rama de desarrollo)
+
+Se está desarrollando el registro de nodos Senior/Junior, asignación automática por capacidades, transferencia de archivos mediante API autenticada y límites de resolución/tamaño para Pexels. Redis sigue privado dentro de Docker. Consulta [guía de nodos](./fabrica-shorts/NODE_SETUP.md) y [contrato de API](./fabrica-shorts/CLUSTER_API.md).
+
+Nota: el flujo actual de creación de Shorts sigue utilizando Celery en el servidor central; la cola distribuida permite delegar tareas especializadas, pero la migración de la cadena integral de producción aún es una fase posterior.

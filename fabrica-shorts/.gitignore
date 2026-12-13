@@ -9,3 +9,7 @@ redis_data/
 *.mp3
 *.mp4
 *.srt
+
+# Local SENTINEL reverse-proxy secret
+/sentinel-secrets/
+/certificates/

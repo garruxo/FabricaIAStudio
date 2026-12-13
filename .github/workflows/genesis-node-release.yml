@@ -1,0 +1,90 @@
+name: Genesis Android release candidates
+on:
+  push:
+    branches: [feature/autolink, feature/genesis-2.0]
+    paths: ['android-master/**', 'android-node/**', 'android-shared/**', 'fabrica-shorts/**', '.github/workflows/genesis-node-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Test creative departments
+        working-directory: fabrica-shorts
+        run: |
+          python -m pip install -r requirements.txt pytest
+          python -m compileall -q cluster.py node_agent.py
+          python -m pytest -q tests/test_creative_departments.py
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Audiovisual instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            cd android-node && gradle --no-daemon :app:connectedDebugAndroidTest
+            adb logcat -d -s GENESIS_TEST:I > genesis-audio-test.log
+      - name: Upload audiovisual test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-node-media-test-reports
+          path: |
+            android-node/app/build/reports/androidTests/
+            android-node/app/build/outputs/androidTest-results/
+            genesis-audio-test.log
+            android-node/genesis-audio-test.log
+          if-no-files-found: warn
+      - name: Build unsigned release
+        working-directory: android-node
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Prepare unsigned candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android-node/app/build/outputs/apk/release/app-release-unsigned.apk dist/genesis-node-unsigned.apk
+          cd dist
+          sha256sum genesis-node-unsigned.apk > unsigned-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-node-unsigned-release
+          path: |
+            dist/genesis-node-unsigned.apk
+            dist/unsigned-sha256.txt
+          if-no-files-found: error
+      - name: Build unsigned MASTER candidate
+        working-directory: android-master
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Verify and package unsigned MASTER
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/master
+          cp android-master/app/build/outputs/apk/release/app-release-unsigned.apk dist/master/genesis-master-unsigned.apk
+          cd dist/master
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 genesis-master-unsigned.apk
+          sha256sum genesis-master-unsigned.apk > unsigned-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-master-unsigned-release
+          path: dist/master/
+          if-no-files-found: error

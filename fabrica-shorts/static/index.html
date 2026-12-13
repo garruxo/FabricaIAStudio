@@ -11,78 +11,112 @@
   <title>MASTER STUDIO AI</title>
 </head>
 <body>
-  <!-- ═══ LOGIN ═══ -->
-  <section id="login" class="login-screen">
-    <div class="login-box">
-      <div class="login-brand">
-        <span class="brand-mark genesis-core-mini">G</span>
-        <div><b>GÉNESIS</b><small>MASTER STUDIO AI</small></div>
-      </div>
-      <form id="token-form" class="token-form">
-        <input id="token" type="password" autocomplete="current-password" placeholder="Token de acceso" required>
-        <button class="button" type="submit">Conectar</button>
-      </form>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">M</span><span>MASTER <b>STUDIO AI</b><small>CENTRALITA DE PRODUCCIÓN</small></span></a>
+    <div class="top-actions"><a class="button secondary" href="/neural-core">Neural Core</a><a class="button secondary" href="/node">Aplicación de nodo</a><span id="connection" class="pill muted">SIN CONECTAR</span><button id="install" class="button secondary hidden">Instalar app</button></div>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <div><p class="eyebrow">NODO PRINCIPAL · CONTROL LOCAL</p><h1>Centro de mando</h1><p class="sub">Coordina tus departamentos de IA desde el móvil o desde el PC. La IA central coordina; cada dispositivo conectado ejecuta su parte según sus capacidades.</p></div>
+      <div class="hero-chip"><span class="pulse"></span> CONTROL CENTRALIZADO</div>
+    </section>
+    <section id="login" class="panel login-panel">
+      <div><h2>Conectar con el servidor</h2><p>Introduce el token configurado en el archivo <code>.env</code> del PC.</p></div>
+      <form id="token-form" class="token-form"><input id="token" type="password" autocomplete="current-password" placeholder="Token de acceso" required><button class="button" type="submit">Conectar</button></form>
       <p id="login-error" class="error" role="status"></p>
+    </section>
+    <div id="dashboard" class="hidden">
+<section class="panel"><h2>GENESIS · Deployment Center</h2>
+<form id="join-form"><label for="join-name">Nombre del colaborador</label><input id="join-name" required maxlength="80">
+<label for="join-minutes">Caducidad en minutos</label><input id="join-minutes" type="number" min="5" max="1440" value="60" required>
+<button class="button" type="submit">Crear invitación</button></form>
+<p id="join-feedback" role="status"></p><input id="join-link" readonly aria-label="Enlace de incorporación">
+<button id="join-revoke" class="button secondary" type="button" disabled>Revocar última invitación</button>
+</section>
+      <section class="stats">
+        <article class="stat panel"><span>Centralita</span><strong id="master-status">—</strong><small>API principal</small></article>
+        <article class="stat panel"><span>Cola de trabajo</span><strong id="redis-status">—</strong><small>Redis / Celery</small></article>
+        <article class="stat panel"><span>Nodos activos</span><strong id="node-count">0</strong><small>Trabajadores conectados</small></article>
+      </section>
+      <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
+      <section id="modules" class="module-grid"></section>
+      <section class="section-head"><div><p class="eyebrow">ESTUDIO DE PRODUCCIÓN</p><h2>Herramientas de la fábrica</h2><p class="muted-copy">Accesos rápidos a los departamentos. Cada botón prepara una orden para el departamento elegido; los nodos compatibles ejecutan el trabajo y la central reúne los resultados.</p></div></section>
+      <section id="production-tools" class="module-grid">
+        <button type="button" class="module tool-shortcut" data-dept="script"><span class="module-icon">✎</span><h3>Guion y storyboard</h3><p>Ideas, estructura, escenas y locución.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">♫</span><h3>Audio y voces</h3><p>Voz, música y preparación de audio.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▧</span><h3>Recursos de vídeo</h3><p>Búsqueda y preparación de clips.</p></button>
+        <button class="module tool-shortcut" data-dept="audio"><span class="module-icon">▶</span><h3>Montaje y render</h3><p>FFmpeg, subtítulos y exportación.</p></button>
+        <button class="module tool-shortcut" data-dept="marketing"><span class="module-icon">◎</span><h3>Marketing y publicación</h3><p>Títulos, descripciones y campañas.</p></button>
+        <button class="module tool-shortcut" data-dept="rnd"><span class="module-icon">✦</span><h3>Laboratorio I + D</h3><p>Pruebas, mejoras y automatización.</p></button>
+      </section>
+      <section class="section-head"><div><p class="eyebrow">FACTORY INTELLIGENCE</p><h2>Inteligencia de distribución</h2><p class="muted-copy">La fábrica compara capacidades, carga y herramientas para recomendar el mejor nodo en cada tarea.</p></div></section><section id="factory-intelligence" class="module-grid"><article class="module"><h3>IA de fábrica</h3><p>Esperando conexión para analizar el ecosistema.</p></article></section>
+      <section class="section-head"><div><p class="eyebrow">AI CONTROL CENTER</p><h2>Modelos de inteligencia artificial</h2><p class="muted-copy">Instala uno o varios modelos locales en los nodos compatibles y elige cuál utilizará cada equipo. Las descargas se ejecutan en el nodo seleccionado, no en el servidor central.</p></div><button id="refresh-ai" class="button secondary" type="button">Actualizar IA</button></section>
+       <section class="panel ai-management">
+         <label for="ai-node">Equipo donde gestionar modelos locales</label><select id="ai-node"><option value="">Cargando nodos…</option></select>
+         <div id="ai-node-status" class="form-note">Selecciona un nodo conectado que tenga Ollama instalado.</div>
+         <div id="ai-model-options" class="ai-model-options"><p class="empty">Esperando información de los nodos.</p></div>
+         <button id="setup-ollama" class="button secondary" type="button">Instalar / iniciar Ollama en este nodo</button>
+         <button id="download-ai-models" class="button" type="button">Descargar modelos seleccionados</button>
+         <label for="ai-active-model">Modelo activo en el nodo</label><select id="ai-active-model"><option value="">No hay modelos instalados</option></select>
+         <button id="activate-ai-model" class="button secondary" type="button">Establecer modelo activo</button>
+         <div id="ai-model-feedback" class="form-note" role="status"></div>
+       </section>
+       <section class="section-head"><div><p class="eyebrow">CLOUD AI GATEWAY</p><h2>Inteligencia artificial en la nube</h2><p class="muted-copy">Conecta directamente OpenAI, Anthropic Claude o Google Gemini; también admite servicios compatibles con OpenAI. La clave se guarda únicamente en MASTER y nunca se envía a los nodos.</p></div></section>
+       
+       <section class="section-head"><div><p class="eyebrow">EQUIPO DISTRIBUIDO</p><h2>Asignación de departamentos</h2><p class="muted-copy">Asigna uno o varios departamentos a cada dispositivo. Un departamento puede estar cubierto por varios nodos.</p></div><button id="load-team" class="button secondary" type="button">Actualizar equipo</button></section>
+      <section id="team" class="panel team-list"><p class="empty">Cargando dispositivos…</p></section>
+      <section id="device-management" class="section-head"><div><p class="eyebrow">SEGURIDAD LAN</p><h2>Dispositivos y autorizaciones</h2><p class="muted-copy">Crea una credencial individual para cada móvil o equipo. El token completo solo se muestra al generarlo; puedes revocarlo cuando quieras.</p></div><button id="load-devices" class="button secondary" type="button">Actualizar</button></section>
+      <section class="panel device-panel">
+        <h3>Vincular GENESIS MASTER</h3>
+        <p>Actualiza la lista después de pulsar Conectar en el móvil. Comprueba el dispositivo e introduce el código que muestra.</p>
+        <div id="master-link-requests" class="device-list" aria-live="polite"></div>
+        <dialog id="master-link-dialog">
+          <form id="master-link-form">
+            <h3>Autorizar dispositivo MASTER</h3>
+            <p id="master-link-device"></p>
+            <label>Código del móvil <input id="master-link-code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="off"></label>
+            <label><input id="master-link-grant" type="checkbox" required> Autorizo a este dispositivo a controlar la fábrica con el rol MASTER.</label>
+            <p id="master-link-feedback" role="status"></p>
+            <button type="button" class="button secondary" id="master-link-cancel">Cancelar</button>
+            <button type="submit" class="button">Conceder rol MASTER</button>
+          </form>
+        </dialog>
+        <h3>Credenciales manuales para dispositivos anteriores</h3>
+        <form id="device-form" class="device-form">
+          <label for="device-name">Nombre del dispositivo</label><input id="device-name" maxlength="80" placeholder="Ej. Xiaomi MASTER" required>
+          <label for="device-ip">IP local del dispositivo</label><input id="device-ip" maxlength="64" placeholder="Ej. 192.168.1.35" required>
+          <label for="device-role">Rol del dispositivo</label><select id="device-role"><option value="worker">Colaborador / Worker</option><option value="master">MASTER · Control total</option></select>
+          <button class="button" type="submit">＋ Crear token para este dispositivo</button>
+        </form>
+        <p class="form-note">En el móvil puedes consultar la IP en los detalles de la red Wi-Fi. El token es la credencial real; la IP queda registrada como referencia y puede cambiar si el router reasigna direcciones.</p>
+        <div id="new-device-token" class="hidden"></div>
+        <div id="device-list" class="device-list"><p class="empty">No se han cargado los dispositivos.</p></div>
+      </section>
+      <section class="section-head"><div><p class="eyebrow">ORDEN DE TRABAJO</p><h2>Crear tarea especializada</h2></div></section>
+      <section class="panel task-panel"><form id="task-form" class="task-form">
+        <label for="department">Departamento</label><select id="department"><option value="script">Guion</option><option value="audio">Audio</option><option value="marketing">Marketing</option><option value="development">Desarrollo</option><option value="rnd">I + D</option><option value="organization">Organización</option></select>
+        <label for="task-title">Nombre de la tarea</label><input id="task-title" maxlength="160" placeholder="Ej.: Crear una campaña para el próximo vídeo" required>
+        <label for="instructions">Instrucciones</label><textarea id="instructions" minlength="3" maxlength="12000" placeholder="Describe qué debe hacer el departamento…" required></textarea>
+        <label for="context">Contexto o material adicional (opcional)</label><textarea id="context" maxlength="12000" placeholder="Público, referencias, requisitos, enlaces…"></textarea>
+        <label for="task-ai-provider">Motor de IA para esta tarea</label><select id="task-ai-provider"><option value="local">IA local (Ollama en el nodo)</option></select>
+         <label for="priority">Prioridad</label><select id="priority"><option value="1">Urgente</option><option value="3">Alta</option><option value="5" selected>Normal</option><option value="8">Baja</option></select>
+        <p class="form-note">La tarea entra en la cola y se asigna automáticamente a un nodo disponible con ese departamento. Guion, marketing, desarrollo, I + D y organización usan Ollama en el nodo trabajador; audio necesita un Senior.</p>
+        <button class="button" type="submit">Crear y enviar tarea</button></form></section>
+      <section class="section-head"><div><p class="eyebrow">COLA DISTRIBUIDA</p><h2>Tareas de los departamentos</h2></div><button id="load-tasks" class="button secondary" type="button">Actualizar tareas</button></section>
+      <section class="panel queue-control"><div><strong>Control de la fábrica</strong><p id="queue-state" class="form-note">Consultando estado de la cola…</p></div><div class="cloud-actions"><button id="pause-queue" class="button secondary" type="button">Pausar nuevas tareas</button><button id="resume-queue" class="button" type="button">Reanudar producción</button></div></section>
+      <section id="department-tasks" class="jobs panel"><p class="empty">Todavía no hay tareas.</p></section>
+
+      <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
+      <section class="panel create-panel">
+        <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>La central reparte guion, voz, recursos y render entre los nodos compatibles. El Packard Bell coordina y reúne el MP4 final.</p></div>
+        <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades sorprendentes del océano" required></textarea><label for="short-ai-provider">IA para el guion</label><select id="short-ai-provider"><option value="local">IA local en un nodo</option></select><button class="button" type="submit">Enviar a producción</button></form>
+      </section>
+      <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
+      <section id="jobs" class="jobs panel"><p class="empty">Todavía no hay trabajos en esta sesión.</p></section>
+      <footer><span>MASTER STUDIO AI · LAN FIRST</span><button id="logout" class="link-button">Desconectar</button></footer>
     </div>
-  </section>
-
-  <!-- ═══ MAIN APP (hidden until login) ═══ -->
-  <div id="app" class="hidden">
-    <!-- Top bar -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="brand-mark genesis-core-mini topbar-core">G</span>
-        <span class="topbar-title">GÉNESIS</span>
-      </div>
-      <div class="top-actions">
-        <span id="connection" class="pill muted">SIN CONECTAR</span>
-        <button id="btn-settings" class="icon-btn" title="Ajustes">⚙</button>
-        <button id="btn-canvas" class="icon-btn hidden" title="Volver al mapa">◉</button>
-        <button id="install" class="button secondary hidden">Instalar</button>
-      </div>
-    </header>
-
-    <!-- ═══ CANVAS VIEW (main screen) ═══ -->
-    <section id="view-canvas" class="view active">
-      <canvas id="node-canvas"></canvas>
-      <!-- Telemetry popup (shown on double-tap) -->
-      <div id="telemetry" class="telemetry-popup hidden">
-        <div class="telemetry-header">
-          <span id="tele-icon" class="tele-icon"></span>
-          <h3 id="tele-name"></h3>
-          <button id="tele-close" class="tele-close">✕</button>
-        </div>
-        <div id="tele-body" class="tele-body"></div>
-      </div>
-    </section>
-
-    <!-- ═══ SETTINGS VIEW ═══ -->
-    <section id="view-settings" class="view hidden">
-      <div class="settings-shell">
-        <section class="section-head"><div><p class="eyebrow">SISTEMA</p><h2>Estado del servidor</h2></div></section>
-        <section class="stats">
-          <article class="stat panel"><span>Centralita</span><strong id="master-status">—</strong><small>API principal</small></article>
-          <article class="stat panel"><span>Cola de trabajo</span><strong id="redis-status">—</strong><small>Redis / Celery</small></article>
-          <article class="stat panel"><span>Nodos activos</span><strong id="node-count">0</strong><small>Trabajadores conectados</small></article>
-        </section>
-
-        <section class="section-head"><div><p class="eyebrow">ECOSISTEMA</p><h2>Departamentos</h2></div><button id="refresh" class="button secondary">Actualizar</button></section>
-        <section id="modules" class="module-grid"></section>
-
-        <section class="section-head"><div><p class="eyebrow">PRODUCCIÓN</p><h2>Nueva tarea</h2></div></section>
-        <section class="panel create-panel">
-          <div><span class="module-icon">▶</span><h3>Fábrica Shorts IA</h3><p>Envía un tema al servidor para producir un Short.</p></div>
-          <form id="short-form"><label for="topic">Tema del vídeo</label><textarea id="topic" minlength="3" maxlength="500" placeholder="Ej.: 5 curiosidades del océano" required></textarea><button class="button" type="submit">Enviar a producción</button></form>
-        </section>
-
-        <section class="section-head"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Trabajos recientes</h2></div></section>
-        <section id="jobs" class="jobs panel"><p class="empty">Sin trabajos en esta sesión.</p></section>
-
-        <footer><span>GÉNESIS · LAN FIRST</span><button id="logout" class="link-button">Desconectar</button></footer>
-      </div>
-    </section>
-  </div>
-
+    <p class="footnote">Acceso previsto para una red local de confianza. No publiques el puerto del servidor en Internet sin HTTPS, cortafuegos y una capa de acceso segura.</p>
+  </main>
   <script src="/static/app.js" defer></script>
 </body>
 </html>
