@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 final class LocalModels {
     static final String SMALL = "qwen2.5:0.5b";
     static final String MEDIUM = "qwen2.5:1.5b";
+    static final String LARGE = "qwen2.5:3b";
     private final Context context;
 
     LocalModels(Context context) { this.context = context; }
@@ -28,6 +29,7 @@ final class LocalModels {
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(memory);
         long disk = new StatFs(context.getFilesDir().getAbsolutePath()).getAvailableBytes() / 1048576;
+        if (memory.totalMem / 1048576 >= 11000 && memory.availMem / 1048576 >= 4500 && disk >= 4000) return LARGE;
         if (memory.availMem / 1048576 >= 3000 && disk >= 2400) return MEDIUM;
         if (memory.availMem / 1048576 >= 1400 && disk >= 1000) return SMALL;
         return "";
@@ -38,13 +40,16 @@ final class LocalModels {
         if (recommended.isEmpty()) return "";
         try {
             JSONArray installed = request("GET", "/api/tags", null, 1500, null).getJSONArray("models");
-            boolean small = false;
-            for (int i = 0; i < installed.length(); i++) {
-                String name = installed.getJSONObject(i).optString("name");
-                if (MEDIUM.equals(name) && MEDIUM.equals(recommended)) return MEDIUM;
-                small |= SMALL.equals(name);
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (int i = 0; i < installed.length(); i++) names.add(installed.getJSONObject(i).optString("name"));
+            // El mayor modelo instalado que la RAM actual permite.
+            String[] order = {LARGE, MEDIUM, SMALL};
+            boolean fits = false;
+            for (String model : order) {
+                fits |= model.equals(recommended);
+                if (fits && names.contains(model)) return model;
             }
-            return small ? SMALL : "";
+            return "";
         } catch (Exception unavailable) {
             return "";
         }
@@ -70,7 +75,7 @@ final class LocalModels {
     }
 
     private void checkModel(String model) {
-        if (!SMALL.equals(model) && !MEDIUM.equals(model)) throw new IllegalArgumentException("Modelo no admitido.");
+        if (!SMALL.equals(model) && !MEDIUM.equals(model) && !LARGE.equals(model)) throw new IllegalArgumentException("Modelo no admitido.");
     }
 
     private JSONObject request(String method, String path, JSONObject body, int timeout, Consumer<String> progress)

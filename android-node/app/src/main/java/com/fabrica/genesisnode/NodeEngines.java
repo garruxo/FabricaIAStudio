@@ -49,20 +49,27 @@ final class NodeEngines {
     JSONArray capabilities(boolean enabled) {
         JSONArray array = new JSONArray();
         if (!enabled || thermalLimit() || reserved.get()) return array;
-        array.put("node_image");
+        Set<String> allowed = WorkerRole.current(context).engines;
+        for (String engine : detected()) if (allowed.contains(engine)) array.put(engine);
+        return array;
+    }
+
+    private java.util.List<String> detected() {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        found.add("node_image");
         try {
             for (android.media.MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
                 if (codec.isEncoder() && java.util.Arrays.asList(codec.getSupportedTypes()).contains("video/avc")) {
-                    array.put("node_video");
+                    found.add("node_video");
                     break;
                 }
             }
         } catch (RuntimeException ignored) {
             // The codec registry may be unavailable.
         }
-        if (audioAvailable) array.put("node_audio");
-        if (!models.available().isEmpty()) array.put("node_text");
-        return array;
+        if (audioAvailable) found.add("node_audio");
+        if (WorkerRole.current(context) == WorkerRole.IA && !models.available().isEmpty()) found.add("node_text");
+        return found;
     }
 
     File execute(String kind, String input) throws Exception {
