@@ -78,7 +78,7 @@ render audiovisual completo en una red física quedan pendientes.
 
 ## GÉNESIS MASTER STUDIO (`/studio`)
 
-Panel del cerebro máster (Packard Bell). Abre `http://<máster>:8000/studio` e introduce el token MASTER.
+Panel del cerebro máster (Packard Bell). Abre `http://<máster>:8080/studio` e introduce el token MASTER.
 Muestra el proyecto actual (`shorts_workflows`), el flujo por etapas, los nodos del clúster alrededor del
 cerebro (Poco, Realme, OPPO, Xiaomi, Lenovo T10, PS4 y HP 620; los no registrados salen como «Sin conectar»),
 el vídeo final con su tira de fotogramas, el detalle del nodo, recursos medidos y tráfico Synapse.
