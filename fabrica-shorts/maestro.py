@@ -957,6 +957,37 @@ def studio_overview():
     return data
 
 
+class StudioChatMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class StudioChatRequest(BaseModel):
+    messages: list[StudioChatMessage] = Field(min_length=1, max_length=20)
+
+
+@app.post("/api/studio/chat", dependencies=[Depends(require_master_token)])
+def studio_chat(body: StudioChatRequest):
+    """Conversación con la IA local del máster (Ollama). Nada sale de la red local."""
+    model = os.getenv("STUDIO_CHAT_MODEL") or os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    system = ("Eres GÉNESIS, la IA local del estudio de producción de vídeo. Responde en español, "
+              "de forma breve y práctica. No inventes datos, cifras ni fuentes; si no sabes algo, dilo.")
+    try:
+        response = requests.post(
+            os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
+            json={"model": model, "stream": False,
+                  "messages": [{"role": "system", "content": system}] + [m.model_dump() for m in body.messages],
+                  "options": {"num_predict": 700}},
+            timeout=(5, 180), allow_redirects=False)
+        response.raise_for_status()
+        reply = response.json()["message"]["content"].strip()
+        if not reply:
+            raise ValueError("empty")
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(503, "La IA local (Ollama) no responde. Comprueba que está en marcha y el modelo descargado.")
+    return {"reply": reply, "model": model}
+
+
 @app.get("/trabajos-distribuidos/{workflow_id}",
          dependencies=[Depends(require_master_token)])
 def estado_short_distribuido(workflow_id: str):

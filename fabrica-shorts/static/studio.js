@@ -275,6 +275,31 @@ $("#login-form").addEventListener("submit", () => {
   token = $("#token").value.trim(); localStorage.setItem(TOKEN_KEY, token); tick();
 });
 
+// Conversación con la IA local del máster.
+const chat = [];
+function chatLine(cls, text) {
+  const p = document.createElement("p"); p.className = cls; p.textContent = text;
+  $("#chat-log").append(p); $("#chat-log").scrollTop = $("#chat-log").scrollHeight; return p;
+}
+$("#chat-open").onclick = () => { if (!token) return askToken(); $("#chat").showModal(); $("#chat-input").focus(); };
+$("#chat-close").onclick = () => $("#chat").close();
+$("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
+$("#chat-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#chat-input").value.trim(); if (!text) return;
+  $("#chat-input").value = ""; chat.push({role: "user", content: text}); chatLine("user", text);
+  const wait = chatLine("wait", "La IA está pensando…"); $("#chat-send").disabled = true;
+  try {
+    const r = await fetch("/api/studio/chat", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: JSON.stringify({messages: chat.slice(-20)})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || "Error " + r.status);
+    chat.push({role: "assistant", content: d.reply}); wait.remove(); chatLine("assistant", d.reply);
+    $("#chat-model").textContent = "Ollama · " + d.model;
+  } catch (err) { chat.pop(); wait.remove(); chatLine("err", err.message); }
+  finally { $("#chat-send").disabled = false; }
+});
+
 bindVideo();
 drawProject(null);
 if (token) tick(); else askToken();
