@@ -908,6 +908,55 @@ def network_overview():
     }
 
 
+@app.get("/studio", include_in_schema=False)
+def studio_panel():
+    """GÉNESIS MASTER STUDIO: panel del cerebro máster con datos reales del clúster."""
+    return FileResponse(BASE_DIR / "static" / "studio.html")
+
+
+STUDIO_STAGES = (("script", "script_task_id"), ("audio", "audio_task_id"),
+                 ("assets", "assets_task_id"), ("render", "render_task_id"))
+
+
+@app.get("/api/studio/overview", dependencies=[Depends(require_master_token)])
+def studio_overview():
+    """Proyecto actual, etapas, nodos, tareas y tráfico Synapse. Sin valores inventados:
+    lo que no se mide se devuelve como null o lista vacía."""
+    data = network_overview()
+    project = None
+    with cluster.connect() as db:
+        row = db.execute("SELECT * FROM shorts_workflows ORDER BY created_at DESC LIMIT 1").fetchone()
+        if row:
+            stages = []
+            for kind, column in STUDIO_STAGES:
+                task = None
+                if row[column]:
+                    task = db.execute("""SELECT t.id,t.status,t.updated_at,t.assigned_node,n.name AS node_name,
+                                         r.decision AS review FROM tasks t
+                                         LEFT JOIN nodes n ON n.id=t.assigned_node
+                                         LEFT JOIN master_task_reviews r ON r.task_id=t.id
+                                         WHERE t.id=?""", (row[column],)).fetchone()
+                stages.append({"kind": kind, "task_id": row[column],
+                               "status": task["status"] if task else None,
+                               "node_name": task["node_name"] if task else None,
+                               "review": task["review"] if task else None})
+            project = {"id": row["id"], "topic": row["topic"], "status": row["status"],
+                       "stage": row["stage"], "error": row["error"], "created_at": row["created_at"],
+                       "updated_at": row["updated_at"], "stages": stages,
+                       "has_video": row["status"] == "COMPLETED" and bool(row["result"])}
+    try:
+        view = synapse.snapshot()
+        active = view["active"]
+    except Exception:
+        active = []
+    data["project"] = project
+    data["synapse"] = {"active": len(active),
+                       "rate_in": sum(t["rate"] for t in active if t["destination"] == synapse.CENTRAL),
+                       "rate_out": sum(t["rate"] for t in active if t["origin"] == synapse.CENTRAL)}
+    data["now"] = time.time()
+    return data
+
+
 @app.get("/trabajos-distribuidos/{workflow_id}",
          dependencies=[Depends(require_master_token)])
 def estado_short_distribuido(workflow_id: str):
