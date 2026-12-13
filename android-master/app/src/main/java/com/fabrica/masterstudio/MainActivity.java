@@ -180,7 +180,7 @@ public class MainActivity extends Activity {
         brand.setOnClickListener(v -> {
             if (!masterLink.hasCredential() && !legacyConfigured()) return;
             String[] pages = {"Inicio", "Nodos", "Producción", "Cinema Studio", "Creative Vault",
-                "Production Flow", "Synapse Council", "IA", "IMPACT", "Ajustes"};
+                "Production Flow", "Synapse Council", "IA", "IMPACT", "Nodos móviles", "Ajustes"};
             new AlertDialog.Builder(this).setTitle("GENESIS MASTER")
                 .setItems(pages, (d, index) -> openStudioPage(pages[index])).show();
         });
@@ -275,6 +275,10 @@ public class MainActivity extends Activity {
     }
 
     private void openStudioPage(String page) {
+        if ("Nodos móviles".equals(page)) {
+            startActivity(new android.content.Intent(this, NodeActivity.class));
+            return;
+        }
         currentPage = page;
         renderPage();
         if ("Production Flow".equals(page)) refreshNetwork();

@@ -11,6 +11,7 @@
         <provider android:name="com.fabrica.autolink.EvolutionProvider"
             android:authorities="${applicationId}.evolution" android:exported="false"
             android:grantUriPermissions="true"/>
+        <activity android:name=".NodeActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
