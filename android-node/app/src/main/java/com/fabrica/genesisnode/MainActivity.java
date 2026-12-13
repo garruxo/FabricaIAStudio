@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
     private AutoLink autoLink;
     private com.fabrica.autolink.Evolution evolution;
     private TextView status;
+    private TextView roleLabel;
     private android.net.Uri exportDestination;
 
     @Override protected void onStart() { super.onStart(); autoLink.start(); }
@@ -54,6 +55,12 @@ public class MainActivity extends Activity {
 
         panel.addView(label("GENESIS NODE", 33, TEXT, true));
         panel.addView(label("NEURAL AGENT · " + Build.MODEL, 15, CYAN, true));
+
+        LinearLayout roleCard = card(panel, "Rol del obrero");
+        roleLabel = label("", 15, CYAN, false);
+        roleCard.addView(roleLabel);
+        button(roleCard, "Cambiar rol").setOnClickListener(v -> chooseRole());
+        showRole();
 
         LinearLayout connection = card(panel, "Vinculación y órdenes");
         TextView link = label("Sin vincular", 15, MUTED, false);
@@ -138,6 +145,26 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void showRole() {
+        long ram = WorkerRole.totalRamMb(this);
+        WorkerRole role = WorkerRole.current(this);
+        boolean auto = WorkerRole.AUTO.equals(WorkerRole.choice(this));
+        roleLabel.setText(String.format(java.util.Locale.ROOT, "%s%s\n%s\nRAM total %.1f GB · recomendado: %s",
+            role.label, auto ? " (automático)" : " (manual)", role.detail, ram / 1024.0, WorkerRole.forRamMb(ram).label));
+    }
+
+    private void chooseRole() {
+        WorkerRole[] roles = WorkerRole.values();
+        String[] names = new String[roles.length + 1];
+        names[0] = "Automático según RAM";
+        for (int i = 0; i < roles.length; i++) names[i + 1] = roles[i].label + " · " + roles[i].detail;
+        new AlertDialog.Builder(this).setTitle("Rol del obrero")
+            .setItems(names, (dialog, index) -> {
+                WorkerRole.choose(this, index == 0 ? WorkerRole.AUTO : roles[index - 1].name());
+                showRole();
+            }).setNegativeButton("Cerrar", null).show();
+    }
+
     private void showModels() {
         String model = engines.models.recommended();
         new AlertDialog.Builder(this).setTitle("Modelos en el dispositivo")
@@ -146,8 +173,8 @@ public class MainActivity extends Activity {
             .setNegativeButton("Cerrar", null)
             .setNeutralButton("Eliminar modelo", (dialog,which)->new AlertDialog.Builder(this)
                 .setTitle("Eliminar del motor local")
-                .setItems(new String[]{LocalModels.SMALL,LocalModels.MEDIUM}, (choice,index)->
-                    manage(index==0 ? LocalModels.SMALL : LocalModels.MEDIUM, false)).show())
+                .setItems(new String[]{LocalModels.SMALL,LocalModels.MEDIUM,LocalModels.LARGE}, (choice,index)->
+                    manage(new String[]{LocalModels.SMALL,LocalModels.MEDIUM,LocalModels.LARGE}[index], false)).show())
             .setPositiveButton("Autorizar descarga", (dialog,which)->{
                 if (!model.isEmpty()) manage(model, true);
             }).show();
