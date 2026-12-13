@@ -15,7 +15,6 @@ import edge_tts
 import requests
 from celery import Celery, signals
 import synapse
-from faster_whisper import WhisperModel
 
 from utils import format_timestamp, parse_script
 
@@ -53,7 +52,7 @@ app.conf.update(
     },
 )
 
-_whisper: WhisperModel | None = None
+_whisper: "WhisperModel | None" = None
 
 
 @signals.task_prerun.connect
@@ -82,9 +81,11 @@ def job_dir(job_id: str) -> Path:
     return path
 
 
-def _get_whisper() -> WhisperModel:
+def _get_whisper() -> "WhisperModel":
     global _whisper
     if _whisper is None:
+        # Import diferido: la central ligera (HP 620) no instala faster-whisper.
+        from faster_whisper import WhisperModel
         _whisper = WhisperModel(
             WHISPER_MODEL,
             device=WHISPER_DEVICE,

@@ -1,0 +1,54 @@
+# Perfil ligero para HP 620 (6 GB RAM, CPU de doble núcleo).
+# Solo la central: API FastAPI (maestro) + Redis. Sin Ollama, Whisper ni worker de render;
+# esos trabajos se delegan a los nodos por /api/cluster/*: el Packard Bell (cerebro, con Ollama)
+# y los obreros (PS4, etc.). Define OLLAMA_URL en .env con la IP del Packard Bell.
+# Uso: docker compose -f docker-compose.hp620.yml up -d --build
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--save", ""]
+    volumes:
+      - redis_data:/data
+    mem_limit: 320m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  maestro:
+    build:
+      context: .
+      dockerfile: Dockerfile.hp620
+    image: fabrica-maestro-hp620
+    ports:
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-8080}:8080"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      GENESIS_MASTER_SHA256: ${GENESIS_MASTER_SHA256:-}
+      GENESIS_NODE_SHA256: ${GENESIS_NODE_SHA256:-}
+      GENESIS_PORTAL_ORIGIN: ${GENESIS_PORTAL_ORIGIN:-https://192.168.18.19:8443}
+      MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_URL: ${OLLAMA_URL:-http://127.0.0.1:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      PEXELS_MAX_HEIGHT: ${PEXELS_MAX_HEIGHT:-1080}
+      PEXELS_MAX_WIDTH: ${PEXELS_MAX_WIDTH:-1920}
+      PEXELS_MAX_DOWNLOAD_MB: ${PEXELS_MAX_DOWNLOAD_MB:-180}
+      DISTRIBUTED_WORKFLOW_TIMEOUT: ${DISTRIBUTED_WORKFLOW_TIMEOUT:-3600}
+      SALIDA_DIR: /app/salida
+      CLUSTER_MAX_UPLOAD_MB: ${CLUSTER_MAX_UPLOAD_MB:-512}
+      CLUSTER_TASK_LEASE_SECONDS: ${CLUSTER_TASK_LEASE_SECONDS:-180}
+    volumes:
+      - ./salida:/app/salida
+    mem_limit: 768m
+    cpus: 1.5
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis_data:
