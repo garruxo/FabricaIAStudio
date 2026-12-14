@@ -233,8 +233,20 @@ async function viewSettings(box) {
   const ai = await api("/api/studio/ai").catch(() => null);
   box.innerHTML = `<dl class="kv"><dt>Servidor</dt><dd>${esc(location.origin)}</dd>
     <dt>IA local</dt><dd>${ai ? esc(ai.url) + " · " + esc(ai.model) + (ai.reachable ? " · accesible" : " · NO accesible") : "—"}</dd>
-    <dt>Token de MASTER</dt><dd>Guardado en este equipo</dd></dl>
+    <dt>Token de MASTER</dt><dd>Guardado en este equipo</dd>
+    <dt>Escala de pantalla</dt><dd><select id="set-zoom"></select> <span class="muted" id="set-zoom-info"></span></dd></dl>
     <button class="act" id="set-logout">Cambiar token / desconectar</button>`;
+  const zs = box.querySelector("#set-zoom"), fit = window.genesisFit;
+  if (fit) {
+    const fill = () => {
+      const r = Math.round(fit.recommended() * 100);
+      zs.innerHTML = `<option value="auto">Automático (recomendado: ${r}%)</option>` +
+        [60, 70, 75, 80, 85, 90, 100, 110, 120, 130].map(v => `<option value="${v / 100}">${v}%</option>`).join("");
+      zs.value = fit.mode() === "auto" ? "auto" : String(parseFloat(fit.mode()));
+      box.querySelector("#set-zoom-info").textContent = `Pantalla ${innerWidth}×${innerHeight} · ahora ${Math.round(fit.current() * 100)}%`;
+    };
+    fill(); zs.onchange = () => { fit.set(zs.value); fill(); };
+  }
   box.querySelector("#set-logout").onclick = () => { localStorage.removeItem(TOKEN_KEY); token = ""; $("#view").close(); askToken("Introduce el token de MASTER."); };
 }
 
