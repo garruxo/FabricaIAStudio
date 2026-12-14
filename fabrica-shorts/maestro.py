@@ -77,6 +77,16 @@ def _resume_interrupted_workflows():
 
 
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+@app.middleware("http")
+async def studio_no_stale_cache(request: Request, call_next):
+    """El panel (y el programa de escritorio, que usa WebKit) debe revalidar siempre su HTML/JS/CSS:
+    sin esto se quedaba con versiones viejas en caché tras cada actualización."""
+    response = await call_next(request)
+    if request.url.path == "/studio" or request.url.path.startswith("/static/studio"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
 app.include_router(cluster_router)
 app.include_router(intelligence_router)
 app.include_router(fabrication_router)

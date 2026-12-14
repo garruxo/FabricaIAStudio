@@ -226,3 +226,4 @@ details.howto{margin-top:14px;font-size:12px;color:var(--mut)}
 details.howto summary{cursor:pointer;color:inherit}
 details.howto pre{white-space:pre-wrap;background:#02050f;padding:8px;border-radius:6px}
 img.r3d{max-width:100%;max-height:360px;margin-top:10px;border-radius:8px;background:#0b1430}
+tr.dim td{opacity:.55}

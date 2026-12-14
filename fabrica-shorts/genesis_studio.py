@@ -30,6 +30,10 @@ class GenesisStudio(Gtk.Window):
             self.web.set_zoom_level(zoom)
 
     def on_key(self, _widget, event):
+        # F5: recarga el panel sin caché (tras una actualización).
+        if event.keyval == Gdk.KEY_F5:
+            self.web.reload_bypass_cache()
+            return True
         # F11: alterna pantalla completa real (sin barra de título).
         if event.keyval == Gdk.KEY_F11:
             state = self.get_window().get_state()

@@ -64,12 +64,20 @@ async function viewNodes(box) {
       <button class="act">Aceptar</button>${r.challenge ? '<button type="button" class="mini danger" data-rej>Rechazar</button>' : ""}</form>`).join("")}`
     : '<p class="muted">📱 No hay móviles esperando para unirse. Abre GENESIS NODE en el móvil y pulsa Conectar; la solicitud aparecerá aquí.</p>';
   if (!d.nodes.length) { box.innerHTML = pairing + '<p class="muted">Ningún dispositivo registrado todavía.</p>'; bindPairing(box); return; }
-  box.innerHTML = pairing + `<h3>Nodos registrados</h3><table class="vt"><thead><tr><th>Nodo</th><th>Rol</th><th>Estado</th><th>CPU</th><th>RAM libre</th><th>Tareas</th><th>Visto</th><th></th></tr></thead><tbody>${
-    d.nodes.map(n => { const m = n.metadata || {}; return `<tr><td><b>${esc(n.name)}</b></td><td>${esc(n.role)}</td>
-      <td><span class="st ${n.status === "online" ? "ok" : "off"}">${n.status === "online" ? "Conectado" : "Desconectado"}</span></td>
-      <td>${pct(num(m.cpu_percent))}</td><td>${num(m.ram_available_mb) != null ? Math.round(m.ram_available_mb) + " MB" : "—"}</td>
+  const gb = v => v == null ? "—" : (v / 1024).toFixed(1) + " GB";
+  box.innerHTML = pairing + `<h3>Nodos registrados</h3><table class="vt"><thead><tr><th>Nodo</th><th>Rol</th><th>Estado</th><th>CPU</th><th>Temp.</th><th>RAM libre / total</th><th>GPU · VRAM</th><th>Batería</th><th>Tareas</th><th>Visto</th><th></th></tr></thead><tbody>${
+    d.nodes.map(n => { const m = metrics(n), on = n.status === "online";
+      const cpu = num(m.cpu_percent) != null ? pct(m.cpu_percent) : num(m.app_cpu_percent) != null ? `<span title="Android solo deja medir la CPU de la app">app ${pct(m.app_cpu_percent)}</span>` : "—";
+      const temp = num(m.cpu_temperature_c) ?? num(m.battery_temperature_c);
+      const gpu = [num(m.gpu_percent) != null ? pct(m.gpu_percent) : null, num(m.vram_total_mb) ? `${gb(m.vram_used_mb)} / ${gb(m.vram_total_mb)}` : null].filter(Boolean).join(" · ") || "—";
+      return `<tr class="${on ? "" : "dim"}"><td><b>${esc(n.name)}</b></td><td>${esc(n.role)}</td>
+      <td><span class="st ${on ? "ok" : "off"}">${on ? "Conectado" : "Desconectado"}</span></td>
+      <td>${cpu}</td><td>${temp == null ? "—" : Math.round(temp) + " °C"}</td>
+      <td>${num(m.ram_available_mb) != null ? gb(m.ram_available_mb) + (num(m.ram_total_mb) ? " / " + gb(m.ram_total_mb) : "") : "—"}</td>
+      <td>${gpu}</td><td>${num(m.battery_percent) != null ? Math.round(m.battery_percent) + " %" : "—"}</td>
       <td>${n.active_tasks ?? 0}</td><td>${ago(n.last_seen)}</td>
-      <td><button class="mini danger" data-del="${esc(n.id)}" data-name="${esc(n.name)}">Borrar</button></td></tr>`; }).join("")}</tbody></table>`;
+      <td><button class="mini danger" data-del="${esc(n.id)}" data-name="${esc(n.name)}">Borrar</button></td></tr>`; }).join("")}</tbody></table>
+    <p class="muted">Datos del último latido de cada nodo. Si un nodo está desconectado, son los de su última señal.</p>`;
   box.querySelectorAll("button[data-del]").forEach(b => b.onclick = async () => {
     if (!confirm(`¿Borrar el nodo «${b.dataset.name}» del clúster?\n\nSi vuelve a conectarse tendrá que vincularse de nuevo. El historial de tareas se conserva.`)) return;
     b.disabled = true;
