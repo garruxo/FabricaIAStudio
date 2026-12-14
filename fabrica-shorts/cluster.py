@@ -250,6 +250,11 @@ def register_node(body: NodeRegistration):
                       VALUES(?,?,?,?,?,?,?)""",
                    (node_id, body.name, role, json.dumps(caps), body.capacity, now,
                     json.dumps(body.metadata)))
+        # Un equipo que se vuelve a registrar (cambio de rol, reinstalación) conserva sus departamentos.
+        db.execute("""INSERT OR IGNORE INTO node_departments(node_id,department,assigned_at)
+                      SELECT ?,department,? FROM node_departments WHERE node_id=(
+                        SELECT id FROM nodes WHERE name=? AND id!=? ORDER BY last_seen DESC LIMIT 1)""",
+                   (node_id, now, body.name, node_id))
         db.commit()
     return {"node_id": node_id, "role": role, "status": "registered",
             "heartbeat_interval_seconds": 20}

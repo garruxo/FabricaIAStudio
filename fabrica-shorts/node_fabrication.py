@@ -51,6 +51,14 @@ skirts = 1
 skirt_distance = 3
 filament_diameter = 1.75
 filament_type = PLA
+filament_density = 1.24
+machine_limits_usage = time_estimate_only
+machine_max_acceleration_extruding = 10000,10000
+machine_max_acceleration_x = 20000,20000
+machine_max_acceleration_y = 20000,20000
+machine_max_feedrate_x = 600,600
+machine_max_feedrate_y = 600,600
+default_acceleration = 10000
 temperature = 210
 first_layer_temperature = 215
 bed_temperature = 60
@@ -108,8 +116,14 @@ sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN")); bpy.contex
 sun.rotation_euler = (math.radians(50), 0, math.radians(30)); sun.data.energy = 4
 scene = bpy.context.scene
 scene.camera = cam
-scene.render.engine = "BLENDER_WORKBENCH"
-scene.display.shading.light = "STUDIO"; scene.display.shading.color_type = "MATERIAL"
+# Cycles por CPU: funciona en cualquier nodo, también sin GPU con OpenGL moderno (Workbench/EEVEE la exigen).
+scene.render.engine = "CYCLES"
+scene.cycles.device = "CPU"
+scene.cycles.samples = 16 if frames <= 1 else 6
+scene.cycles.use_denoising = False
+scene.world = bpy.data.worlds.new("fondo"); scene.world.use_nodes = True
+scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.08, 0.08, 0.11, 1)
+scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.5
 scene.render.resolution_x = scene.render.resolution_y = 900
 scene.render.filepath = out
 if frames <= 1:
@@ -124,8 +138,7 @@ else:
     bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"   # giro a velocidad constante
     pivot.rotation_euler = (0, 0, 0); pivot.keyframe_insert("rotation_euler", frame=1)
     pivot.rotation_euler = (0, 0, 2 * math.pi); pivot.keyframe_insert("rotation_euler", frame=frames + 1)
-    scene.display.shading.background_type = "VIEWPORT"
-    scene.render.resolution_x = scene.render.resolution_y = 720
+    scene.render.resolution_x = scene.render.resolution_y = 540
     scene.render.image_settings.file_format = "PNG"
     bpy.ops.render.render(animation=True)
 """
@@ -314,6 +327,10 @@ def model_from_text(prompt: str, ask_llm, work_dir: Path, task_id: str) -> tuple
         scad.write_text(code, encoding="utf-8")
         done = subprocess.run(["openscad", "--export-format", "asciistl", "-o", str(stl), str(scad)],
                               capture_output=True, text=True, timeout=OPENSCAD_TIMEOUT)
+        unknown = re.search(r"WARNING: Ignoring unknown (module|function|variable)[^\n]*", done.stderr or "")
+        if unknown:      # p. ej. rotateZ(): OpenSCAD lo ignora y la pieza sale mal sin dar error
+            error = unknown.group(0) + ". Usa solo funciones estándar de OpenSCAD (rotate, translate, cube, cylinder, hull...)."
+            continue
         if done.returncode == 0 and stl.is_file() and stl.stat().st_size > 0:
             size = stl_size_mm(stl)
             if any(s > b for s, b in zip(size, BUILD_MM)):
