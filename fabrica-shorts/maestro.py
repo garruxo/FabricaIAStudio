@@ -509,8 +509,19 @@ def retry_production_task(task_id: str):
         db.execute("""UPDATE tasks SET status='queued',assigned_node=NULL,lease_until=NULL,
                       attempts=0,result=NULL,error=NULL,updated_at=? WHERE id=?""",
                    (time.time(), task_id))
+        # Si esa tarea tumbó una producción, la producción se reanuda sola desde esa fase.
+        wf = db.execute("""SELECT id,topic,require_review FROM shorts_workflows WHERE status='FAILED' AND ? IN
+                           (script_task_id,audio_task_id,assets_task_id,render_task_id)""", (task_id,)).fetchone()
+        if wf:
+            db.execute("UPDATE shorts_workflows SET status='RUNNING',error=NULL,updated_at=? WHERE id=?",
+                       (time.time(), wf["id"]))
         db.commit()
-    return {"task_id": task_id, "status": "queued"}
+    if wf:
+        import threading
+        threading.Thread(target=run_distributed_short, args=(wf["id"], wf["topic"]),
+                         kwargs={"require_master_review": bool(wf["require_review"])}, daemon=True,
+                         name="short-" + wf["id"][:8]).start()
+    return {"task_id": task_id, "status": "queued", "workflow_resumed": bool(wf)}
 
 
 @app.get("/api/ai/nodes", dependencies=[Depends(require_master_token)])
@@ -1121,7 +1132,12 @@ def studio_overview():
                                          LEFT JOIN nodes n ON n.id=t.assigned_node
                                          LEFT JOIN master_task_reviews r ON r.task_id=t.id
                                          WHERE t.id=?""", (row[column],)).fetchone()
+                result_row = db.execute("SELECT result FROM tasks WHERE id=? AND status='completed'",
+                                        (row[column],)).fetchone() if row[column] else None
                 stage = {"kind": kind, "task_id": row[column],
+                         # El MP4 de una fase ya hecha se ve en el visor aunque la producción no haya cerrado.
+                         "result": {"artifact": (json.loads(result_row["result"] or "{}").get("artifact") or {})}
+                                   if result_row else None,
                          "status": task["status"] if task else None,
                          "node_name": task["node_name"] if task else None,
                          "review": task["review"] if task else None}
