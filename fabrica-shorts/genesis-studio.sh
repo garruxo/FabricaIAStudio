@@ -27,4 +27,10 @@ trap apagar EXIT
 aviso "Arrancando la fábrica…"
 "${COMPOSE[@]}" up -d --build >> "$LOG" 2>&1
 for _ in $(seq 1 90); do curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break; sleep 2; done
+# Taller 3D en el propio Kali (impresora FlashForge, OpenSCAD, PrusaSlicer, Blender): fuera de Docker.
+if [ -f ~/.genesis-taller.env ]; then
+  (set -a; . ~/.genesis-taller.env; set +a; exec python3 node_agent.py >> salida/taller-3d.log 2>&1) &
+  TALLER=$!
+fi
 python3 genesis_studio.py
+[ -n "$TALLER" ] && kill "$TALLER" 2>/dev/null

@@ -220,6 +220,8 @@ def flashforge_status() -> dict | None:
     except RuntimeError as exc:
         return {**base, "reachable": True, "connected": False, "state": str(exc)}
     status = str(detail.get("status") or "?")
+    if str(detail.get("pid")) == "36":
+        base["model"] = "FlashForge Adventurer 5M Pro"
     return {**base, "reachable": True, "connected": True, "status": status, "idle": status in FF_IDLE,
             "state": FF_STATES_ES.get(status, status), "name": detail.get("name") or "",
             "tool_c": detail.get("rightTemp") or detail.get("leftTemp"), "bed_c": detail.get("platTemp"),
