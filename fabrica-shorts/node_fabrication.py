@@ -429,6 +429,88 @@ def control_print(action: str) -> dict:
     return {"printer_action": action}
 
 
+BENCH_SCENE = r"""
+import bpy, math, sys
+a = sys.argv[sys.argv.index("--") + 1:]
+out, frames, w, h, samples = a[0], int(a[1]), int(a[2]), int(a[3]), int(a[4])
+bpy.ops.wm.read_factory_settings(use_empty=True)
+s = bpy.context.scene
+s.render.engine = "CYCLES"; s.cycles.device = "CPU"; s.cycles.samples = samples; s.cycles.use_denoising = False
+s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = w, h, 100
+s.frame_start, s.frame_end, s.render.fps = 1, frames, 24
+bpy.ops.mesh.primitive_plane_add(size=20)
+bpy.ops.mesh.primitive_monkey_add(location=(0, 0, 1)); m = bpy.context.object
+bpy.ops.object.shade_smooth(); m.modifiers.new("s", "SUBSURF").levels = 2
+mat = bpy.data.materials.new("m"); mat.use_nodes = True
+mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.2, 0.4, 1, 1); m.data.materials.append(mat)
+m.rotation_euler = (0, 0, 0); m.keyframe_insert("rotation_euler", frame=1)
+m.rotation_euler = (0, 0, math.pi * 2); m.keyframe_insert("rotation_euler", frame=frames)
+bpy.ops.object.light_add(type="SUN", location=(4, -4, 8)); bpy.context.object.data.energy = 4
+bpy.ops.object.camera_add(location=(0, -6, 2.5), rotation=(math.radians(75), 0, 0)); s.camera = bpy.context.object
+wd = bpy.data.worlds.new("w"); s.world = wd; wd.use_nodes = True
+wd.node_tree.nodes["Background"].inputs[0].default_value = (0.05, 0.07, 0.15, 1)
+s.render.filepath = out
+"""
+
+
+def _max_temp_c():
+    temps = []
+    for f in [*Path("/sys/class/hwmon").glob("hwmon*/temp*_input"), *Path("/sys/class/thermal").glob("thermal_zone*/temp")]:
+        try:
+            temps.append(int(f.read_text().strip()) / 1000)
+        except (OSError, ValueError):
+            pass
+    return max(temps) if temps else None
+
+
+def blender_bench(payload: dict, work_dir: Path, task_id: str) -> dict:
+    """Prueba de animación: escena fija (mono girando), Cycles por CPU. Solo mide; no sube fotogramas."""
+    import threading, time
+    if not shutil.which("blender"):
+        raise RuntimeError("No hay Blender instalado en este nodo.")
+    frames = max(1, min(240, int(payload.get("frames", 48))))
+    w, h = max(64, min(1920, int(payload.get("width", 640)))), max(64, min(1920, int(payload.get("height", 360))))
+    samples = max(1, min(256, int(payload.get("samples", 32))))
+    limit = float(os.getenv("PS4_MAX_TEMP_C", "75"))
+    out_dir = work_dir / f"{task_id}-bench"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script = out_dir / "scene.py"
+    script.write_text(BENCH_SCENE, encoding="utf-8")
+    temps, stop, hot = [], threading.Event(), {}
+    proc = subprocess.Popen(["blender", "-b", "-P", str(script), "-a", "--", str(out_dir / "f_####"),
+                             str(frames), str(w), str(h), str(samples)],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def watch():
+        while not stop.wait(5):
+            t = _max_temp_c()
+            if t is not None:
+                temps.append(t)
+                if t >= limit:
+                    hot["c"] = t
+                    proc.kill()
+                    return
+    threading.Thread(target=watch, daemon=True).start()
+    start, per_frame, tail = time.time(), [], []
+    for line in proc.stdout:
+        tail = (tail + [line.rstrip()])[-6:]
+        found = re.search(r"Time: (\d+):(\d+(?:\.\d+)?) \(Saving", line)
+        if found:
+            per_frame.append(round(int(found.group(1)) * 60 + float(found.group(2)), 2))
+    proc.wait(timeout=60)
+    stop.set()
+    total = round(time.time() - start, 1)
+    done = len(list(out_dir.glob("f_*.png")))
+    shutil.rmtree(out_dir, ignore_errors=True)
+    if not done:
+        raise RuntimeError("Blender no renderizó ningún fotograma: " + " | ".join(tail)[-400:])
+    spf = total / done
+    return {"bench": {"frames_done": done, "frames": frames, "resolution": f"{w}x{h}", "samples": samples,
+                      "engine": "Cycles CPU", "total_s": total, "s_per_frame": round(spf, 2),
+                      "s_per_frame_render": per_frame, "temp_max_c": max(temps, default=None),
+                      "thermal_stop_c": hot.get("c"),
+                      "estimate_1s_24fps_min": round(spf * 24 / 60, 1), "estimate_10s_24fps_min": round(spf * 240 / 60, 1)}}
+
+
 def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path, ask_llm=None) -> dict:
     if kind == "print_3d_control":
         return control_print(str(payload.get("control") or ""))
@@ -458,6 +540,8 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
         work_dir.mkdir(parents=True, exist_ok=True)
         scad, stl, size = model_from_text(prompt[:1500], ask_llm, work_dir, task_id)
         return {"artifact": upload_file(stl, task_id), "source": upload_file(scad, task_id), "size_mm": size}
+    if kind == "render_3d" and payload.get("bench"):
+        return blender_bench(payload, work_dir, task_id)
     file_id, name = payload.get("file_id"), Path(str(payload.get("filename") or "archivo")).name
     if not file_id:
         raise ValueError("Falta el archivo.")

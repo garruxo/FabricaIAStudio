@@ -1,6 +1,6 @@
 {
- "node_agent.py": "9226b068c95afcc0365f2a99ba46d52a5f4d12f96f8d8d53a1b83885a7cfd01f",
- "node_fabrication.py": "d48861be3c47fffb40e163f835c6daaf159fce02ddf333a32efb7a2d65c33967",
+ "node_agent.py": "fdf1c708a6156c54d786d2fe29689e65b81fcfaaa33f64eb3fcb623efb6c821e",
+ "node_fabrication.py": "9ab1160e27ab2887dd5d29981e298441ebe3134ed3808802208224aca509a9cc",
  "telemetry.py": "30af0fd9b2023d57e04e915ea57b4bbcdc31a49aff54e5ddf3cc66856a9e4b3b",
  "template_render.py": "e44b70134987e5ef0f27e9fd379bafda05750425f19549214221f69882b65101",
  "agent_roles.py": "7e4e59e621cdb83dea164d48d0cbc2c18444ea8951688dc7b9930e9d4368ced4",

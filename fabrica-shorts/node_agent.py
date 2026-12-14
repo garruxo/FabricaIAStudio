@@ -34,7 +34,7 @@ NODE_ID = os.getenv("NODE_ID", "")
 NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
 NODE_TYPE = os.getenv("NODE_TYPE", "standard").lower()
 # Nodo PS4 (GENESIS-LIVERPOOL paso 6): se registra como senior pero solo acepta render FFmpeg por CPU.
-PS4_KINDS = {"video", "render"}
+PS4_KINDS = {"video", "render"} | ({"render_3d"} if shutil.which("blender") else set())   # Blender por CPU (Cycles)
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "2400"))     # CPUs viejas: un guion con 3B puede tardar 20+ min
 PS4_MAX_TEMP_C = float(os.getenv("PS4_MAX_TEMP_C", "75"))
 ROLE = "senior" if NODE_TYPE == "ps4" else os.getenv("NODE_ROLE", "junior").lower()
@@ -44,7 +44,7 @@ DEFAULT_CAPS = ("text,review,metadata,script,marketing,development,rnd,organizat
                 "text,review,metadata,script,marketing,development,rnd,organization,social,quality,archive,audio,video,render")
 CAPABILITIES = [x.strip() for x in os.getenv("NODE_CAPABILITIES", DEFAULT_CAPS).split(",") if x.strip()]
 if NODE_TYPE == "ps4":
-    CAPABILITIES = [c for c in CAPABILITIES if c in PS4_KINDS] or sorted(PS4_KINDS)
+    CAPABILITIES = sorted({c for c in CAPABILITIES if c in PS4_KINDS} | (PS4_KINDS & {"render_3d"})) or sorted(PS4_KINDS)
 WORK_DIR = Path(os.getenv("NODE_WORK_DIR", "./node_work")).resolve()
 AI_CONFIG_FILE = WORK_DIR / "node_ai.json"
 MODEL_CATALOG = [
@@ -448,7 +448,7 @@ def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
     if NODE_TYPE == "ps4":
         if kind not in PS4_KINDS:
-            raise PermissionError(f"Nodo PS4: solo acepta render FFmpeg por CPU, no '{kind}'.")
+            raise PermissionError(f"Nodo PS4: solo acepta render por CPU (FFmpeg/Blender), no '{kind}'.")
         temp = max_temperature_c()
         if temp >= PS4_MAX_TEMP_C:
             raise RuntimeError(f"Nodo PS4 en pausa térmica: {temp:.0f} °C >= {PS4_MAX_TEMP_C:.0f} °C.")
