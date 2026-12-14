@@ -25,7 +25,9 @@ async function uploadFile(file) {
 const opts = (list, label) => list.map(x => `<option value="${esc(x.value)}">${esc(label(x))}</option>`).join("");
 
 async function viewPrinters(box) {
-  const [inv, jobs] = await Promise.all([api("/api/studio/printers"), api("/api/studio/fabrication/jobs")]);
+  const [inv, jobs, lib] = await Promise.all([api("/api/studio/printers"), api("/api/studio/fabrication/jobs"),
+    api("/api/studio/fabrication/library").catch(() => null)]);
+  const libItems = lib ? Object.entries(lib.library) : [];
   const none = inv.reporting.length === 0;
   box.innerHTML = `
     ${none ? `<p class="warn">Ningún nodo conectado informa todavía de impresoras ni herramientas 3D. Hay que arrancar el agente nuevo en el equipo que tiene la impresora (abajo, «Cómo conectar»).</p>`
@@ -51,12 +53,23 @@ async function viewPrinters(box) {
       <button class="act">Diseñar</button></form>
       <p class="muted">La IA escribe el modelo (OpenSCAD) para la Adventurer 5M: un color, máx. 220×220×220 mm. Luego lo revisas, lo laminas y decides si imprimir.</p>`
       : `<p class="muted">Ningún nodo tiene OpenSCAD + IA local para diseñar piezas (ver «Cómo conectar»).</p>`}
+    <h3 class="st">▤ Biblioteca de modelos base</h3>
+    ${!lib ? '<p class="muted">La biblioteca estará disponible al reiniciar GÉNESIS.</p>' : inv.openscad.length ? `<form class="newp" id="pr-lib">
+      <select name="m">${libItems.map(([k, v]) => `<option value="${esc(k)}">${esc(v.title)}</option>`).join("")}</select>
+      <span id="pr-lib-p"></span><button class="act">Generar STL</button></form><p class="muted" id="pr-lib-u"></p>`
+      : '<p class="muted">Hace falta un nodo con OpenSCAD.</p>'}
     <h3 class="st">◈ Modelos 3D</h3>
     <p class="muted">Laminador: ${inv.slicers.length ? inv.slicers.map(s => esc(s.node) + (s.profile ? " (perfil propio)" : " (perfil por defecto)")).join(", ") : "ninguno"} ·
       Blender: ${inv.blender.length ? inv.blender.map(b => esc(b.node)).join(", ") : "ninguno"}</p>
     <form class="newp" id="pr-3d"><input type="file" name="f" accept=".stl,.3mf,.obj,.gcode" required>
       <select name="a">${FAB_ACTIONS.map(([v, l, need]) => `<option value="${v}" ${inv[need].length ? "" : "disabled"}>${l}${inv[need].length ? "" : " · sin nodo"}</option>`).join("")}</select>
+      <select name="mat" title="Material">${["PLA", "PETG", "TPU"].map(m => `<option>${m}</option>`).join("")}</select>
+      <select name="q" title="Calidad"><option value="borrador">Borrador 0,28</option><option value="estandar" selected>Estándar 0,20</option><option value="fino">Fino 0,12</option></select>
+      <select name="inf" title="Relleno"><option value="0">Relleno 15 %</option>${[10, 20, 30, 50, 100].map(v => `<option value="${v}">Relleno ${v} %</option>`).join("")}</select>
+      <label title="Soportes automáticos para voladizos de más de 50°"><input type="checkbox" name="sup"> Soportes</label>
+      <select name="brim" title="Borde de adherencia"><option value="0">Sin borde</option><option value="5">Borde 5 mm</option><option value="8">Borde 8 mm</option></select>
       <button class="act">Enviar</button></form>
+      <p class="muted">Material, calidad, relleno, soportes y borde se aplican al laminar. Son ajustes base seguros para la Adventurer 5M: afínalos tras la primera impresión de cada material.</p>
     <h3 class="st">Trabajos</h3>
     ${jobs.jobs.length ? `<table class="vt"><tr><th>Tipo</th><th>Archivo</th><th>Nodo</th><th>Estado</th><th></th></tr>
       ${jobs.jobs.map(j => `<tr><td>${FAB_ES[j.kind] || esc(j.kind)}</td><td>${esc(j.file || "—")}${j.printer ? " → " + esc(j.printer) : ""}</td>
@@ -100,10 +113,30 @@ MASTER_API_URL=http://192.168.18.19:8080 MASTER_API_TOKEN='TU_TOKEN' NODE_NAME="
     try {
       say("Subiendo…"); const up = await uploadFile(m3d.f.files[0]);
       await send("/api/studio/fabrication/jobs", "POST", {action, file_id: up.file_id, node_id: node.node_id,
-        print_node_id: printer3d ? printer3d.node_id : "", turntable: choice === "render_3d_video"});
+        print_node_id: printer3d ? printer3d.node_id : "", turntable: choice === "render_3d_video",
+        material: m3d.mat.value, quality: m3d.q.value, infill: +m3d.inf.value, supports: m3d.sup.checked, brim: +m3d.brim.value});
       say("Trabajo enviado a " + node.node + "."); refreshView();
     } catch (err) { say(err.message, true); }
   };
+  const libf = box.querySelector("#pr-lib");
+  if (libf) {
+    const showParams = () => {
+      const item = lib.library[libf.m.value];
+      box.querySelector("#pr-lib-u").textContent = item.use;
+      box.querySelector("#pr-lib-p").innerHTML = Object.entries(item.params).map(([k, p]) =>
+        `<label title="${esc(p.label)}">${esc(k.replace(/_/g, " "))} <input type="number" name="p_${esc(k)}" value="${p.default}" min="${p.min}" max="${p.max}" step="any" style="width:5em"></label>`).join(" ");
+    };
+    libf.m.onchange = showParams; showParams();
+    libf.onsubmit = async e => {
+      e.preventDefault();
+      const params = {};
+      libf.querySelectorAll("input[name^=p_]").forEach(i => params[i.name.slice(2)] = +i.value);
+      try {
+        await send("/api/studio/fabrication/jobs", "POST", {action: "model_3d", node_id: inv.openscad[0].node_id, library: libf.m.value, params});
+        say("Generando " + lib.library[libf.m.value].title + " en " + inv.openscad[0].node + ". Luego descarga el STL y lamínalo."); refreshView();
+      } catch (err) { say(err.message, true); }
+    };
+  }
   const gen = box.querySelector("#pr-gen");
   if (gen) gen.onsubmit = async e => {
     e.preventDefault();

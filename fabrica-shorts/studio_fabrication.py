@@ -105,6 +105,20 @@ class FabricationJob(BaseModel):
     printer: str = Field(default="", max_length=120)
     copies: int = Field(default=1, ge=1, le=20)
     print_node_id: str = Field(default="", max_length=80)     # para laminar en un nodo e imprimir en otro
+    material: str = Field(default="PLA", pattern="^(PLA|PETG|TPU)$")            # laminado: preajustes
+    quality: str = Field(default="estandar", pattern="^(borrador|estandar|fino)$")
+    infill: int = Field(default=0, ge=0, le=100)               # 0 = el del perfil (15 %)
+    supports: bool = False
+    brim: float = Field(default=0, ge=0, le=20)
+    library: str = Field(default="", pattern="^[a-z_]{0,40}$")  # model_3d: modelo base de la biblioteca
+    params: dict[str, float] = Field(default_factory=dict)
+
+
+@router.get("/fabrication/library")
+def fabrication_library():
+    """Preajustes de laminado de la Adventurer 5M y biblioteca de modelos base."""
+    import fabrication_presets
+    return fabrication_presets.catalog()
 
 
 def _node_with(db, node_id: str, tool: str) -> dict:
@@ -144,9 +158,16 @@ def create_job(body: FabricationJob):
         with closing(cluster.connect()) as db:
             _node_with(db, body.node_id, ACTIONS[body.action])
         if body.action == "model_3d":
-            if len(body.prompt.strip()) < 5:
+            if body.library:
+                import fabrication_presets
+                if body.library not in fabrication_presets.LIBRARY:
+                    raise HTTPException(404, "Ese modelo no está en la biblioteca.")
+                payload = {"target_node_id": body.node_id, "library": body.library, "params": body.params,
+                           "prompt": "Biblioteca: " + fabrication_presets.LIBRARY[body.library]["title"]}
+            elif len(body.prompt.strip()) < 5:
                 raise HTTPException(422, "Describe la pieza que quieres imprimir.")
-            payload = {"target_node_id": body.node_id, "prompt": body.prompt.strip()}
+            else:
+                payload = {"target_node_id": body.node_id, "prompt": body.prompt.strip()}
         else:
             if not body.control:
                 raise HTTPException(422, "Indica pausar, reanudar o cancelar.")
@@ -173,10 +194,16 @@ def create_job(body: FabricationJob):
     if body.action == "print_doc":
         return {"task_id": _submit("print_doc", body.file_id, name, body.node_id, printer=body.printer, copies=body.copies)}
     if body.action == "slice_and_print":
-        task_id = _submit("slice_3d", body.file_id, name, body.node_id)
+        task_id = _submit("slice_3d", body.file_id, name, body.node_id, **_slice_opts(body))
         threading.Thread(target=_slice_then_print, args=(task_id, body.print_node_id or body.node_id), daemon=True).start()
         return {"task_id": task_id, "then": "print_3d"}
-    return {"task_id": _submit(body.action, body.file_id, name, body.node_id, start=True, turntable=body.turntable)}
+    extra = _slice_opts(body) if body.action == "slice_3d" else {}
+    return {"task_id": _submit(body.action, body.file_id, name, body.node_id, start=True, turntable=body.turntable, **extra)}
+
+
+def _slice_opts(body: FabricationJob) -> dict:
+    return {"material": body.material, "quality": body.quality, "infill": body.infill,
+            "supports": body.supports, "brim": body.brim}
 
 
 @router.get("/fabrication/jobs")

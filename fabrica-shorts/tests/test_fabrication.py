@@ -122,7 +122,7 @@ def test_slice_uses_adventurer_profile_by_default(monkeypatch, tmp_path):
     out = nf.execute("slice_3d", {"file_id": "x", "filename": "m.stl"}, "t", lambda *a: model,
                      lambda path, task: {"file_id": "g", "filename": path.name}, tmp_path)
     profile = Path(seen["cmd"][seen["cmd"].index("--load") + 1]).read_text()
-    assert out["profile"] == "base Adventurer 5M PLA" and "bed_shape = -110x-110" in profile
+    assert out["profile"].startswith("Adventurer 5M · PLA") and "bed_shape = -110x-110" in profile
 
 
 def test_model_3d_job_and_agents_endpoint(portal):
@@ -163,3 +163,14 @@ def test_script_split_across_workers_and_master_last(portal, monkeypatch):
     script = parse_script(maestro._result_text(maestro._workflow_task(first, reviewed=False)))
     assert script["titulo"] == "EL SECRETO" and script["cta"] == "SÍGUEME YA" and len(script["escenas"]) == 6
     assert cluster.is_master_node({"name": "Kali · cerebro IA"}) and not cluster.is_master_node({"name": "PS4 Render"})
+
+
+def test_presets_and_library():
+    import fabrication_presets as fp
+    values, label = fp.slice_overrides("PETG", "fino", 30, True, 5)
+    ini = fp.apply_overrides(nf.AD5M_PROFILE, values)
+    assert "temperature = 240" in ini and "layer_height = 0.12" in ini and "fill_density = 30%" in ini
+    assert "support_material = 1" in ini and "brim_width = 5.0" in ini and "PETG" in label
+    code, args = fp.library_args("caja", {"ancho": 999, "alto": 30})
+    assert "ancho=210" in args and "alto=30.0" in args and "cube" in code
+    assert set(fp.catalog()["library"]) == set(fp.LIBRARY)

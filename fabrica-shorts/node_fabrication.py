@@ -309,6 +309,12 @@ def printer3d_status() -> dict | None:
     return {**octo, "driver": "octoprint", "idle": None} if octo else None
 
 
+try:
+    import fabrication_presets as presets
+except ImportError:      # despliegue antiguo sin la biblioteca: se usa el perfil base PLA
+    presets = None
+
+
 def _slice_profile() -> tuple[str, str]:
     """(ruta del perfil, descripción). Sin perfil propio se usa el base de la Adventurer 5M."""
     if SLICER_PROFILE and Path(SLICER_PROFILE).is_file():
@@ -352,7 +358,13 @@ SCAD_SYSTEM = ("Eres ingeniero de diseño para impresión 3D FDM. Escribe SOLO c
                "ni explicaciones. Unidades en milímetros. La pieza debe caber en 220x220x220 mm (FlashForge "
                "Adventurer 5M, una boquilla de 0,4 mm, un solo color), apoyarse plana sobre z=0, evitar voladizos "
                "de más de 45 grados, paredes de al menos 1,2 mm y $fn=64 en curvas. Una sola pieza. "
-               "No uses import, include, use ni surface.")
+               "No uses import, include, use ni surface. Buenas prácticas: define arriba variables con las "
+               "medidas; usa difference() para huecos, hull() para formas redondeadas y minkowski solo si es "
+               "imprescindible; deja 0,3 mm de holgura en piezas que encajan; agujeros para tornillo M3 de 3,4 mm; "
+               "achaflana o redondea las aristas de la base. Ejemplo de estilo:\n"
+               "ancho = 60; fondo = 40; alto = 20; pared = 2;\n$fn = 64;\n"
+               "difference() {\n  hull() for (x = [4, ancho - 4], y = [4, fondo - 4]) translate([x, y, 0]) cylinder(r = 4, h = alto);\n"
+               "  translate([pared, pared, pared]) cube([ancho - 2*pared, fondo - 2*pared, alto]);\n}")
 
 
 def _clean_scad(text: str) -> str:
@@ -423,6 +435,21 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
     if kind == "model_3d":
         if not shutil.which("openscad"):
             raise RuntimeError("No hay OpenSCAD instalado en este nodo.")
+        if payload.get("library"):
+            if presets is None:
+                raise RuntimeError("Este nodo no tiene la biblioteca de modelos base; actualiza el agente.")
+            code, args = presets.library_args(str(payload["library"]), payload.get("params"))
+            work_dir.mkdir(parents=True, exist_ok=True)
+            scad, stl = work_dir / f"{payload['library']}.scad", work_dir / f"{payload['library']}.stl"
+            scad.write_text(code, encoding="utf-8")
+            done = subprocess.run(["openscad", "--export-format", "asciistl", "-o", str(stl), *args, str(scad)],
+                                  capture_output=True, text=True, timeout=OPENSCAD_TIMEOUT)
+            if done.returncode or not stl.is_file():
+                raise RuntimeError("OpenSCAD no pudo generar el modelo: " + (done.stderr or "").strip()[-300:])
+            size = stl_size_mm(stl)
+            if any(s > b for s, b in zip(size, BUILD_MM)):
+                raise ValueError(f"Con esas medidas la pieza ({size} mm) no cabe en 220x220x220 mm.")
+            return {"artifact": upload_file(stl, task_id), "source": upload_file(scad, task_id), "size_mm": size}
         if ask_llm is None:
             raise RuntimeError("Este nodo no tiene IA local para diseñar el modelo.")
         prompt = str(payload.get("prompt") or "").strip()
@@ -475,9 +502,16 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
         model = fetch_file(file_id, f"{task_id}{suffix}", task_id)
         gcode = work_dir / f"{Path(name).stem[:60] or task_id}.gcode"
         profile, profile_name = _slice_profile()
-        if not profile:
-            profile = str(work_dir / "adventurer5m_pla.ini")
-            Path(profile).write_text(AD5M_PROFILE, encoding="utf-8")
+        base = Path(profile).read_text(encoding="utf-8", errors="ignore") if profile else AD5M_PROFILE
+        if presets is not None:
+            values, label = presets.slice_overrides(str(payload.get("material") or "PLA"),
+                                                    str(payload.get("quality") or "estandar"),
+                                                    int(payload.get("infill") or 0), bool(payload.get("supports")),
+                                                    float(payload.get("brim") or 0))
+            base = presets.apply_overrides(base, values)
+            profile_name = ("perfil propio + " if profile else "Adventurer 5M · ") + label
+        profile = str(work_dir / f"{task_id}-perfil.ini")
+        Path(profile).write_text(base, encoding="utf-8")
         command = [slicer, "--export-gcode", "--load", profile, "--center", "0,0", "--ensure-on-bed",
                    "--output", str(gcode), str(model)]
         done = subprocess.run(command, capture_output=True, text=True, timeout=SLICE_TIMEOUT)

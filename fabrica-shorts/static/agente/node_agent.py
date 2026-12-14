@@ -773,7 +773,8 @@ def heartbeat_loop():
         time.sleep(20)
 
 
-AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py")
+AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py",
+               "fabrication_presets.py")
 UPDATE_EVERY = 300.0
 
 
