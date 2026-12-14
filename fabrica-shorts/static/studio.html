@@ -6,18 +6,21 @@
 <link rel="icon" href="/static/studio/logo.webp">
 <link rel="stylesheet" href="/static/studio.css">
 <script src="/static/studio.js" defer></script>
+<script src="/static/studio-views.js" defer></script>
+<script src="/static/studio-printers.js" defer></script>
 </head>
 <body>
 <header class="top">
   <div class="brand"><img src="/static/studio/logo.webp" alt=""><div><strong>GÉNESIS</strong><small>MASTER STUDIO</small></div></div>
-  <nav>
-    <a class="on" href="/studio"><i>▣</i>Producción</a>
-    <a href="/network"><i>⌬</i>Nodos</a>
-    <a href="/"><i>◷</i>Tareas</a>
-    <a href="/"><i>▤</i>Proyectos</a>
-    <a href="/"><i>✦</i>IA Studio</a>
-    <a href="/neural-core"><i>▭</i>Archivos</a>
-    <a href="/neural-core"><i>⚙</i>Ajustes</a>
+  <nav id="nav">
+    <a class="on" href="#produccion" data-view="produccion"><i>▣</i>Producción</a>
+    <a href="#nodos" data-view="nodos"><i>⌬</i>Nodos</a>
+    <a href="#tareas" data-view="tareas"><i>◷</i>Tareas</a>
+    <a href="#proyectos" data-view="proyectos"><i>▤</i>Proyectos</a>
+    <a href="#ia" data-view="ia"><i>✦</i>IA Studio</a>
+    <a href="#impresoras" data-view="impresoras"><i>🖨</i>Impresoras</a>
+    <a href="#archivos" data-view="archivos"><i>▭</i>Archivos</a>
+    <a href="#ajustes" data-view="ajustes"><i>⚙</i>Ajustes</a>
   </nav>
   <button type="button" class="chat-btn" id="chat-open"><i>✦</i>Conversar con la IA</button>
   <div class="wifi" id="wifi" title="Conexión con la centralita">
@@ -31,7 +34,8 @@
     <section class="card project">
       <h2>Proyecto Actual</h2>
       <h3 id="p-title">Sin proyecto</h3>
-      <p class="muted" id="p-sub">Envía un short desde Tareas para empezar.</p>
+      <p class="muted" id="p-sub">Crea una producción desde Proyectos para empezar.</p>
+      <div id="p-alert" hidden></div>
       <div class="p-row">
         <div class="p-thumb" id="p-thumb"><span>🎬</span></div>
         <div class="p-state">
@@ -58,6 +62,8 @@
     <header class="r-head"><h2><i>▣</i>Render <span>· Vista en tiempo real</span></h2><span class="badge" id="r-badge">En espera</span></header>
     <div class="viewer" id="viewer">
       <video id="video" muted playsinline preload="metadata" hidden></video>
+      <div class="v-live" id="v-live" hidden><img alt="Fotograma del render en curso" hidden><div class="v-live-p"><div class="bar"><i id="v-live-b"></i></div><span id="v-live-t"></span></div></div>
+      <span class="v-label" id="v-label"></span>
       <div class="empty" id="v-empty">Aún no hay un render terminado.<br><small>Aquí verás el vídeo final de la producción.</small></div>
     </div>
     <div class="transport">
@@ -106,6 +112,11 @@
   </div>
 </main>
 
+<dialog id="view" class="view"><div class="view-head"><h2 id="view-title">—</h2>
+  <span class="view-msg" id="view-msg" role="status"></span>
+  <button type="button" id="view-refresh" aria-label="Actualizar">⟳</button><button type="button" id="view-close" aria-label="Cerrar">✕</button></div>
+  <div id="view-body"></div>
+</dialog>
 <dialog id="chat" class="chat"><div class="chat-head"><h2>✦ IA local GÉNESIS</h2><small id="chat-model">Ollama · máster</small>
   <button type="button" id="chat-close" aria-label="Cerrar">✕</button></div>
   <div id="chat-log" aria-live="polite"><p class="sys">Pregunta lo que necesites. La conversación no sale de tu red.</p></div>

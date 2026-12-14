@@ -1,0 +1,276 @@
+// GÉNESIS MASTER STUDIO · secciones del menú dentro del propio panel.
+// Cada sección usa endpoints reales del máster; nada lleva al panel antiguo.
+"use strict";
+
+const VIEWS = {
+  produccion: {title: "Producción"},
+  nodos: {title: "⌬ Nodos del clúster", load: viewNodes},
+  tareas: {title: "◷ Tareas", load: viewTasks},
+  proyectos: {title: "▤ Proyectos", load: viewProjects},
+  ia: {title: "✦ IA Studio", load: viewAI},
+  archivos: {title: "▭ Archivos", load: viewFiles},
+  ajustes: {title: "⚙ Ajustes", load: viewSettings},
+};
+const STATUS_ES = {queued: "En cola", running: "En ejecución", completed: "Completada", failed: "Fallida", cancelled: "Cancelada",
+  QUEUED: "En cola", RUNNING: "En producción", COMPLETED: "Completado", FAILED: "Error"};
+let currentView = "produccion";
+
+async function send(path, method, body) {
+  const r = await fetch(path, {method, headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 || r.status === 403) throw new Error("Token no válido. Vuelve a conectar desde Ajustes.");
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Error " + r.status);
+  return d;
+}
+
+function say(text, bad) {
+  const m = $("#view-msg"); m.textContent = text || ""; m.className = "view-msg" + (bad ? " bad" : "");
+}
+const when = ts => ts ? new Date(ts * 1000).toLocaleString("es-ES", {dateStyle: "short", timeStyle: "short"}) : "—";
+const ago = ts => { if (!ts) return "—"; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? "ahora" : s < 3600 ? Math.round(s / 60) + " min" : Math.round(s / 3600) + " h"; };
+
+function openView(name) {
+  if (!VIEWS[name]) name = "produccion";
+  currentView = name;
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.view === name));
+  if (name === "produccion") { $("#view").open && $("#view").close(); return; }
+  if (!token) { askToken(); return; }
+  $("#view-title").textContent = VIEWS[name].title;
+  $("#view-body").innerHTML = '<p class="muted">Cargando…</p>'; say("");
+  if (!$("#view").open) $("#view").showModal();
+  refreshView();
+}
+
+let loadSeq = 0;
+// Cada carga se pinta en un contenedor aparte y solo se muestra si sigue siendo la sección activa,
+// para que una respuesta lenta (p. ej. Ollama caído) no pise otra sección.
+async function refreshView() {
+  const v = VIEWS[currentView], seq = ++loadSeq;
+  if (!v?.load) return;
+  const box = document.createElement("div");
+  try { await v.load(box); }
+  catch (e) { box.innerHTML = `<p class="err">No se pudo cargar: ${esc(e.message)}</p>`; }
+  if (seq === loadSeq) $("#view-body").replaceChildren(box);
+}
+
+// ── Nodos ────────────────────────────────────────────────────────────────
+async function viewNodes(box) {
+  const [d, pr] = await Promise.all([api("/api/studio/overview"), api("/api/studio/pairing").catch(() => ({requests: []}))]);
+  const reqs = pr.requests || [];
+  const pairing = reqs.length ? `<h3>📱 Solicitudes para unirse</h3>${reqs.map(r => `<form class="pair" data-id="${esc(r.id)}" data-ch="${esc(r.challenge || "")}">
+      <b>${esc(r.name)}</b>${r.remaining_ms ? `<small>caduca en ${Math.ceil(r.remaining_ms / 60000)} min</small>` : ""}
+      <input name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required placeholder="Código de 8 cifras del móvil">
+      <button class="act">Aceptar</button>${r.challenge ? '<button type="button" class="mini danger" data-rej>Rechazar</button>' : ""}</form>`).join("")}`
+    : '<p class="muted">📱 No hay móviles esperando para unirse. Abre GENESIS NODE en el móvil y pulsa Conectar; la solicitud aparecerá aquí.</p>';
+  if (!d.nodes.length) { box.innerHTML = pairing + '<p class="muted">Ningún dispositivo registrado todavía.</p>'; bindPairing(box); return; }
+  box.innerHTML = pairing + `<h3>Nodos registrados</h3><table class="vt"><thead><tr><th>Nodo</th><th>Rol</th><th>Estado</th><th>CPU</th><th>RAM libre</th><th>Tareas</th><th>Visto</th><th></th></tr></thead><tbody>${
+    d.nodes.map(n => { const m = n.metadata || {}; return `<tr><td><b>${esc(n.name)}</b></td><td>${esc(n.role)}</td>
+      <td><span class="st ${n.status === "online" ? "ok" : "off"}">${n.status === "online" ? "Conectado" : "Desconectado"}</span></td>
+      <td>${pct(num(m.cpu_percent))}</td><td>${num(m.ram_available_mb) != null ? Math.round(m.ram_available_mb) + " MB" : "—"}</td>
+      <td>${n.active_tasks ?? 0}</td><td>${ago(n.last_seen)}</td>
+      <td><button class="mini danger" data-del="${esc(n.id)}" data-name="${esc(n.name)}">Borrar</button></td></tr>`; }).join("")}</tbody></table>`;
+  box.querySelectorAll("button[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm(`¿Borrar el nodo «${b.dataset.name}» del clúster?\n\nSi vuelve a conectarse tendrá que vincularse de nuevo. El historial de tareas se conserva.`)) return;
+    b.disabled = true;
+    try {
+      await send("/api/studio/nodes/" + encodeURIComponent(b.dataset.del), "DELETE"); say("Nodo borrado.");
+      if (lastData) { lastData.nodes = lastData.nodes.filter(n => n.id !== b.dataset.del); render(lastData); }
+      refreshView();
+    }
+    catch (e) { say(e.message, true); b.disabled = false; }
+  });
+  bindPairing(box);
+}
+
+function bindPairing(box) {
+  box.querySelectorAll("form.pair").forEach(f => {
+    f.onsubmit = async e => {
+      e.preventDefault(); f.querySelectorAll("button").forEach(b => b.disabled = true);
+      try {
+        await send(`/api/studio/pairing/${encodeURIComponent(f.dataset.id)}/approve`, "POST",
+          {code: f.elements.code.value.trim(), challenge: f.dataset.ch || null});
+        say("Móvil aceptado. Aparecerá conectado en unos segundos."); refreshView(); pollPairing();
+      } catch (err) { say(err.message, true); f.querySelectorAll("button").forEach(b => b.disabled = false); }
+    };
+    const rej = f.querySelector("[data-rej]");
+    if (rej) rej.onclick = async () => {
+      if (!confirm("¿Rechazar esta solicitud?")) return;
+      try { await send(`/api/studio/pairing/${encodeURIComponent(f.dataset.id)}/reject`, "POST", {challenge: f.dataset.ch}); say("Solicitud rechazada."); refreshView(); pollPairing(); }
+      catch (err) { say(err.message, true); }
+    };
+  });
+}
+
+// Aviso en el menú cuando un móvil pide unirse; con la sección Nodos abierta, se refresca sola.
+let pairingSeen = "";
+async function pollPairing() {
+  if (!token) return;
+  try {
+    const reqs = (await api("/api/studio/pairing")).requests || [];
+    const link = document.querySelector('#nav a[data-view="nodos"]');
+    let badge = link.querySelector(".nb");
+    if (reqs.length && !badge) { badge = document.createElement("b"); badge.className = "nb"; link.append(badge); }
+    if (badge) { badge.textContent = reqs.length; badge.hidden = !reqs.length; }
+    const sig = reqs.map(r => r.id + (r.challenge || "")).join();
+    if (currentView === "nodos" && $("#view").open && sig !== pairingSeen && !document.activeElement?.closest("form.pair")) refreshView();
+    pairingSeen = sig;
+  } catch { /* sin conexión: el resto del panel ya lo indica */ }
+}
+setInterval(pollPairing, 4000); pollPairing();
+
+// ── Tareas ───────────────────────────────────────────────────────────────
+async function viewTasks(box) {
+  const [d, q] = await Promise.all([api("/api/studio/overview"), api("/api/production/queue")]);
+  const rows = d.tasks.map(t => `<tr><td>${esc(t.kind)}</td><td><span class="st ${esc(t.status)}">${STATUS_ES[t.status] || esc(t.status)}</span></td>
+    <td>${esc(t.node_name || "—")}</td><td>${esc((t.payload?.title || t.payload?.topic || t.payload?.tema || "").slice(0, 60))}</td><td>${when(t.created_at)}</td>
+    <td>${t.status === "queued" ? `<button class="mini" data-act="cancel" data-id="${esc(t.id)}">Cancelar</button>` : ""}
+        ${t.status === "failed" ? `<button class="mini" data-act="retry" data-id="${esc(t.id)}">Reintentar</button>` : ""}</td></tr>`).join("");
+  box.innerHTML = `<div class="vbar"><span>Cola de producción: <b>${q.paused ? "PAUSADA" : "activa"}</b></span>
+    <button class="act" id="q-toggle">${q.paused ? "▶ Reanudar cola" : "❚❚ Pausar cola"}</button></div>
+    ${rows ? `<table class="vt"><thead><tr><th>Tipo</th><th>Estado</th><th>Nodo</th><th>Detalle</th><th>Creada</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : '<p class="muted">No hay tareas en el clúster. Crea una producción desde Proyectos.</p>'}`;
+  box.querySelector("#q-toggle").onclick = async () => {
+    try { const r = await send("/api/production/queue", "PUT", {paused: !q.paused}); say(r.message); refreshView(); } catch (e) { say(e.message, true); }
+  };
+  box.querySelectorAll("button[data-act]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await send(`/api/production/tasks/${encodeURIComponent(b.dataset.id)}/${b.dataset.act}`, "POST");
+      say(b.dataset.act === "cancel" ? "Tarea cancelada." : "Tarea devuelta a la cola."); refreshView(); }
+    catch (e) { say(e.message, true); b.disabled = false; }
+  });
+}
+
+// ── Proyectos (departamentos + nueva producción) ─────────────────────────
+async function viewProjects(box) {
+  const [est, pr] = await Promise.all([api("/api/estado").catch(() => null), api("/api/studio/projects")]);
+  const deps = est?.departamentos || [{id: "shorts", nombre: "Fábrica Shorts IA", estado: "DISPONIBLE"}];
+  box.innerHTML = `<h3>Departamentos</h3><div class="deps">${deps.map(d => `<article class="dep ${d.id === "shorts" ? "" : "na"}">
+      <b>${esc(d.nombre)}</b><small>${d.id === "shorts" ? esc(d.estado) : "Módulo sin motor de producción todavía"}</small>
+      <button class="act" data-dep="${esc(d.id)}" ${d.id === "shorts" ? "" : "disabled title=\"Este departamento aún no tiene lógica de producción en el máster.\""}>Preparar tarea →</button></article>`).join("")}</div>
+    <form id="new-short" class="newp" hidden><h3>Nuevo short distribuido</h3>
+      <label>Tema del vídeo <textarea id="ns-tema" rows="2" minlength="3" maxlength="500" required placeholder="Ej.: 3 curiosidades sobre el océano profundo"></textarea></label>
+      <label class="chk"><input type="checkbox" id="ns-review" checked> Revisar en el máster antes de publicar</label>
+      <button class="act" id="ns-go">🎬 Lanzar producción</button></form>
+    <h3>Producciones</h3>${pr.projects.length ? `<table class="vt"><thead><tr><th>Tema</th><th>Estado</th><th>Etapa</th><th>Creado</th><th></th></tr></thead><tbody>${
+      pr.projects.map(p => `<tr><td>${esc(p.topic)}</td><td><span class="st ${esc(String(p.status).toLowerCase())}">${STATUS_ES[p.status] || esc(p.status)}</span></td>
+        <td>${esc(p.error ? "Error: " + p.error.slice(0, 80) : p.stage || "—")}</td><td>${when(p.created_at)}</td>
+        <td>${p.has_video ? `<button class="mini" data-dl="${esc(p.id)}">Descargar</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">Aún no hay producciones.</p>'}`;
+  box.querySelector('[data-dep="shorts"]')?.addEventListener("click", () => { const f = box.querySelector("#new-short"); f.hidden = false; box.querySelector("#ns-tema").focus(); });
+  box.querySelector("#new-short").onsubmit = async e => {
+    e.preventDefault(); box.querySelector("#ns-go").disabled = true;
+    try {
+      await send("/crear-short-distribuido", "POST", {tema: box.querySelector("#ns-tema").value.trim(), require_master_review: box.querySelector("#ns-review").checked});
+      say("Producción en cola. La verás en el panel de Producción."); refreshView();
+    } catch (err) { say(err.message, true); box.querySelector("#ns-go").disabled = false; }
+  };
+  bindDownloads(box);
+}
+
+function bindDownloads(box) {
+  box.querySelectorAll("button[data-dl]").forEach(b => b.onclick = async () => {
+    b.disabled = true; say("Descargando…");
+    try {
+      const blob = await (await api("/descargas-distribuidas/" + encodeURIComponent(b.dataset.dl), true)).blob();
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `short-${b.dataset.dl}.mp4`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); say("Descarga lista.");
+    } catch (e) { say(e.message, true); }
+    b.disabled = false;
+  });
+}
+
+// ── IA Studio ────────────────────────────────────────────────────────────
+async function viewAI(box) {
+  const [ai, nodes] = await Promise.all([api("/api/studio/ai"), api("/api/ai/nodes").catch(() => ({nodes: []}))]);
+  const state = !ai.reachable ? `<p class="err">El máster no alcanza Ollama en <code>${esc(ai.url)}</code>. Comprueba que Ollama está en marcha y que el cortafuegos permite el puerto 11434 desde Docker.</p>`
+    : ai.model_installed ? `<p class="okt">IA local lista: <b>${esc(ai.model)}</b> en ${esc(ai.url)}</p>`
+    : `<p class="err">Ollama responde, pero el modelo <b>${esc(ai.model)}</b> no está descargado. Instalados: ${esc(ai.models.join(", ") || "ninguno")}.</p>`;
+  box.innerHTML = `${state}<div class="vbar"><span>Modelos en el máster: ${esc(ai.models.join(", ") || "—")}</span>
+    <button class="act" id="ai-chat">✦ Conversar con la IA</button></div>
+    <h3>IA en los nodos</h3>${nodes.nodes.length ? `<table class="vt"><thead><tr><th>Nodo</th><th>Estado</th><th>Ollama</th><th>Modelo activo</th><th>Instalados</th></tr></thead><tbody>${
+      nodes.nodes.map(n => `<tr><td>${esc(n.name)}</td><td>${esc(n.status)}</td><td>${n.ollama_available ? "Sí" : "No"}</td>
+        <td>${esc(n.selected_model || "—")}</td><td>${esc((n.installed_models || []).join(", ") || "—")}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">Ningún nodo ha informado de su IA todavía.</p>'}`;
+  box.querySelector("#ai-chat").onclick = () => { $("#view").close(); $("#chat-open").click(); };
+}
+
+// ── Archivos ─────────────────────────────────────────────────────────────
+async function viewFiles(box) {
+  const pr = await api("/api/studio/projects");
+  const done = pr.projects.filter(p => p.has_video);
+  box.innerHTML = done.length ? `<table class="vt"><thead><tr><th>Vídeo</th><th>Terminado</th><th></th></tr></thead><tbody>${
+    done.map(p => `<tr><td>🎬 ${esc(p.topic)}</td><td>${when(p.updated_at)}</td><td><button class="mini" data-dl="${esc(p.id)}">Descargar MP4</button></td></tr>`).join("")}</tbody></table>`
+    : '<p class="muted">Todavía no hay vídeos terminados. Aparecerán aquí cuando una producción se complete.</p>';
+  bindDownloads(box);
+}
+
+// ── Ajustes ──────────────────────────────────────────────────────────────
+async function viewSettings(box) {
+  const ai = await api("/api/studio/ai").catch(() => null);
+  box.innerHTML = `<dl class="kv"><dt>Servidor</dt><dd>${esc(location.origin)}</dd>
+    <dt>IA local</dt><dd>${ai ? esc(ai.url) + " · " + esc(ai.model) + (ai.reachable ? " · accesible" : " · NO accesible") : "—"}</dd>
+    <dt>Token de MASTER</dt><dd>Guardado en este equipo</dd></dl>
+    <button class="act" id="set-logout">Cambiar token / desconectar</button>`;
+  box.querySelector("#set-logout").onclick = () => { localStorage.removeItem(TOKEN_KEY); token = ""; $("#view").close(); askToken("Introduce el token de MASTER."); };
+}
+
+document.querySelectorAll("#nav a").forEach(a => a.addEventListener("click", e => { e.preventDefault(); openView(a.dataset.view); }));
+$("#view-close").onclick = () => openView("produccion");
+$("#view-refresh").onclick = () => { say(""); refreshView(); };
+$("#view").addEventListener("close", () => { if (currentView !== "produccion") openView("produccion"); });
+
+// ── Avisos del proyecto: fases sin nodo y resultados pendientes de revisión ──
+const KIND_ES = {script: "Guion", audio: "Voz / Audio", assets: "Recursos visuales", render: "Render", text: "Texto",
+  review: "Revisión", metadata: "Metadatos", video: "Vídeo"};
+let reviewTarget = null;
+
+window.drawAlerts = data => {
+  const box = $("#p-alert"), p = data.project, missing = data.missing_nodes || [];
+  const pending = p?.stages.find(s => s.awaiting_review);
+  const parts = [];
+  if (missing.length) parts.push(`<p class="warn">⚠ No hay ningún nodo conectado que pueda hacer: <b>${missing.map(k => esc(KIND_ES[k] || k)).join(", ")}</b>.
+    ${p && ["QUEUED", "RUNNING"].includes(p.status) ? "La producción esperará ahí hasta que se conecte uno." : ""}</p>`);
+  if (pending) parts.push(`<p class="okt">✔ ${esc(KIND_ES[pending.kind] || pending.kind)} listo${pending.node_name ? " (" + esc(pending.node_name) + ")" : ""}. Necesita tu aprobación para seguir.</p>
+    <button class="act" id="p-review">Revisar ${esc((KIND_ES[pending.kind] || pending.kind).toLowerCase())}</button>`);
+  reviewTarget = pending || null;
+  box.hidden = !parts.length;
+  const html = parts.join("");
+  if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+  const btn = $("#p-review"); if (btn) btn.onclick = () => openReview(reviewTarget);
+};
+
+function resultText(r) {
+  if (r && typeof r.output === "string") { try { r = JSON.parse(r.output); } catch { return r.output; } }
+  if (!r || typeof r !== "object") return String(r ?? "");
+  const lines = [];
+  if (r.titulo) lines.push("Título: " + r.titulo);
+  if (r.locucion) lines.push("\nLocución:\n" + r.locucion);
+  if (r.busqueda_video) lines.push("\nBúsqueda de vídeo: " + r.busqueda_video);
+  return lines.length ? lines.join("\n") : JSON.stringify(r, null, 2);
+}
+
+function openReview(stage) {
+  if (!stage) return;
+  currentView = "revision";
+  document.querySelectorAll("#nav a").forEach(a => a.classList.remove("on"));
+  $("#view-title").textContent = "✔ Revisar " + (KIND_ES[stage.kind] || stage.kind).toLowerCase();
+  say("");
+  const box = document.createElement("div");
+  box.innerHTML = `<p class="muted">Hecho por: ${esc(stage.node_name || "—")}</p><pre class="result">${esc(resultText(stage.result))}</pre>
+    <label class="fb">Comentario (obligatorio para pedir cambios o rechazar)<textarea id="rv-fb" rows="2" maxlength="4000"></textarea></label>
+    <div class="vbar"><button class="act" data-d="approved">✔ Aprobar y seguir</button>
+    <button class="act" data-d="revise">✎ Pedir cambios</button><button class="mini danger" data-d="rejected">Rechazar</button></div>`;
+  box.querySelectorAll("button[data-d]").forEach(b => b.onclick = async () => {
+    const feedback = box.querySelector("#rv-fb").value.trim();
+    if (b.dataset.d !== "approved" && !feedback) { say("Escribe un comentario para pedir cambios o rechazar.", true); return; }
+    box.querySelectorAll("button").forEach(x => x.disabled = true);
+    try {
+      await send(`/api/cluster/work/tasks/${encodeURIComponent(stage.task_id)}/review`, "POST", {decision: b.dataset.d, feedback});
+      say({approved: "Aprobado. La producción continúa.", revise: "Cambios pedidos al nodo.", rejected: "Rechazado."}[b.dataset.d]);
+      setTimeout(() => openView("produccion"), 1200);
+    } catch (e) { say(e.message, true); box.querySelectorAll("button").forEach(x => x.disabled = false); }
+  });
+  $("#view-body").replaceChildren(box);
+  if (!$("#view").open) $("#view").showModal();
+}

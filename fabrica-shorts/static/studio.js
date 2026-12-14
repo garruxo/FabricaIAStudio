@@ -47,11 +47,13 @@ async function api(path, raw) {
 
 function matchNodes(nodes) {
   const used = new Set(), out = [];
+  // Solo se dibujan nodos registrados de verdad; el ROSTER solo aporta el aspecto de cada equipo.
   for (const d of ROSTER) {
     const n = nodes.find(n => !used.has(n.id) && ((d.type && n.metadata?.node_type === d.type) ||
       d.keys.some(k => n.name.toLowerCase().includes(k))));
-    if (n) used.add(n.id);
-    out.push({...d, node: n || null});
+    if (!n) continue;
+    used.add(n.id);
+    out.push({...d, node: n});
   }
   for (const n of nodes) if (!used.has(n.id) && out.length < SPOTS.length)
     out.push({label: n.name, sub: n.role, keys: [], kind: "phone", g: "linear-gradient(160deg,#9fb6ff,#3b5cff 60%,#101a50)", c: "#8b5cff", node: n});
@@ -95,9 +97,13 @@ function drawStage(data) {
   });
 }
 
-function stageState(stage, project) {
+function stageState(stage, project, missing = []) {
   if (!project) return {cls: "", text: "Esperando"};
   if (!stage.kind) return {cls: "na", text: "No disponible"};
+  const own = project.stages.find(x => x.kind === stage.kind);
+  if (own?.awaiting_review) return {cls: "running", text: "Listo · pendiente de tu revisión"};
+  if (missing.includes(stage.kind) && own?.status !== "completed" && ["QUEUED", "RUNNING"].includes(project.status))
+    return {cls: "failed", text: "Sin nodo disponible"};
   if (stage.kind === "review") {
     const r = project.stages.find(s => s.kind === "render");
     if (r?.review === "approved") return {cls: "completed", text: "Aprobado"};
@@ -114,11 +120,11 @@ function stageState(stage, project) {
   }
 }
 
-function drawProject(p) {
+function drawProject(p, missing = []) {
   const badge = $("#p-badge"), rb = $("#r-badge");
   if (!p) {
     $("#p-title").textContent = "Sin proyecto";
-    $("#p-sub").textContent = "Envía un short desde Tareas para empezar.";
+    $("#p-sub").textContent = "Crea una producción desde Proyectos para empezar.";
     $("#p-pct").textContent = "—"; setBar("#p-bar", 0);
     badge.className = rb.className = "badge"; badge.textContent = rb.textContent = "En espera";
   } else {
@@ -132,7 +138,7 @@ function drawProject(p) {
     badge.className = rb.className = "badge " + map[0]; badge.textContent = map[1]; rb.textContent = map[2];
   }
   $("#flow").innerHTML = STAGES.map(s => {
-    const st = stageState(s, p);
+    const st = stageState(s, p, missing);
     return `<li class="${st.cls}"${st.who ? ` title="Nodo: ${esc(st.who)}"` : ""}><span class="ic">${st.cls === "completed" ? "✔" : s.ic}</span><div><b>${s.name}</b><small>${esc(st.text)}</small></div></li>`;
   }).join("");
 }
@@ -198,19 +204,47 @@ function drawCharts(data) {
   $("#s-out").textContent = fmtRate(num(s.rate_out)); $("#s-in").textContent = fmtRate(num(s.rate_in));
 }
 
-// Vídeo final real de la producción y tira de fotogramas extraídos en el navegador.
+// Vídeo del visor: el MP4 final si ya existe; si no, la última pieza de vídeo producida por un nodo
+// (por ejemplo, el clip que hizo un móvil) para poder verla mientras la producción avanza.
+function videoSource(p) {
+  if (!p) return null;
+  if (p.has_video) return {key: "final:" + p.id, url: "/descargas-distribuidas/" + encodeURIComponent(p.id), label: "Vídeo final"};
+  const st = [...(p.stages || [])].reverse().find(s => /\.(mp4|webm|mov)$/i.test(s.result?.artifact?.filename || ""));
+  if (!st) return null;
+  const f = st.result.artifact.file_id;
+  return {key: "file:" + f, url: "/api/cluster/files/" + encodeURIComponent(f), label: "Vista previa · " + (STAGE_ES[st.kind] || st.kind) + (st.node_name ? " de " + st.node_name : "")};
+}
+const STAGE_ES = {script: "guion", audio: "voz", assets: "recursos", render: "render"};
+
 async function loadVideo(p) {
-  const id = p?.has_video ? p.id : null;
-  if (id === videoFor) return;
-  videoFor = id;
+  const src = videoSource(p);
+  const key = src?.key || null;
+  if (key === videoFor) return;
+  videoFor = key;
   const v = $("#video");
-  if (!id) { v.hidden = true; v.removeAttribute("src"); $("#v-empty").hidden = false; $("#frames").innerHTML = '<p class="none">Sin fotogramas todavía.</p>'; $("#v-seek").disabled = true; return; }
+  $("#v-label").textContent = src?.label || "";
+  if (!src) { v.hidden = true; v.removeAttribute("src"); $("#v-empty").hidden = false; $("#frames").innerHTML = '<p class="none">Sin fotogramas todavía.</p>'; $("#v-seek").disabled = true; return; }
   try {
-    const blob = await (await api("/descargas-distribuidas/" + encodeURIComponent(id), true)).blob();
+    const blob = await (await api(src.url, true)).blob();
     if (v.src) URL.revokeObjectURL(v.src);
     v.src = URL.createObjectURL(blob); v.hidden = false; $("#v-empty").hidden = true; $("#v-seek").disabled = false;
     v.onloadedmetadata = () => { $("#v-total").textContent = fmtTime(v.duration); buildFrames(v.src, v.duration); };
   } catch (e) { $("#v-empty").textContent = "No se pudo cargar el vídeo: " + e.message; videoFor = null; }
+}
+
+// Render en curso: fotograma y progreso que el nodo envía mientras FFmpeg trabaja.
+function drawLive(data) {
+  const n = (data.nodes || []).find(x => x.status !== "offline" && x.metadata?.render_live?.task_id);
+  const box = $("#v-live"), live = n?.metadata?.render_live;
+  if (!live) { box.hidden = true; return; }
+  box.hidden = false;
+  const img = $("#v-live img");
+  if (live.preview) { img.src = "data:image/jpeg;base64," + live.preview; img.hidden = false; } else img.hidden = true;
+  const p = num(live.percent) || 0;
+  setBar("#v-live-b", p);
+  $("#v-live-t").textContent = `Renderizando en ${n.name} · ${p.toFixed(0)}% · ${fmtTime(live.done_s)} / ${fmtTime(live.total_s)}` +
+    (live.speed ? ` · ${live.speed}` : "") + (live.fps ? ` · ${Math.round(live.fps)} fps` : "");
+  const rb = $("#r-badge"); rb.className = "badge live"; rb.textContent = `Render ${p.toFixed(0)}%`;
 }
 
 async function buildFrames(src, duration) {
@@ -251,14 +285,15 @@ function render(data) {
   const online = data.nodes.filter(n => n.status === "online").length;
   $("#cluster-count").textContent = `${online} ${online === 1 ? "nodo activo" : "nodos activos"}`;
   $("#cluster-dot").classList.toggle("ok", online > 0);
-  drawStage(data); drawProject(data.project); drawDetail(data); drawResources(data);
+  drawStage(data); drawProject(data.project, data.missing_nodes || []); drawDetail(data); drawResources(data);
+  if (window.drawAlerts) window.drawAlerts(data);
 }
 
 async function tick() {
   try {
     const data = await api("/api/studio/overview");
     lastData = data; $("#wifi").classList.add("ok");
-    render(data); drawCharts(data); loadVideo(data.project);
+    render(data); drawCharts(data); loadVideo(data.project); drawLive(data);
   } catch (e) {
     $("#wifi").classList.remove("ok"); $("#cluster-count").textContent = "Sin conexión";
     if (e.auth) { localStorage.removeItem(TOKEN_KEY); token = ""; askToken(e.message); return; }

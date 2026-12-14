@@ -28,6 +28,7 @@ import telemetry
 import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
+from studio_fabrication import router as fabrication_router
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
@@ -60,9 +61,25 @@ app = FastAPI(
     version="1.1.0",
     description="Centralita local para coordinar departamentos y trabajadores de IA.",
 )
+@app.on_event("startup")
+def _resume_interrupted_workflows():
+    """Las producciones se orquestan dentro de este proceso. Si el máster se reinicia, las que estaban
+    en marcha se reanudan desde la fase en que iban, reutilizando las tareas ya creadas en los nodos."""
+    import threading
+    try:
+        with cluster.connect() as db:
+            rows = db.execute("SELECT id,topic FROM shorts_workflows WHERE status IN ('QUEUED','RUNNING')").fetchall()
+    except Exception:
+        return
+    for row in rows:
+        threading.Thread(target=run_distributed_short, args=(row["id"], row["topic"]), daemon=True,
+                         name="short-" + row["id"][:8]).start()
+
+
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 app.include_router(cluster_router)
 app.include_router(intelligence_router)
+app.include_router(fabrication_router)
 
 
 class ShortRequest(BaseModel):
@@ -791,11 +808,31 @@ def _download_pexels_background(query: str, workflow_id: str) -> str:
     return _store_master_file(target, workflow_id)
 
 
+# Motores posibles para cada fase del short, por orden de preferencia. Se usa el primero que tenga
+# algún nodo vivo capaz (PC, PS4 o móvil). Los móviles no tienen motor de montaje (FFmpeg) en la APK,
+# así que el render final solo lo hace un nodo con FFmpeg.
+PHASE_OPTIONS = {"script": ("script",), "audio": ("node_audio", "audio"),
+                 "assets": ("assets", "node_video"), "render": ("render",)}
+
+
+def _phase_kind(phase: str) -> str:
+    options = PHASE_OPTIONS[phase]
+    with cluster.connect() as db:
+        for kind in options:
+            if cluster.live_nodes_for(db, kind):
+                return kind
+    return options[-1] if phase == "audio" else options[0]
+
+
 def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = "",
                           require_master_review: bool = True):
     try:
+        # Al reanudar tras un reinicio del máster se reutilizan las tareas ya creadas.
+        with cluster.connect() as db:
+            row = db.execute("SELECT * FROM shorts_workflows WHERE id=?", (workflow_id,)).fetchone()
+        existing = dict(row) if row else {}
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
-        script_task = cluster.create_department_task(WorkTaskSubmission(
+        script_task = {"task_id": existing["script_task_id"]} if existing.get("script_task_id") else cluster.create_department_task(WorkTaskSubmission(
             department="script", title=f"Guion Short: {topic[:100]}",
             instructions=("Escribe un guion original para un YouTube Short vertical de unos 45 segundos "
                           f"sobre: {topic}. Devuelve SOLO un JSON válido con las claves "
@@ -809,9 +846,11 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         from utils import parse_script
         script = parse_script(script_result.get("output", ""))
         _workflow_update(workflow_id, stage="AUDIO")
-        audio_task = cluster.submit_task(TaskSubmission(
-            kind="audio", payload={"text": script["locucion"], "voice": TTS_VOICE},
-            priority=2))
+        audio_kind = _phase_kind("audio")
+        audio_task = {"task_id": existing["audio_task_id"]} if existing.get("audio_task_id") else cluster.submit_task(TaskSubmission(
+            kind=audio_kind, priority=2,
+            payload=({"instruction": script["locucion"][:4000]} if audio_kind == "node_audio"
+                     else {"text": script["locucion"], "voice": TTS_VOICE})))
         _workflow_update(workflow_id, audio_task_id=audio_task["task_id"])
         if require_master_review:
             _workflow_update(workflow_id, stage="APROBACION_AUDIO")
@@ -820,8 +859,11 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         if not audio_file_id:
             raise RuntimeError("El nodo Senior no devolvió el archivo de audio.")
         _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
-        assets_task = cluster.submit_task(TaskSubmission(
-            kind="assets", payload={"query": script["busqueda_video"]}, priority=2))
+        assets_kind = _phase_kind("assets")
+        assets_task = {"task_id": existing["assets_task_id"]} if existing.get("assets_task_id") else cluster.submit_task(TaskSubmission(
+            kind=assets_kind, priority=2,
+            payload=({"instruction": (script.get("titulo") or topic)[:300]} if assets_kind == "node_video"
+                     else {"query": script["busqueda_video"]})))
         _workflow_update(workflow_id, assets_task_id=assets_task["task_id"])
         if require_master_review:
             _workflow_update(workflow_id, stage="APROBACION_RECURSOS")
@@ -830,7 +872,7 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         if not video_file_id:
             raise RuntimeError("El nodo Senior no devolvió el recurso de vídeo.")
         _workflow_update(workflow_id, stage="RENDER")
-        render_task = cluster.submit_task(TaskSubmission(
+        render_task = {"task_id": existing["render_task_id"]} if existing.get("render_task_id") else cluster.submit_task(TaskSubmission(
             kind="render",
             payload={"video_file_id": video_file_id, "audio_file_id": audio_file_id,
                      "subtitle_text": script["locucion"]},
@@ -949,6 +991,28 @@ def studio_overview():
         active = view["active"]
     except Exception:
         active = []
+    with cluster.connect() as db:
+        pending_kinds = [r["kind"] for r in db.execute(
+            "SELECT DISTINCT kind FROM tasks WHERE status='queued' AND kind NOT LIKE 'node_%'").fetchall()]
+        missing = cluster.kinds_without_node(db, pending_kinds)
+        if project and project["status"] in ("QUEUED", "RUNNING"):
+            for stage in project["stages"]:
+                if stage["status"] == "completed":
+                    continue
+                actual = db.execute("SELECT kind FROM tasks WHERE id=?", (stage["task_id"],)).fetchone() if stage["task_id"] else None
+                options = (actual["kind"],) if actual else PHASE_OPTIONS[stage["kind"]]
+                stage["engine"] = actual["kind"] if actual else None
+                if not any(cluster.live_nodes_for(db, k) for k in options):
+                    missing.append(stage["kind"])
+        # Los motores de móvil se muestran con el nombre de su fase.
+        alias = {"node_audio": "audio", "node_video": "assets", "node_text": "script", "node_image": "assets"}
+        data["missing_nodes"] = list(dict.fromkeys(alias.get(k, k) for k in missing))
+        if project and project["status"] == "RUNNING":
+            for stage in project["stages"]:
+                if stage["status"] == "completed" and stage["review"] is None:
+                    row = db.execute("SELECT result FROM tasks WHERE id=?", (stage["task_id"],)).fetchone()
+                    stage["awaiting_review"] = True
+                    stage["result"] = json.loads(row["result"] or "{}") if row else {}
     data["project"] = project
     data["synapse"] = {"active": len(active),
                        "rate_in": sum(t["rate"] for t in active if t["destination"] == synapse.CENTRAL),
@@ -986,6 +1050,78 @@ def studio_chat(body: StudioChatRequest):
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(503, "La IA local (Ollama) no responde. Comprueba que está en marcha y el modelo descargado.")
     return {"reply": reply, "model": model}
+
+
+@app.get("/api/studio/projects", dependencies=[Depends(require_master_token)])
+def studio_projects():
+    """Últimas producciones distribuidas (shorts) con su estado real."""
+    with cluster.connect() as db:
+        rows = db.execute("""SELECT id,topic,status,stage,error,created_at,updated_at,
+                             (status='COMPLETED' AND result IS NOT NULL) AS has_video
+                             FROM shorts_workflows ORDER BY created_at DESC LIMIT 30""").fetchall()
+    return {"projects": [dict(r) | {"has_video": bool(r["has_video"])} for r in rows]}
+
+
+@app.delete("/api/studio/nodes/{node_id}", dependencies=[Depends(require_master_token)])
+def studio_delete_node(node_id: str):
+    """Elimina un nodo del clúster. Si era un Android vinculado por AutoLink, también se revoca
+    la vinculación: tendrá que volver a emparejarse. El historial de tareas se conserva."""
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", node_id):
+        raise HTTPException(400, "Identificador de nodo no válido.")
+    with closing(autolink.database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone():
+            raise HTTPException(404, "Nodo desconocido.")
+        if db.execute("SELECT 1 FROM tasks WHERE assigned_node=? AND status='running'", (node_id,)).fetchone():
+            raise HTTPException(409, "El nodo tiene una tarea en ejecución. Espera a que termine o cancélala antes de borrarlo.")
+        db.execute("DELETE FROM node_departments WHERE node_id=?", (node_id,))
+        db.execute("DELETE FROM nodes WHERE id=?", (node_id,))
+        db.execute("UPDATE autolink SET approved=-1,code='' WHERE id=?", (node_id,))
+    return {"ok": True, "node_id": node_id}
+
+
+class StudioPairingApproval(BaseModel):
+    code: str = Field(pattern=r"^[0-9]{8}$")
+    challenge: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+
+
+class StudioPairingRejection(BaseModel):
+    challenge: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+@app.get("/api/studio/pairing", dependencies=[Depends(require_admin_token)])
+def studio_pairing_requests():
+    """Móviles que piden unirse al clúster (AutoLink). Se aprueban con el código de 8 cifras de su pantalla."""
+    return {"requests": autolink.pending_nodes()["requests"]}
+
+
+@app.post("/api/studio/pairing/{node_id}/approve", dependencies=[Depends(require_admin_token)])
+def studio_pairing_approve(node_id: str, body: StudioPairingApproval):
+    return autolink.approve_node(node_id, code=body.code, challenge=body.challenge)
+
+
+@app.post("/api/studio/pairing/{node_id}/reject", dependencies=[Depends(require_admin_token)])
+def studio_pairing_reject(node_id: str, body: StudioPairingRejection):
+    import pairing
+    with closing(autolink.database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        pairing.reject(db, "node", node_id, body.challenge, time.time())
+    return {"ok": True}
+
+
+@app.get("/api/studio/ai", dependencies=[Depends(require_master_token)])
+def studio_ai_status():
+    """Estado de la IA local del máster: si el contenedor alcanza Ollama y qué modelos hay."""
+    url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    model = os.getenv("STUDIO_CHAT_MODEL") or os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    try:
+        response = requests.get(url + "/api/tags", timeout=(3, 5), allow_redirects=False)
+        response.raise_for_status()
+        models = [m.get("name") for m in response.json().get("models", []) if m.get("name")]
+        return {"reachable": True, "url": url, "model": model, "models": models,
+                "model_installed": model in models}
+    except (requests.RequestException, ValueError, AttributeError):
+        return {"reachable": False, "url": url, "model": model, "models": [], "model_installed": False}
 
 
 @app.get("/trabajos-distribuidos/{workflow_id}",

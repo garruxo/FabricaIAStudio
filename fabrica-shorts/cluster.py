@@ -45,8 +45,11 @@ DEPARTMENTS = {
     "quality": {"label": "SENTINEL · Calidad", "tasks": {"quality"}, "tier": "junior"},
     "archive": {"label": "VAULT · Memoria creativa", "tasks": {"archive"}, "tier": "junior"},
     "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
+    "fabricacion": {"label": "Impresión y 3D", "tasks": {"print_doc", "print_3d", "slice_3d", "render_3d"}, "tier": "junior"},
 }
-JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "social", "quality", "archive", "node_setup"}
+# Trabajos de impresión y 3D: siempre van dirigidos al nodo que tiene la impresora o la herramienta.
+FABRICATION_TASKS = frozenset(DEPARTMENTS["fabricacion"]["tasks"])
+JUNIOR_TASKS = {"text", "review", "metadata", "script", "marketing", "development", "rnd", "organization", "social", "quality", "archive", "node_setup"} | FABRICATION_TASKS
 SENIOR_TASKS = JUNIOR_TASKS | {"audio", "assets", "video", "render"}
 
 ANDROID_DEPARTMENTS = {"node_image": "audio", "node_video": "audio",
@@ -308,6 +311,61 @@ def claim_task(node_id: str):
     return claim_for(node_id)
 
 
+REQUIRED_TOOL = {"text": "ollama", "script": "ollama", "marketing": "ollama",
+                 "development": "ollama", "rnd": "ollama",
+                 "organization": "ollama", "social": "ollama", "quality": "ollama", "archive": "ollama",
+                 "audio": "edge-tts", "assets": "pexels", "video": "ffmpeg", "render": "ffmpeg",
+                 "print_doc": "lp", "print_3d": "octoprint", "slice_3d": "prusa-slicer", "render_3d": "blender"}
+
+
+def node_eligible(db, node, kind: str) -> bool:
+    """¿Puede este nodo (no Android) ejecutar tareas de este tipo? Misma regla que usa el reparto."""
+    role = node["role"]
+    node_caps = set(json.loads(node["capabilities"]))
+    if role == "junior" and kind not in JUNIOR_TASKS:
+        return False
+    if node_caps and kind not in node_caps and not (kind in {"assets", "render"} and "video" in node_caps):
+        return False
+    deps = {r["department"] for r in db.execute(
+        "SELECT department FROM node_departments WHERE node_id=?", (node["id"],)).fetchall()}
+    dep_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in deps if d in DEPARTMENTS)) if deps else set()
+    if kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
+        return False
+    meta = json.loads(node["metadata"] or "{}")
+    hw = meta.get("benchmark") if isinstance(meta, dict) else None
+    hw = hw if isinstance(hw, dict) else {}
+    reported_tools = hw.get("tools", [])
+    tools = {tool for tool in reported_tools if isinstance(tool, str)} if isinstance(reported_tools, list) else set()
+    required_tool = REQUIRED_TOOL.get(kind)
+    if required_tool == "ollama" and not hw.get("ollama_available", False):
+        # No asignar IA local a un nodo cuyo servicio Ollama no responde.
+        return False
+    if hw and required_tool and required_tool not in tools:
+        return False
+    return True
+
+
+def android_accepts(db, node_id: str, kind: str) -> bool:
+    """Un móvil sin departamentos asignados acepta todo lo que anuncia; si tiene departamentos, solo esos."""
+    deps = {r["department"] for r in db.execute("SELECT department FROM node_departments WHERE node_id=?", (node_id,))}
+    return not deps or ANDROID_DEPARTMENTS[kind] in deps
+
+
+def live_nodes_for(db, kind: str) -> list:
+    """Nodos vivos ahora mismo capaces de un tipo de tarea (móviles incluidos para los motores node_*)."""
+    android = kind in ANDROID_TASKS
+    live = db.execute("SELECT * FROM nodes WHERE (id LIKE 'android-%')=? AND status!='offline' AND last_seen>?",
+                      (android, time.time() - 90)).fetchall()
+    if android:
+        return [n for n in live if kind in json.loads(n["capabilities"]) and android_accepts(db, n["id"], kind)]
+    return [n for n in live if node_eligible(db, n, kind)]
+
+
+def kinds_without_node(db, kinds) -> list[str]:
+    """Tipos de tarea para los que ahora mismo no hay ningún nodo vivo capaz."""
+    return [k for k in dict.fromkeys(kinds) if not live_nodes_for(db, k)]
+
+
 def claim_for(node_id: str, *, android=False):
     now = time.time()
     with connect() as db:
@@ -361,7 +419,7 @@ def claim_for(node_id: str, *, android=False):
             if kind == "node_setup":
                 return target == node_id
             if target:
-                return target == node_id and kind in caps
+                return target == node_id and (kind in caps or kind in FABRICATION_TASKS)
             return (not caps or kind in caps or
                     any(kind in DEPARTMENTS[d]["tasks"] for d in assigned if d in DEPARTMENTS) or
                     (kind in {"assets", "render"} and "video" in caps))
@@ -377,45 +435,22 @@ def claim_for(node_id: str, *, android=False):
             if android:
                 if candidate_node["active_tasks"] or kind not in json.loads(candidate_node["capabilities"]):
                     return -1
-                if not db.execute("SELECT 1 FROM node_departments WHERE node_id=? AND department=?",
-                                  (candidate_node["id"], ANDROID_DEPARTMENTS[kind])).fetchone():
+                if not android_accepts(db, candidate_node["id"], kind):
                     return -1
                 metrics = json.loads(candidate_node["metadata"] or "{}").get("telemetry") or {}
                 return min(100, metrics.get("ram_available_mb", 0) / 128)
             if kind == "node_setup":
                 return 1000.0 if task_payload and task_payload.get("target_node_id") == candidate_node["id"] else -1
-            role = candidate_node["role"]
-            node_caps = set(json.loads(candidate_node["capabilities"]))
-            if role == "junior" and kind not in JUNIOR_TASKS:
-                return -1
-            if node_caps and kind not in node_caps and not (kind in {"assets", "render"} and "video" in node_caps):
-                return -1
-            deps = {r["department"] for r in db.execute(
-                "SELECT department FROM node_departments WHERE node_id=?",
-                (candidate_node["id"],),
-            ).fetchall()}
-            dep_tasks = set().union(*(DEPARTMENTS[d]["tasks"] for d in deps if d in DEPARTMENTS)) if deps else set()
-            if kind not in {"text", "review", "metadata"} and kind not in dep_tasks:
+            if not node_eligible(db, candidate_node, kind):
                 return -1
             meta = json.loads(candidate_node["metadata"] or "{}")
             hw = meta.get("benchmark") if isinstance(meta, dict) else None
             hw = hw if isinstance(hw, dict) else {}
-            reported_tools = hw.get("tools", [])
-            tools = {tool for tool in reported_tools if isinstance(tool, str)} if isinstance(reported_tools, list) else set()
+            role = candidate_node["role"]
 
             def measured(key, fallback):
                 value = hw.get(key)
                 return value if type(value) in {int, float} and -10000000 <= value <= 10000000 and math.isfinite(value) else fallback
-            required_tool = {"text": "ollama", "script": "ollama", "marketing": "ollama",
-                             "development": "ollama", "rnd": "ollama",
-                             "organization": "ollama", "social": "ollama", "quality": "ollama", "archive": "ollama", "audio": "edge-tts", "assets": "pexels",
-                             "video": "ffmpeg", "render": "ffmpeg"}.get(kind)
-            if required_tool == "ollama" and not hw.get("ollama_available", False):
-                # No asignar IA local a un nodo que solo tenga el binario instalado
-                # pero cuyo servicio Ollama no esté respondiendo.
-                return -1
-            if hw and required_tool and required_tool not in tools:
-                return -1
             score = 50.0 + min(25.0, measured("ram_available_mb", 0) / 1024 * 3)
             score += min(20.0, measured("cpu_cores", 1) * 2)
             if kind == "render" and hw.get("gpu_available"):
@@ -436,9 +471,9 @@ def claim_for(node_id: str, *, android=False):
                 continue
             targeted = task_payload.get("target_node_id") == node_id
             if android:
-                if kind not in caps or ANDROID_DEPARTMENTS[kind] not in assigned or (task_payload.get("target_node_id") and not targeted):
+                if kind not in caps or (assigned and ANDROID_DEPARTMENTS[kind] not in assigned) or (task_payload.get("target_node_id") and not targeted):
                     continue
-            elif (kind not in allowed and not (targeted and kind in caps)) or not can_run(kind, task_payload):
+            elif (kind not in allowed and not (targeted and (kind in caps or kind in FABRICATION_TASKS))) or not can_run(kind, task_payload):
                 continue
             candidates = ([other for other in live_nodes if sentinel.eligible(db, other["id"], candidate)]
                           if sentinel.enabled() else live_nodes)

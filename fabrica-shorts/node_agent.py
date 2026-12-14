@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import platform
 import socket
@@ -17,6 +18,10 @@ from pathlib import Path
 import requests
 
 import telemetry
+try:
+    import node_fabrication     # impresoras y 3D; opcional para no romper nodos con un despliegue antiguo
+except ImportError:
+    node_fabrication = None
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
@@ -45,6 +50,11 @@ MODEL_CATALOG = [
 ]
 POLL_SECONDS = float(os.getenv("NODE_POLL_SECONDS", "3"))
 ACTIVE_TASKS = 0
+# Progreso del render en curso: se envía al máster para la vista en tiempo real del panel.
+RENDER_LIVE: dict = {}
+LAST_BENCHMARK: dict = {}
+LIVE_PUSH_SECONDS = 2.0
+PREVIEW_MAX_BYTES = 60_000
 SESSION = requests.Session()
 SESSION.headers.update({"Authorization": f"Bearer {TOKEN}"})
 if os.getenv("GENESIS_CLIENT_CERT") and os.getenv("GENESIS_CLIENT_KEY"):
@@ -144,9 +154,16 @@ def hardware_benchmark() -> dict:
         load = 0.0
     disk_free_gb = round(usage.free / (1024 ** 3), 2)
     ai = discover_ai(available, disk_free_gb, vram, cores, [])
+    if ai["ollama_available"] and "ollama" not in tools:
+        # Ollama puede servirse por red (p. ej. desde un contenedor) sin binario local:
+        # si su API responde, el nodo puede ejecutar tareas de IA.
+        tools.append("ollama")
     audio_engines = []
     if importlib.util.find_spec("edge_tts"):
         audio_engines.append("edge-tts")
+    fabrication = node_fabrication.discover() if node_fabrication else None
+    if fabrication:
+        tools.extend(node_fabrication.tools_for(fabrication))
     measured = telemetry.sample(WORK_DIR if WORK_DIR.exists() else Path.cwd())
     measured.setdefault("disk_free_gb", disk_free_gb)
     measured["gpu_percent"] = gpu_utilization
@@ -157,7 +174,7 @@ def hardware_benchmark() -> dict:
         "gpu_available": gpu, "gpu_name": gpu_name, "vram_mb": vram,
         "disk_free_gb": disk_free_gb,
         "network_mbps": 0, "capabilities": CAPABILITIES,
-        "tools": tools, "load_percent": round(min(100.0, load), 1),
+        "tools": tools, "load_percent": round(min(100.0, load), 1), "fabrication": fabrication,
         "os": platform.system(), "architecture": platform.machine(),
         "ollama_available": ai["ollama_available"], "installed_models": ai["installed_models"],
         "recommended_model": ai["recommended_model"], "model_options": ai["model_options"],
@@ -396,6 +413,8 @@ def execute(task: dict) -> dict:
         temp = max_temperature_c()
         if temp >= PS4_MAX_TEMP_C:
             raise RuntimeError(f"Nodo PS4 en pausa térmica: {temp:.0f} °C >= {PS4_MAX_TEMP_C:.0f} °C.")
+    if node_fabrication and kind in node_fabrication.FABRICATION_KINDS:
+        return node_fabrication.execute(kind, payload, task["task_id"], fetch_file, upload_file, WORK_DIR)
     if kind == "node_setup":
         if TOKEN.startswith("GS1_"):
             raise PermissionError("SENTINEL reserva la instalación para el operador.")
@@ -552,12 +571,8 @@ def execute(task: dict) -> dict:
         output = WORK_DIR / f"{task['task_id']}-render.mp4"
         subtitle_text = str(payload.get("subtitle_text", "")).strip()
         filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+        duration = media_duration(audio)
         if subtitle_text:
-            probe = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                 "-of", "default=noprint_wrappers=1:nokey=1", str(audio)],
-                capture_output=True, text=True, check=True, timeout=30)
-            duration = max(1.0, float(probe.stdout.strip()))
             words = subtitle_text.split()
             chunks, current = [], ""
             for word in words:
@@ -588,17 +603,85 @@ def execute(task: dict) -> dict:
             srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
             filters += f",subtitles={srt_path}:force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=70'"
         cpu_only = ["-hwaccel", "none"] if NODE_TYPE == "ps4" else []
-        command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        preview = WORK_DIR / f"{task['task_id']}-preview.jpg"
+        threads = ["-threads", os.getenv("PS4_FFMPEG_THREADS", "6")] if NODE_TYPE == "ps4" else []
+        # Una sola pasada: el MP4 final y, a la vez, un fotograma de vista previa que se renueva cada segundo.
+        command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
                    *cpu_only, "-stream_loop", "-1", "-i", str(video), "-i", str(audio),
-                   "-vf", filters, "-map", "0:v:0", "-map", "1:a:0",
+                   "-filter_complex", f"[0:v]{filters},split=2[v][p];[p]fps=1,scale=270:-2[pv]",
+                   "-map", "[v]", "-map", "1:a:0",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                   "-shortest", "-movflags", "+faststart", str(output)]
-        if NODE_TYPE == "ps4":
-            command[-1:-1] = ["-threads", os.getenv("PS4_FFMPEG_THREADS", "6")]
-        subprocess.run(command, check=True, timeout=float(os.getenv("RENDER_TIMEOUT", "3600" if NODE_TYPE == "ps4" else "900")))
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", *threads,
+                   "-shortest", "-movflags", "+faststart", str(output),
+                   "-map", "[pv]", "-update", "1", "-q:v", "6", "-t", f"{duration:.2f}", str(preview)]
+        timeout = float(os.getenv("RENDER_TIMEOUT", "3600" if NODE_TYPE == "ps4" else "900"))
+        try:
+            run_render(command, duration, task["task_id"], preview, timeout)
+        finally:
+            preview.unlink(missing_ok=True)
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
     raise ValueError(f"Tipo de tarea no implementado: {kind}")
+
+
+def media_duration(path: Path) -> float:
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+        capture_output=True, text=True, check=True, timeout=30)
+    return max(1.0, float(probe.stdout.strip()))
+
+
+def push_live() -> None:
+    """Envía el estado del nodo con el progreso del render; no detiene el render si falla."""
+    if TOKEN.startswith("GS1_"):
+        return
+    metadata = {"benchmark": LAST_BENCHMARK or hardware_benchmark()}
+    if RENDER_LIVE:
+        metadata["render_live"] = dict(RENDER_LIVE)
+    try:
+        api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
+            json={"active_tasks": ACTIVE_TASKS, "status": "busy" if ACTIVE_TASKS else "online", "metadata": metadata})
+    except requests.RequestException:
+        pass
+
+
+def run_render(command: list, duration: float, task_id: str, preview: Path, timeout: float) -> None:
+    """Ejecuta FFmpeg leyendo su progreso (-progress) y lo publica cada pocos segundos."""
+    started = time.time()
+    RENDER_LIVE.clear()
+    RENDER_LIVE.update({"task_id": task_id, "percent": 0.0, "done_s": 0.0, "total_s": round(duration, 2),
+                        "speed": "", "fps": 0.0, "started": started, "preview": ""})
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    killer = threading.Timer(timeout, proc.kill)
+    killer.start()
+    last_push = 0.0
+    try:
+        for line in proc.stdout:
+            key, _, value = line.strip().partition("=")
+            if key in {"out_time_us", "out_time_ms"} and value.lstrip("-").isdigit():
+                done = max(0.0, int(value) / 1_000_000)
+                RENDER_LIVE["done_s"] = round(min(done, duration), 2)
+                RENDER_LIVE["percent"] = round(min(100.0, done / duration * 100), 1)
+            elif key == "speed":
+                RENDER_LIVE["speed"] = value
+            elif key == "fps":
+                try:
+                    RENDER_LIVE["fps"] = float(value)
+                except ValueError:
+                    pass
+            elif key == "progress" and time.time() - last_push >= LIVE_PUSH_SECONDS:
+                if preview.is_file() and 0 < preview.stat().st_size <= PREVIEW_MAX_BYTES:
+                    RENDER_LIVE["preview"] = base64.b64encode(preview.read_bytes()).decode()
+                push_live()
+                last_push = time.time()
+        code = proc.wait()
+        error = proc.stderr.read().strip()
+    finally:
+        killer.cancel()
+        RENDER_LIVE.clear()
+        push_live()
+    if code != 0:
+        raise RuntimeError(f"FFmpeg terminó con código {code}: {error[-400:]}")
 
 
 def heartbeat_loop():
@@ -608,7 +691,11 @@ def heartbeat_loop():
             if TOKEN.startswith("GS1_"):
                 publish_benchmark()
             else:
-                body["metadata"] = {"benchmark": hardware_benchmark()}
+                LAST_BENCHMARK.clear()
+                LAST_BENCHMARK.update(hardware_benchmark())
+                body["metadata"] = {"benchmark": dict(LAST_BENCHMARK)}
+                if RENDER_LIVE:
+                    body["metadata"]["render_live"] = dict(RENDER_LIVE)
             api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat", json=body)
         except requests.RequestException:
             pass

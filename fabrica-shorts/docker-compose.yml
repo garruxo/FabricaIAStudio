@@ -34,12 +34,36 @@ services:
       CLUSTER_TASK_LEASE_SECONDS: ${CLUSTER_TASK_LEASE_SECONDS:-180}
     volumes:
       - ./salida:/app/salida
+      # El panel se sirve desde aquí: los cambios de interfaz no obligan a reiniciar el máster.
+      - ./static:/app/static:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
     restart: "no"
+
+  nodo_kali:
+    # El propio Kali como nodo: guiones con el Ollama del host y montaje final (FFmpeg).
+    build: .
+    command: ["python", "node_agent.py"]
+    environment:
+      MASTER_API_URL: http://maestro:8080
+      MASTER_API_TOKEN: ${MASTER_API_TOKEN:-}
+      NODE_NAME: "Kali · cerebro IA"
+      NODE_ROLE: senior
+      NODE_ID_FILE: /app/salida/.nodo_kali_id
+      NODE_WORK_DIR: /tmp/nodo_kali
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+    volumes:
+      - ./salida:/app/salida
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - maestro
+    restart: unless-stopped
 
   worker_cerebro:
     profiles: ["legacy-local"]
