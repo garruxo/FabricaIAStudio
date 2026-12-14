@@ -143,3 +143,23 @@ def test_model_3d_job_and_agents_endpoint(portal):
     assert jobs[0]["kind"] == "model_3d" and "soporte" in jobs[0]["file"]
     roles = client.get("/api/studio/agents", headers=headers).json()
     assert "fabricacion" in roles["roles"] and roles["protocol"] == agent_roles.PROTOCOL
+
+
+def test_script_split_across_workers_and_master_last(portal, monkeypatch):
+    monkeypatch.setattr(maestro, "_text_slots", lambda: ["node_text", "script", "script"])
+    first = maestro._start_script("cajas fuertes", "ctx", "local", "")
+    with cluster.connect() as db:
+        parts = __import__("json").loads(db.execute("SELECT payload FROM tasks WHERE id=?", (first,)).fetchone()["payload"])["script_parts"]
+        assert len(parts) == 3 and parts[0] == first
+        outs = ['{"titulo":"EL SECRETO","personaje":"Leo","busqueda_video":"safe","escenas":[{"texto":"a b c"},{"texto":"d e"}]}',
+                '{"escenas":[{"texto":"f g"},{"texto":"h i"}]}',
+                '```json\n{"cta":"SÍGUEME YA","escenas":[{"texto":"j k"},{"texto":"l m"}]}\n```']
+        for task_id, out in zip(parts, outs):
+            db.execute("UPDATE tasks SET status='completed',result=? WHERE id=?",
+                       (__import__("json").dumps({"output": out}), task_id))
+        db.commit()
+    maestro._assemble_script(first)
+    from utils import parse_script
+    script = parse_script(maestro._result_text(maestro._workflow_task(first, reviewed=False)))
+    assert script["titulo"] == "EL SECRETO" and script["cta"] == "SÍGUEME YA" and len(script["escenas"]) == 6
+    assert cluster.is_master_node({"name": "Kali · cerebro IA"}) and not cluster.is_master_node({"name": "PS4 Render"})

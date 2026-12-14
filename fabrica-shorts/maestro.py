@@ -837,7 +837,9 @@ def _download_pexels_background(query: str, workflow_id: str) -> str:
 # Motores posibles para cada fase del short, por orden de preferencia. Se usa el primero que tenga
 # algún nodo vivo capaz (PC, PS4 o móvil). Los móviles no tienen motor de montaje (FFmpeg) en la APK,
 # así que el render final solo lo hace un nodo con FFmpeg.
-PHASE_OPTIONS = {"script": ("script",), "audio": ("node_audio", "audio"),
+# Texto: primero los móviles con IA ligera (node_text) para no cargar al Packard Bell, que es el cerebro;
+# el Kali (script) solo escribe si no hay ningún móvil capaz conectado.
+PHASE_OPTIONS = {"script": ("node_text", "script"), "audio": ("node_audio", "audio"),
                  "assets": ("assets", "node_video"), "render": ("render",)}
 
 
@@ -862,7 +864,110 @@ def _phase_kind(phase: str) -> str:
         for kind in options:
             if cluster.live_nodes_for(db, kind):
                 return kind
-    return options[-1] if phase == "audio" else options[0]
+    return options[-1] if phase in {"audio", "script"} else options[0]
+
+
+def _result_text(result: dict) -> str:
+    """Texto de una tarea: los PCs lo devuelven en «output»; los móviles, como archivo .txt."""
+    if result.get("output"):
+        return str(result["output"])
+    file_id = (result.get("artifact") or {}).get("file_id")
+    if not file_id:
+        return ""
+    with cluster.connect() as db:
+        row = db.execute("SELECT path FROM files WHERE id=?", (file_id,)).fetchone()
+    return Path(row["path"]).read_text(encoding="utf-8", errors="ignore") if row else ""
+
+
+SCRIPT_SPLIT_MAX = int(os.getenv("SCRIPT_SPLIT_MAX", "3"))
+SCRIPT_PART_ROLES = ("el GANCHO: escenas que enganchan en los primeros segundos y plantean el misterio",
+                     "el DESARROLLO: datos o pasos concretos y sorprendentes",
+                     "el DESENLACE: la respuesta o giro final que cierra la historia")
+
+
+def _text_slots() -> list[str]:
+    """Nodos-obreros vivos capaces de escribir (sin contar el Packard Bell), como tipos de tarea."""
+    with cluster.connect() as db:
+        phones = len(cluster.live_nodes_for(db, "node_text"))
+        pcs = len([n for n in cluster.live_nodes_for(db, "script") if not cluster.is_master_node(n)])
+    return ["node_text"] * phones + ["script"] * pcs
+
+
+def _json_block(text: str) -> dict:
+    start, end = text.find("{"), text.rfind("}")
+    data = json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+    return data if isinstance(data, dict) else {}
+
+
+def _text_task(kind: str, instruction: str, context: str, title: str, ai_provider: str, ai_model: str,
+               extra: dict | None = None) -> str:
+    if kind == "node_text":
+        payload = {"instruction": instruction + "\n\n" + context, **(extra or {})}
+        return cluster.submit_task(TaskSubmission(kind="node_text", priority=2, payload=payload))["task_id"]
+    task_id = cluster.create_department_task(WorkTaskSubmission(
+        department="script", title=title, instructions=instruction, context=context,
+        priority=2, ai_provider=ai_provider, ai_model=ai_model or SCRIPT_MODEL))["task_id"]
+    if extra:
+        with cluster.connect() as db:
+            row = db.execute("SELECT payload FROM tasks WHERE id=?", (task_id,)).fetchone()
+            db.execute("UPDATE tasks SET payload=? WHERE id=?",
+                       (json.dumps({**json.loads(row["payload"]), **extra}), task_id))
+            db.commit()
+    return task_id
+
+
+def _start_script(topic: str, context: str, ai_provider: str, ai_model: str) -> str:
+    """Guion repartido: con 2+ obreros capaces se trocea por partes (gancho/desarrollo/desenlace) en paralelo;
+    con 0-1 lo escribe un solo nodo. La parte 1 lleva la lista de partes y recibe el guion ensamblado."""
+    slots = _text_slots()[:SCRIPT_SPLIT_MAX]
+    title = f"Guion Short: {topic[:100]}"
+    if len(slots) < 2:
+        kind = slots[0] if slots else "script"
+        return _text_task(kind, SCRIPT_INSTRUCTIONS.format(topic=topic), context, title, ai_provider, ai_model)
+    n = len(slots)
+    roles = SCRIPT_PART_ROLES if n == 3 else (SCRIPT_PART_ROLES[0] + " y " + SCRIPT_PART_ROLES[1],
+                                              SCRIPT_PART_ROLES[2])
+    ids = []
+    for i, (kind, role) in enumerate(zip(slots, roles)):
+        head = ('"titulo" (gancho en mayúsculas, máx. 8 palabras), "subtitulo", "personaje" (narrador inventado), '
+                if i == 0 else "")
+        tail = '"cta" (3 a 6 palabras), ' if i == n - 1 else ""
+        instruction = (f"Escribes la PARTE {i + 1} de {n} del guion de un YouTube Short de 30-40 s sobre: {topic}.\n"
+                       f"Tu parte es {role}. Otros nodos escriben el resto en paralelo; no repitas sus partes.\n"
+                       f"Devuelve SOLO un objeto JSON válido, sin markdown, con: {head}{tail}"
+                       '"escenas": lista de 2 objetos con "texto" (1-2 frases, 12-22 palabras), "etiqueta" '
+                       '(2-5 palabras en mayúsculas) y "busqueda" (2-3 palabras EN INGLÉS para vídeo de fondo)'
+                       + (', "busqueda_video" (2-3 palabras en inglés)' if i == 0 else "")
+                       + ". Español natural, sin emojis.")
+        ids.append(_text_task(kind, instruction, context, f"{title} · parte {i + 1}/{n}", ai_provider, ai_model,
+                              {"script_part": i + 1}))
+    with cluster.connect() as db:
+        row = db.execute("SELECT payload FROM tasks WHERE id=?", (ids[0],)).fetchone()
+        db.execute("UPDATE tasks SET payload=? WHERE id=?",
+                   (json.dumps({**json.loads(row["payload"]), "script_parts": ids}), ids[0]))
+        db.commit()
+    return ids[0]
+
+
+def _assemble_script(first_id: str) -> None:
+    """Si el guion se repartió, espera todas las partes, las une y guarda el guion completo en la parte 1."""
+    with cluster.connect() as db:
+        row = db.execute("SELECT payload,result FROM tasks WHERE id=?", (first_id,)).fetchone()
+    parts = json.loads(row["payload"] or "{}").get("script_parts") if row else None
+    if not parts or json.loads(row["result"] or "{}").get("assembled"):
+        return
+    merged: dict = {"escenas": []}
+    for task_id in parts:
+        data = _json_block(_result_text(_workflow_task(task_id, reviewed=False)))
+        merged["escenas"] += [e for e in data.get("escenas") or [] if isinstance(e, dict)]
+        for key in ("titulo", "subtitulo", "personaje", "cta", "busqueda_video"):
+            if data.get(key) and not merged.get(key):
+                merged[key] = data[key]
+    with cluster.connect() as db:
+        db.execute("UPDATE tasks SET result=? WHERE id=?",
+                   (json.dumps({"output": json.dumps(merged, ensure_ascii=False), "assembled": True,
+                                "parts": parts}, ensure_ascii=False), first_id))
+        db.commit()
 
 
 def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "local", ai_model: str = "",
@@ -873,18 +978,16 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
             row = db.execute("SELECT * FROM shorts_workflows WHERE id=?", (workflow_id,)).fetchone()
         existing = dict(row) if row else {}
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
-        script_task = {"task_id": existing["script_task_id"]} if existing.get("script_task_id") else cluster.create_department_task(WorkTaskSubmission(
-            department="script", title=f"Guion Short: {topic[:100]}",
-            instructions=SCRIPT_INSTRUCTIONS.format(topic=topic),
-            context=("Formato de guía o historia corta: gancho fuerte en la primera escena, datos o pasos "
-                     "concretos en las siguientes y cierre con llamada a la acción. Apto para público general."),
-            priority=2, ai_provider=ai_provider, ai_model=ai_model or SCRIPT_MODEL))
+        script_context = ("Formato de guía o historia corta: gancho fuerte en la primera escena, datos o pasos "
+                          "concretos en las siguientes y cierre con llamada a la acción. Apto para público general.")
+        script_task = {"task_id": existing.get("script_task_id") or _start_script(topic, script_context, ai_provider, ai_model)}
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
+        _assemble_script(script_task["task_id"])
         if require_master_review:
             _workflow_update(workflow_id, stage="APROBACION_GUION")
         script_result = _workflow_task(script_task["task_id"], reviewed=require_master_review)
         from utils import parse_script
-        script = parse_script(script_result.get("output", ""))
+        script = parse_script(_result_text(script_result))
         _workflow_update(workflow_id, stage="AUDIO")
         audio_kind = _phase_kind("audio")
         audio_task = {"task_id": existing["audio_task_id"]} if existing.get("audio_task_id") else cluster.submit_task(TaskSubmission(

@@ -362,6 +362,16 @@ def android_accepts(db, node_id: str, kind: str) -> bool:
     return not deps or ANDROID_DEPARTMENTS[kind] in deps
 
 
+TEXT_KINDS = {"script", "text", "metadata", "review"}
+MASTER_NODE_HINTS = [h.strip().lower() for h in os.getenv("MASTER_NODE_NAMES", "kali,packard").split(",") if h.strip()]
+
+
+def is_master_node(node) -> bool:
+    """Nodos que corren en el propio máster (Packard Bell): último recurso para tareas de texto."""
+    name = str(node["name"] or "").lower()
+    return any(h in name for h in MASTER_NODE_HINTS)
+
+
 def live_nodes_for(db, kind: str) -> list:
     """Nodos vivos ahora mismo capaces de un tipo de tarea (móviles incluidos para los motores node_*)."""
     android = kind in ANDROID_TASKS
@@ -471,6 +481,8 @@ def claim_for(node_id: str, *, android=False):
             score += min(10.0, float(candidate_node["capacity"]) * 2)
             if role == "junior" and kind in JUNIOR_TASKS:
                 score += 12
+            if kind in TEXT_KINDS and is_master_node(candidate_node):
+                score -= 60  # el Packard Bell es el cerebro: escribe solo si no hay otro nodo capaz
             return score
         chosen = None
         for candidate in rows:
