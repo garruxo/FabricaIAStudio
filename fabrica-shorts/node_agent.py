@@ -613,7 +613,7 @@ def execute(task: dict) -> dict:
         audio = fetch_file(audio_id, "voice.mp3", task["task_id"])
         output = WORK_DIR / f"{task['task_id']}-render.mp4"
         subtitle_text = str(payload.get("subtitle_text", "")).strip()
-        filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+        filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
         duration = media_duration(audio)
         if subtitle_text:
             words = subtitle_text.split()
@@ -746,7 +746,9 @@ def run_render(command: list, duration: float, task_id: str, preview: Path, time
         RENDER_LIVE.clear()
         push_live()
     if code != 0:
-        raise RuntimeError(f"FFmpeg terminó con código {code}: {error[-400:]}")
+        noise = ("Terminating thread", "Nothing was written", "Could not open encoder", "Task finished with error")
+        cause = [l for l in error.splitlines() if l.strip() and not any(n in l for n in noise)]
+        raise RuntimeError(f"FFmpeg terminó con código {code}: {' | '.join(cause[:3])[:600] or error[-400:]}")
 
 
 def heartbeat_loop():

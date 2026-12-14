@@ -65,7 +65,7 @@ def build_filter(spec: dict, duration: float, work: Path, videos: list) -> str:
         spans = times if len(videos) == len(scenes) else \
             [(duration * i / len(videos), duration * (i + 1) / len(videos)) for i in range(len(videos))]
         for i, (start, end) in enumerate(spans):
-            chains.append(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+            chains.append(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,"
                           f"boxblur=6:1,eq=brightness=-0.16:saturation=1.25,fps={FPS},"
                           f"trim=duration={max(0.1, end - start):.3f},setpts=PTS-STARTPTS[c{i}]")
         chains.append("".join(f"[c{i}]" for i in range(len(spans))) +
