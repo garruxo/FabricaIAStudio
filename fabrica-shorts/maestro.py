@@ -4,6 +4,7 @@ import re
 import secrets
 import uuid
 import json
+import subprocess
 import time
 import tempfile
 import hashlib
@@ -30,6 +31,7 @@ import cluster
 from cluster import router as cluster_router, WorkTaskSubmission, TaskSubmission
 from intelligence import router as intelligence_router
 from studio_fabrication import router as fabrication_router
+import media_library
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDA_DIR = Path(os.getenv("SALIDA_DIR", "./salida")).resolve()
@@ -92,6 +94,7 @@ async def studio_no_stale_cache(request: Request, call_next):
 app.include_router(cluster_router)
 app.include_router(intelligence_router)
 app.include_router(fabrication_router)
+app.include_router(media_library.router)
 
 
 class ShortRequest(BaseModel):
@@ -99,6 +102,9 @@ class ShortRequest(BaseModel):
     ai_provider: str = Field(default="local", pattern="^(local|cloud)$")
     ai_model: str = Field(default="", max_length=120)
     require_master_review: bool = True
+    personaje: str = Field(default="", pattern=r"^@?[a-z0-9]{0,30}$")    # narrador de la biblioteca
+    voz: str = Field(default="", pattern=r"^([a-z]{2,3}-[A-Za-z0-9-]+Neural)?$")
+    idioma: str = Field(default="", pattern=r"^([a-z]{2})?$")
 
 
 class DeviceTokenRequest(BaseModel):
@@ -790,6 +796,16 @@ def _workflow_task(task_id: str, timeout: int = DISTRIBUTED_TIMEOUT, *, reviewed
     raise TimeoutError(f"Tiempo agotado esperando la tarea {task_id}")
 
 
+def _image_clip(image: Path, target: Path) -> Path | None:
+    """Convierte una imagen fija en un clip vertical de 6 s para usarla de fondo."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    done = subprocess.run(["ffmpeg", "-v", "error", "-y", "-loop", "1", "-i", str(image), "-t", "6", "-r", "30",
+                           "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p",
+                           "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", str(target)],
+                          capture_output=True, timeout=300)
+    return target if done.returncode == 0 and target.is_file() else None
+
+
 def _store_master_file(path: Path, task_id: str) -> str:
     cluster.FILES.mkdir(parents=True, exist_ok=True)
     file_id = str(uuid.uuid4())
@@ -989,8 +1005,12 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
             row = db.execute("SELECT * FROM shorts_workflows WHERE id=?", (workflow_id,)).fetchone()
         existing = dict(row) if row else {}
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
+        options = json.loads(existing.get("options") or "{}")
         script_context = ("Formato de guía o historia corta: gancho fuerte en la primera escena, datos o pasos "
                           "concretos en las siguientes y cierre con llamada a la acción. Apto para público general.")
+        persona = media_library.script_persona(options.get("personaje", ""), options.get("idioma", ""))
+        if persona:
+            script_context += "\n" + persona
         script_task = {"task_id": existing.get("script_task_id") or _start_script(topic, script_context, ai_provider, ai_model)}
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
         _assemble_script(script_task["task_id"])
@@ -999,12 +1019,17 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         script_result = _workflow_task(script_task["task_id"], reviewed=require_master_review)
         from utils import parse_script
         script = parse_script(_result_text(script_result))
+        narrator = media_library.character(options.get("personaje", ""))
+        if narrator:
+            script["personaje"] = narrator["name"]
+        voice = media_library.voice_for(options.get("personaje", ""), options.get("voz", ""),
+                                        options.get("idioma", ""), TTS_VOICE)
         _workflow_update(workflow_id, stage="AUDIO")
         audio_kind = _phase_kind("audio")
         audio_task = {"task_id": existing["audio_task_id"]} if existing.get("audio_task_id") else cluster.submit_task(TaskSubmission(
             kind=audio_kind, priority=2,
             payload=({"instruction": script["locucion"][:4000]} if audio_kind == "node_audio"
-                     else {"text": script["locucion"], "voice": TTS_VOICE})))
+                     else {"text": script["locucion"], "voice": voice})))
         _workflow_update(workflow_id, audio_task_id=audio_task["task_id"])
         if require_master_review:
             _workflow_update(workflow_id, stage="APROBACION_AUDIO")
@@ -1018,8 +1043,13 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         if stock_media.available():
             _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
             queries = [e.get("busqueda") or script["busqueda_video"] for e in script["escenas"]] or [script["busqueda_video"]]
-            for clip in stock_media.clips_for(queries, SALIDA_DIR / workflow_id / "clips"):
-                video_file_ids.append(_store_master_file(clip, workflow_id))
+            folder = SALIDA_DIR / workflow_id / "clips"
+            for index, query in enumerate(queries[:6]):
+                # Un clip por escena; si el banco no tiene vídeo, una imagen de la biblioteca hecha clip.
+                clips = stock_media.clips_for([query], folder / f"escena{index}", limit=1)
+                if not clips:
+                    clips = [_image_clip(img, folder / f"imagen{index}.mp4") for img in media_library.images_for(query)]
+                video_file_ids += [_store_master_file(c, workflow_id) for c in clips if c]
         _workflow_update(workflow_id, stage="RENDER")
         render_task = {"task_id": existing["render_task_id"]} if existing.get("render_task_id") else cluster.submit_task(TaskSubmission(
             kind="render",
@@ -1061,9 +1091,10 @@ def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks)
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM evolution_holds WHERE device='*'").fetchone():
             raise HTTPException(409, "Hay mantenimiento de EVOLUTION en curso.")
-        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at,require_review)
-                      VALUES(?,?,'QUEUED','EN_COLA',?,?,?)""",
-                   (workflow_id, request.tema.strip(), now, now, int(request.require_master_review)))
+        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at,require_review,options)
+                      VALUES(?,?,'QUEUED','EN_COLA',?,?,?,?)""",
+                   (workflow_id, request.tema.strip(), now, now, int(request.require_master_review),
+                    json.dumps({"personaje": request.personaje.lstrip("@"), "voz": request.voz, "idioma": request.idioma})))
         db.commit()
     background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model,
                         request.require_master_review)

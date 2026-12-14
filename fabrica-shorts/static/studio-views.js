@@ -167,6 +167,7 @@ async function viewProjects(box) {
       <button class="act" data-dep="${esc(d.id)}" ${d.id === "shorts" ? "" : "disabled title=\"Este departamento aún no tiene lógica de producción en el máster.\""}>Preparar tarea →</button></article>`).join("")}</div>
     <form id="new-short" class="newp" hidden><h3>Nuevo short distribuido</h3>
       <label>Tema del vídeo <textarea id="ns-tema" rows="2" minlength="3" maxlength="500" required placeholder="Ej.: 3 curiosidades sobre el océano profundo"></textarea></label>
+      <div id="ns-lib"></div>
       <label class="chk"><input type="checkbox" id="ns-review" checked> Revisar en el máster antes de publicar</label>
       <button class="act" id="ns-go">🎬 Lanzar producción</button></form>
     <h3>Producciones</h3>${pr.projects.length ? `<table class="vt"><thead><tr><th>Tema</th><th>Estado</th><th>Etapa</th><th>Creado</th><th></th></tr></thead><tbody>${
@@ -175,10 +176,15 @@ async function viewProjects(box) {
         <td>${p.has_video ? `<button class="mini" data-dl="${esc(p.id)}">Descargar</button>` : ""}</td></tr>`).join("")}</tbody></table>`
       : '<p class="muted">Aún no hay producciones.</p>'}`;
   box.querySelector('[data-dep="shorts"]')?.addEventListener("click", () => { const f = box.querySelector("#new-short"); f.hidden = false; box.querySelector("#ns-tema").focus(); });
+  api("/api/studio/library").then(lib => {
+    box.querySelector("#ns-lib").innerHTML = `<label>Narrador <select id="ns-pj"><option value="">Por defecto</option>${lib.characters.map(c => `<option value="${esc(c.handle)}">${esc(c.name)} · ${esc(lib.languages[c.lang] || c.lang)}${c.genre ? " · " + esc(c.genre) : ""}</option>`).join("")}</select></label>
+      <label>Idioma <select id="ns-lang"><option value="">Del narrador (o español)</option>${Object.entries(lib.languages).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>`;
+  }).catch(() => {});
   box.querySelector("#new-short").onsubmit = async e => {
     e.preventDefault(); box.querySelector("#ns-go").disabled = true;
     try {
-      await send("/crear-short-distribuido", "POST", {tema: box.querySelector("#ns-tema").value.trim(), require_master_review: box.querySelector("#ns-review").checked});
+      await send("/crear-short-distribuido", "POST", {tema: box.querySelector("#ns-tema").value.trim(), require_master_review: box.querySelector("#ns-review").checked,
+        personaje: box.querySelector("#ns-pj")?.value || "", idioma: box.querySelector("#ns-lang")?.value || ""});
       say("Producción en cola. La verás en el panel de Producción."); refreshView();
     } catch (err) { say(err.message, true); box.querySelector("#ns-go").disabled = false; }
   };

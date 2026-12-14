@@ -174,3 +174,16 @@ def test_presets_and_library():
     code, args = fp.library_args("caja", {"ancho": 999, "alto": 30})
     assert "ancho=210" in args and "alto=30.0" in args and "cube" in code
     assert set(fp.catalog()["library"]) == set(fp.LIBRARY)
+
+
+def test_media_library_characters_and_voices(monkeypatch, tmp_path):
+    import media_library as ml
+    monkeypatch.setattr(ml, "CUSTOM_CHARACTERS", tmp_path / "pj.json")
+    monkeypatch.setattr(ml, "voices", lambda: [{"id": "es-ES-AlvaroNeural", "lang": "es"}, {"id": "en-US-GuyNeural", "lang": "en"},
+                                               {"id": "pt-BR-AntonioNeural", "lang": "pt"}])
+    assert "Max" in ml.script_persona("@max") and "inglés" in ml.script_persona("max")
+    assert ml.voice_for("max") == "en-US-GuyNeural" and ml.voice_for(lang="pt") == "pt-BR-AntonioNeural"
+    assert ml.voice_for(voice="xx-XX-NopeNeural") == "es-ES-AlvaroNeural"
+    item = ml.add_character(ml.Character(name="Nora", voice="en-US-GuyNeural", tone="terror pausado"))
+    assert ml.character("nora")["voice"] == "en-US-GuyNeural" and item["lang"] == "en"
+    assert ml.delete_character("nora") == {"deleted": "nora"}
