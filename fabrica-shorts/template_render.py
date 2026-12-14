@@ -15,6 +15,30 @@ import textwrap
 from pathlib import Path
 
 W, H, FPS = 1080, 1920, 30
+
+
+def fit(w: int = W, h: int = H, fps: int = FPS) -> str:
+    """Iguala cualquier vídeo de entrada (resolución, orientación, fps, proporción de píxel, 8/10 bits)
+    al formato de salida, para que FFmpeg pueda unir clips de origen distinto sin fallar."""
+    return (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,"
+            f"fps={fps},format=yuv420p")
+
+
+def usable_clips(videos: list) -> list:
+    """Solo los clips que FFmpeg puede leer y que tienen imagen; los rotos o sin vídeo se descartan."""
+    import subprocess
+    good = []
+    for v in videos:
+        try:
+            probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                    "stream=width,height", "-of", "csv=p=0", str(v)],
+                                   capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        dims = probe.stdout.strip().split(",")
+        if probe.returncode == 0 and len(dims) >= 2 and all(d.strip().isdigit() and int(d) > 0 for d in dims[:2]):
+            good.append(v)
+    return good
 FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -65,8 +89,8 @@ def build_filter(spec: dict, duration: float, work: Path, videos: list) -> str:
         spans = times if len(videos) == len(scenes) else \
             [(duration * i / len(videos), duration * (i + 1) / len(videos)) for i in range(len(videos))]
         for i, (start, end) in enumerate(spans):
-            chains.append(f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,"
-                          f"boxblur=6:1,eq=brightness=-0.16:saturation=1.25,fps={FPS},"
+            chains.append(f"[{i}:v]{fit()},"
+                          f"boxblur=6:1,eq=brightness=-0.16:saturation=1.25,"
                           f"trim=duration={max(0.1, end - start):.3f},setpts=PTS-STARTPTS[c{i}]")
         chains.append("".join(f"[c{i}]" for i in range(len(spans))) +
                       f"concat=n={len(spans)}:v=1:a=0,format=yuv420p,trim=duration={duration:.2f}[bg]")

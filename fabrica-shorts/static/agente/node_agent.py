@@ -613,7 +613,10 @@ def execute(task: dict) -> dict:
         audio = fetch_file(audio_id, "voice.mp3", task["task_id"])
         output = WORK_DIR / f"{task['task_id']}-render.mp4"
         subtitle_text = str(payload.get("subtitle_text", "")).strip()
-        filters = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
+        import template_render
+        if not template_render.usable_clips([video]):
+            raise RuntimeError("El vídeo de fondo está dañado o no tiene imagen; vuelve a lanzar la fase de recursos.")
+        filters = template_render.fit()
         duration = media_duration(audio)
         if subtitle_text:
             words = subtitle_text.split()
@@ -654,7 +657,7 @@ def execute(task: dict) -> dict:
                    "-filter_complex", f"[0:v]{filters},split=2[v][p];[p]fps=1,scale=270:-2[pv]",
                    "-map", "[v]", "-map", "1:a:0",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", *threads,
+                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", *threads,
                    "-shortest", "-movflags", "+faststart", str(output),
                    "-map", "[pv]", "-update", "1", "-q:v", "6", "-t", f"{duration:.2f}", str(preview)]
         timeout = float(os.getenv("RENDER_TIMEOUT", "3600" if NODE_TYPE == "ps4" else "900"))
@@ -672,6 +675,7 @@ def render_template(task: dict, payload: dict) -> dict:
     task_id = task["task_id"]
     audio = fetch_file(payload["audio_file_id"], f"{task_id}-voice.audio", task_id)
     videos = [fetch_file(fid, f"{task_id}-clip{i}.mp4", task_id) for i, fid in enumerate(payload.get("video_file_ids") or [])]
+    videos = template_render.usable_clips(videos)   # un clip roto no tumba el render: se usa el resto o el fondo animado
     work = WORK_DIR / f"{task_id}-tpl"
     work.mkdir(parents=True, exist_ok=True)
     output, preview = WORK_DIR / f"{task_id}-render.mp4", WORK_DIR / f"{task_id}-preview.jpg"
