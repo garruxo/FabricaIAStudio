@@ -35,6 +35,7 @@ NODE_ID_FILE = Path(os.getenv("NODE_ID_FILE", ".node_id"))
 NODE_TYPE = os.getenv("NODE_TYPE", "standard").lower()
 # Nodo PS4 (GENESIS-LIVERPOOL paso 6): se registra como senior pero solo acepta render FFmpeg por CPU.
 PS4_KINDS = {"video", "render"}
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "2400"))     # CPUs viejas: un guion con 3B puede tardar 20+ min
 PS4_MAX_TEMP_C = float(os.getenv("PS4_MAX_TEMP_C", "75"))
 ROLE = "senior" if NODE_TYPE == "ps4" else os.getenv("NODE_ROLE", "junior").lower()
 NAME = os.getenv("NODE_NAME", socket.gethostname())
@@ -435,7 +436,7 @@ def local_llm(system: str, user: str, model_hint: str = "") -> str:
     model = (installed_model(model_hint) or selected_model() or
              discover_ai(bench["ram_available_mb"], bench["disk_free_gb"], bench["vram_mb"], bench["cpu_cores"], [])["recommended_model"])
     ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-    response = requests.post(ollama + "/api/chat", timeout=600, json={
+    response = requests.post(ollama + "/api/chat", timeout=LLM_TIMEOUT, json={
         "model": model, "stream": False, "options": {"temperature": 0.2, "num_ctx": 4096},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     response.raise_for_status()
@@ -497,7 +498,7 @@ def execute(task: dict) -> dict:
         }
         if kind == "script":
             request_body["format"] = "json"
-        response = requests.post(ollama + "/api/chat", json=request_body, timeout=600)
+        response = requests.post(ollama + "/api/chat", json=request_body, timeout=LLM_TIMEOUT)
         response.raise_for_status()
         answer = response.json().get("message", {}).get("content", "").strip()
         if not answer:
