@@ -69,11 +69,12 @@ def _resume_interrupted_workflows():
     import threading
     try:
         with cluster.connect() as db:
-            rows = db.execute("SELECT id,topic FROM shorts_workflows WHERE status IN ('QUEUED','RUNNING')").fetchall()
+            rows = db.execute("SELECT id,topic,require_review FROM shorts_workflows WHERE status IN ('QUEUED','RUNNING')").fetchall()
     except Exception:
         return
     for row in rows:
-        threading.Thread(target=run_distributed_short, args=(row["id"], row["topic"]), daemon=True,
+        threading.Thread(target=run_distributed_short, args=(row["id"], row["topic"]),
+                         kwargs={"require_master_review": bool(row["require_review"])}, daemon=True,
                          name="short-" + row["id"][:8]).start()
 
 
@@ -946,9 +947,9 @@ def lanzar_short_distribuido(request: ShortRequest, background: BackgroundTasks)
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM evolution_holds WHERE device='*'").fetchone():
             raise HTTPException(409, "Hay mantenimiento de EVOLUTION en curso.")
-        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at)
-                      VALUES(?,?,'QUEUED','EN_COLA',?,?)""",
-                   (workflow_id, request.tema.strip(), now, now))
+        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,created_at,updated_at,require_review)
+                      VALUES(?,?,'QUEUED','EN_COLA',?,?,?)""",
+                   (workflow_id, request.tema.strip(), now, now, int(request.require_master_review)))
         db.commit()
     background.add_task(run_distributed_short, workflow_id, request.tema.strip(), request.ai_provider, request.ai_model,
                         request.require_master_review)

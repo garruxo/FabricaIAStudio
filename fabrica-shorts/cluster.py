@@ -167,6 +167,8 @@ def connect() -> sqlite3.Connection:
     workflow_columns = {row["name"] for row in db.execute("PRAGMA table_info(shorts_workflows)").fetchall()}
     if "assets_task_id" not in workflow_columns:
         db.execute("ALTER TABLE shorts_workflows ADD COLUMN assets_task_id TEXT")
+    if "require_review" not in workflow_columns:      # se recuerda al reanudar tras reiniciar el máster
+        db.execute("ALTER TABLE shorts_workflows ADD COLUMN require_review INTEGER NOT NULL DEFAULT 1")
     db.execute("""CREATE TABLE IF NOT EXISTS master_task_reviews (
         task_id TEXT PRIMARY KEY, node_id TEXT, decision TEXT NOT NULL,
         feedback TEXT NOT NULL, updated_at REAL NOT NULL)""")
