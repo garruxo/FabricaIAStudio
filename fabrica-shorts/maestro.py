@@ -23,6 +23,7 @@ from worker import app as celery_app, generar_guion, generar_audio_y_subs, rende
 import autolink
 import master_link
 import synapse
+import stock_media
 import sentinel
 import telemetry
 import cluster
@@ -724,6 +725,20 @@ def descargar_short(job_id: str):
 
 
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "").strip()
+SCRIPT_MODEL = os.getenv("SCRIPT_MODEL", "qwen2.5:3b").strip()
+SHORT_CHANNEL = os.getenv("SHORT_CHANNEL", "GÉNESIS · Fábrica IA").strip()
+SCRIPT_INSTRUCTIONS = (
+    "Escribe el guion de un YouTube Short vertical de 30 a 40 segundos sobre: {topic}.\n"
+    "Devuelve SOLO un objeto JSON válido, sin markdown, con estas claves:\n"
+    '- "titulo": titular gancho en mayúsculas, máximo 8 palabras;\n'
+    '- "subtitulo": una línea corta de contexto (serie, capítulo o tema);\n'
+    '- "personaje": nombre del personaje que narra (inventado, original);\n'
+    '- "escenas": lista de 5 a 7 objetos con "texto" (lo que dice el personaje: 1 o 2 frases, 12 a 22 palabras), '
+    '"etiqueta" (2 a 5 palabras en mayúsculas que resumen la escena) y "busqueda" (2 o 3 palabras EN INGLÉS '
+    "para buscar un vídeo de fondo de esa escena);\n"
+    '- "cta": llamada a la acción final de 3 a 6 palabras;\n'
+    '- "busqueda_video": 2 o 3 palabras en inglés para el fondo general.\n'
+    "En total la locución debe sumar entre 90 y 120 palabras. Español natural, frases claras, sin emojis.")
 DISTRIBUTED_TIMEOUT = int(os.getenv("DISTRIBUTED_WORKFLOW_TIMEOUT", "3600"))
 
 
@@ -825,6 +840,21 @@ PHASE_OPTIONS = {"script": ("script",), "audio": ("node_audio", "audio"),
                  "assets": ("assets", "node_video"), "render": ("render",)}
 
 
+def _template_render_node() -> str:
+    """Nodo vivo que sabe montar la plantilla (agente nuevo); la PS4 primero, luego el que tenga más CPU."""
+    with cluster.connect() as db:
+        nodes = cluster.live_nodes_for(db, "render")
+    best = []
+    for node in nodes:
+        node = dict(node)
+        meta = json.loads(node.get("metadata") or "{}")
+        bench = meta.get("benchmark") if isinstance(meta, dict) else {}
+        tools = (bench or {}).get("tools") or []
+        if "plantilla" in tools:
+            best.append(("ps4" not in str(node.get("name", "")).lower(), -int((bench or {}).get("cpu_cores") or 0), node["id"]))
+    return sorted(best)[0][2] if best else ""
+
+
 def _phase_kind(phase: str) -> str:
     options = PHASE_OPTIONS[phase]
     with cluster.connect() as db:
@@ -844,11 +874,10 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         _workflow_update(workflow_id, status="RUNNING", stage="GUION")
         script_task = {"task_id": existing["script_task_id"]} if existing.get("script_task_id") else cluster.create_department_task(WorkTaskSubmission(
             department="script", title=f"Guion Short: {topic[:100]}",
-            instructions=("Escribe un guion original para un YouTube Short vertical de unos 45 segundos "
-                          f"sobre: {topic}. Devuelve SOLO un JSON válido con las claves "
-                          "titulo, locucion y busqueda_video. Sin markdown."),
-            context="La locución debe ser breve, natural y apta para público general.",
-            priority=2, ai_provider=ai_provider, ai_model=ai_model))
+            instructions=SCRIPT_INSTRUCTIONS.format(topic=topic),
+            context=("Formato de guía o historia corta: gancho fuerte en la primera escena, datos o pasos "
+                     "concretos en las siguientes y cierre con llamada a la acción. Apto para público general."),
+            priority=2, ai_provider=ai_provider, ai_model=ai_model or SCRIPT_MODEL))
         _workflow_update(workflow_id, script_task_id=script_task["task_id"])
         if require_master_review:
             _workflow_update(workflow_id, stage="APROBACION_GUION")
@@ -868,24 +897,24 @@ def run_distributed_short(workflow_id: str, topic: str, ai_provider: str = "loca
         audio_file_id = (audio_result.get("artifact") or {}).get("file_id")
         if not audio_file_id:
             raise RuntimeError("El nodo Senior no devolvió el archivo de audio.")
-        _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
-        assets_kind = _phase_kind("assets")
-        assets_task = {"task_id": existing["assets_task_id"]} if existing.get("assets_task_id") else cluster.submit_task(TaskSubmission(
-            kind=assets_kind, priority=2,
-            payload=({"instruction": (script.get("titulo") or topic)[:300]} if assets_kind == "node_video"
-                     else {"query": script["busqueda_video"]})))
-        _workflow_update(workflow_id, assets_task_id=assets_task["task_id"])
-        if require_master_review:
-            _workflow_update(workflow_id, stage="APROBACION_RECURSOS")
-        assets_result = _workflow_task(assets_task["task_id"], reviewed=require_master_review)
-        video_file_id = (assets_result.get("artifact") or {}).get("file_id")
-        if not video_file_id:
-            raise RuntimeError("El nodo Senior no devolvió el recurso de vídeo.")
+        # Fondos: clips de Pixabay/Pexels, uno por escena, descargados por el máster. Sin clave, la plantilla
+        # usa su fondo animado propio.
+        video_file_ids = []
+        if stock_media.available():
+            _workflow_update(workflow_id, stage="BUSCANDO_VÍDEO_EN_NODO")
+            queries = [e.get("busqueda") or script["busqueda_video"] for e in script["escenas"]] or [script["busqueda_video"]]
+            for clip in stock_media.clips_for(queries, SALIDA_DIR / workflow_id / "clips"):
+                video_file_ids.append(_store_master_file(clip, workflow_id))
         _workflow_update(workflow_id, stage="RENDER")
         render_task = {"task_id": existing["render_task_id"]} if existing.get("render_task_id") else cluster.submit_task(TaskSubmission(
             kind="render",
-            payload={"video_file_id": video_file_id, "audio_file_id": audio_file_id,
-                     "subtitle_text": script["locucion"]},
+            payload={"audio_file_id": audio_file_id, "video_file_ids": video_file_ids,
+                     "target_node_id": _template_render_node() or None,
+                     # Compatibilidad con agentes viejos sin plantilla: montaje simple con el primer clip.
+                     "video_file_id": video_file_ids[0] if video_file_ids else None,
+                     "subtitle_text": script["locucion"],
+                     "template": {k: script[k] for k in ("titulo", "subtitulo", "personaje", "escenas", "locucion", "cta")}
+                                 | {"canal": SHORT_CHANNEL}},
             priority=2))
         _workflow_update(workflow_id, render_task_id=render_task["task_id"])
         render_result = _workflow_task(render_task["task_id"])
@@ -988,10 +1017,18 @@ def studio_overview():
                                          LEFT JOIN nodes n ON n.id=t.assigned_node
                                          LEFT JOIN master_task_reviews r ON r.task_id=t.id
                                          WHERE t.id=?""", (row[column],)).fetchone()
-                stages.append({"kind": kind, "task_id": row[column],
-                               "status": task["status"] if task else None,
-                               "node_name": task["node_name"] if task else None,
-                               "review": task["review"] if task else None})
+                stage = {"kind": kind, "task_id": row[column],
+                         "status": task["status"] if task else None,
+                         "node_name": task["node_name"] if task else None,
+                         "review": task["review"] if task else None}
+                if kind == "assets" and not row[column]:
+                    # Los fondos los descarga el máster (Pixabay/Pexels) o los pone la plantilla: sin tarea.
+                    stage.update(engine="master", node_name="Máster · " + (stock_media.provider_name() or "fondo animado"))
+                    if row["stage"] in ("RENDER", "FINALIZADO") or row["status"] == "COMPLETED":
+                        stage.update(status="completed", review="approved")
+                    elif row["stage"] == "BUSCANDO_VÍDEO_EN_NODO":
+                        stage["status"] = "running"
+                stages.append(stage)
             project = {"id": row["id"], "topic": row["topic"], "status": row["status"],
                        "stage": row["stage"], "error": row["error"], "created_at": row["created_at"],
                        "updated_at": row["updated_at"], "stages": stages,
@@ -1007,7 +1044,7 @@ def studio_overview():
         missing = cluster.kinds_without_node(db, pending_kinds)
         if project and project["status"] in ("QUEUED", "RUNNING"):
             for stage in project["stages"]:
-                if stage["status"] == "completed":
+                if stage["status"] == "completed" or stage.get("engine") == "master":
                     continue
                 actual = db.execute("SELECT kind FROM tasks WHERE id=?", (stage["task_id"],)).fetchone() if stage["task_id"] else None
                 options = (actual["kind"],) if actual else PHASE_OPTIONS[stage["kind"]]
@@ -1017,6 +1054,7 @@ def studio_overview():
         # Los motores de móvil se muestran con el nombre de su fase.
         alias = {"node_audio": "audio", "node_video": "assets", "node_text": "script", "node_image": "assets"}
         data["missing_nodes"] = list(dict.fromkeys(alias.get(k, k) for k in missing))
+        data["stock_provider"] = stock_media.provider_name()
         if project and project["status"] == "RUNNING":
             for stage in project["stages"]:
                 if stage["status"] == "completed" and stage["review"] is None:

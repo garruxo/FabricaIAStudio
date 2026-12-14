@@ -11,18 +11,24 @@ def format_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 
-def parse_script(raw: str) -> dict[str, str]:
+def parse_script(raw: str) -> dict:
+    """Guion del short. Acepta el formato por escenas (titulo, subtitulo, personaje, escenas[{texto,
+    etiqueta, busqueda}], cta, busqueda_video) y el antiguo (titulo, locucion, busqueda_video)."""
     data: Any = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("El guion debe ser un objeto JSON")
-    required = ("titulo", "locucion", "busqueda_video")
-    cleaned: dict[str, str] = {}
-    for key in required:
-        value = data.get(key)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"Campo obligatorio inválido: {key}")
-        cleaned[key] = value.strip()
-    cleaned["titulo"] = cleaned["titulo"][:120]
-    cleaned["locucion"] = cleaned["locucion"][:6000]
-    cleaned["busqueda_video"] = cleaned["busqueda_video"][:100]
-    return cleaned
+    clean = lambda v, n: " ".join(str(v).split())[:n] if isinstance(v, (str, int, float)) else ""
+    escenas = []
+    for item in data.get("escenas") or []:
+        if isinstance(item, dict) and clean(item.get("texto"), 600):
+            escenas.append({"texto": clean(item.get("texto"), 600), "etiqueta": clean(item.get("etiqueta"), 40),
+                            "busqueda": clean(item.get("busqueda") or item.get("busqueda_video"), 100)})
+    escenas = escenas[:10]
+    locucion = " ".join(e["texto"] for e in escenas) or clean(data.get("locucion"), 6000)
+    titulo = clean(data.get("titulo"), 120)
+    if not titulo or not locucion:
+        raise ValueError("El guion necesita titulo y escenas (o locucion).")
+    return {"titulo": titulo, "subtitulo": clean(data.get("subtitulo"), 80),
+            "personaje": clean(data.get("personaje"), 28) or "Narrador",
+            "escenas": escenas, "locucion": locucion, "cta": clean(data.get("cta"), 60),
+            "busqueda_video": clean(data.get("busqueda_video"), 100) or (escenas[0]["busqueda"] if escenas else titulo)}

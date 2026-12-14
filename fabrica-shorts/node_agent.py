@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import os
 import platform
 import socket
@@ -66,6 +67,17 @@ def api(method: str, path: str, **kwargs):
     response.raise_for_status()
     return response
 
+
+
+def installed_model(name: str) -> str:
+    """El modelo pedido por la tarea, solo si este nodo lo tiene ya descargado en Ollama."""
+    if not name:
+        return ""
+    try:
+        tags = requests.get(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/tags", timeout=5).json()
+        return name if any(m.get("name") == name for m in tags.get("models", [])) else ""
+    except (requests.RequestException, ValueError):
+        return ""
 
 
 def selected_model() -> str:
@@ -132,6 +144,8 @@ def hardware_benchmark() -> dict:
     tools = [name for name in ("ffmpeg", "ffprobe", "ollama") if shutil.which(name)]
     if importlib.util.find_spec("edge_tts"):
         tools.append("edge-tts")
+    if "ffmpeg" in tools and (Path(__file__).resolve().parent / "template_render.py").exists():
+        tools.append("plantilla")   # sabe montar la plantilla gráfica de shorts
     if os.getenv("PEXELS_API_KEY", "").strip():
         tools.append("pexels")
     gpu_name, vram, gpu, gpu_utilization = "", 0, False, None
@@ -427,9 +441,9 @@ def execute(task: dict) -> dict:
             raise ValueError(f"La tarea {kind} requiere instrucciones.")
         context = str(payload.get("context", "")).strip()
         ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-        model = selected_model() or discover_ai(hardware_benchmark()["ram_available_mb"], hardware_benchmark()["disk_free_gb"], hardware_benchmark()["vram_mb"], hardware_benchmark()["cpu_cores"], [])["recommended_model"]
+        model = installed_model(str(payload.get("ai_model") or "")) or selected_model() or discover_ai(hardware_benchmark()["ram_available_mb"], hardware_benchmark()["disk_free_gb"], hardware_benchmark()["vram_mb"], hardware_benchmark()["cpu_cores"], [])["recommended_model"]
         system = {
-            "script": "Eres guionista profesional. Devuelve SOLO un objeto JSON válido con las claves titulo, locucion y busqueda_video. Sin markdown ni texto adicional. Crea guiones originales y breves para Shorts verticales de unos 45 segundos.",
+            "script": "Eres guionista profesional de Shorts verticales. Devuelve SOLO un objeto JSON válido con exactamente las claves que pide el encargo. Sin markdown ni texto adicional. Guiones originales, concretos y con ritmo.",
             "marketing": "Eres especialista en marketing digital. Diseña campañas, públicos, mensajes y métricas.",
             "development": "Eres ingeniero de software. Propón soluciones mantenibles, seguras y comprobables.",
             "rnd": "Eres investigador de I+D. Formula hipótesis, experimentos seguros y criterios verificables.",
@@ -453,7 +467,7 @@ def execute(task: dict) -> dict:
             "model": model, "stream": False,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": prompt + "\\n\\nContexto:\\n" + context}],
-            "options": {"temperature": 0.4},
+            "options": {"temperature": 0.7 if kind == "script" else 0.4, "num_ctx": 4096},
         }
         if kind == "script":
             request_body["format"] = "json"
@@ -563,6 +577,8 @@ def execute(task: dict) -> dict:
     if kind in {"video", "render"}:
         if ROLE not in {"senior", "auto"}:
             raise RuntimeError("Renderizado requiere capacidades Senior o Auto.")
+        if isinstance(payload.get("template"), dict):
+            return render_template(task, payload)
         video_id, audio_id = payload.get("video_file_id"), payload.get("audio_file_id")
         if not video_id or not audio_id:
             raise ValueError("Render requiere video_file_id y audio_file_id.")
@@ -621,6 +637,28 @@ def execute(task: dict) -> dict:
             preview.unlink(missing_ok=True)
         return {"artifact": upload_file(output, task["task_id"]), "processed_by": NAME}
     raise ValueError(f"Tipo de tarea no implementado: {kind}")
+
+
+def render_template(task: dict, payload: dict) -> dict:
+    """Short con la plantilla gráfica: 1080x1920, 30 fps, AAC estéreo 48 kHz; fondo de clips o animado."""
+    import template_render
+    task_id = task["task_id"]
+    audio = fetch_file(payload["audio_file_id"], f"{task_id}-voice.audio", task_id)
+    videos = [fetch_file(fid, f"{task_id}-clip{i}.mp4", task_id) for i, fid in enumerate(payload.get("video_file_ids") or [])]
+    work = WORK_DIR / f"{task_id}-tpl"
+    work.mkdir(parents=True, exist_ok=True)
+    output, preview = WORK_DIR / f"{task_id}-render.mp4", WORK_DIR / f"{task_id}-preview.jpg"
+    duration = media_duration(audio) + 0.6          # pequeño respiro final con el botón en pantalla
+    extra = ["-threads", os.getenv("PS4_FFMPEG_THREADS", "6")] if NODE_TYPE == "ps4" else []
+    command = template_render.command(payload["template"], videos, audio, output, preview, duration, work, extra)
+    timeout = float(os.getenv("RENDER_TIMEOUT", "3600" if NODE_TYPE == "ps4" else "1800"))
+    try:
+        run_render(command, duration, task_id, preview, timeout)
+    finally:
+        preview.unlink(missing_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
+    return {"artifact": upload_file(output, task_id), "processed_by": NAME, "template": True,
+            "clips": len(videos)}
 
 
 def media_duration(path: Path) -> float:
@@ -702,8 +740,45 @@ def heartbeat_loop():
         time.sleep(20)
 
 
+AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py")
+UPDATE_EVERY = 300.0
+
+
+def self_update() -> bool:
+    """Baja del máster las versiones nuevas del agente (manifest con sha256) y devuelve True si cambió algo.
+    Solo en nodos que ejecutan este archivo directamente (PC, PS4); el contenedor del Kali se reconstruye."""
+    if os.getenv("AGENT_AUTO_UPDATE", "1") != "1" or Path("/.dockerenv").exists():
+        return False
+    try:
+        manifest = SESSION.get(API + "/static/agente/manifest.json", timeout=10).json()
+    except (requests.RequestException, ValueError):
+        return False
+    here, changed = Path(__file__).resolve().parent, False
+    for name in AGENT_FILES:
+        want = str(manifest.get(name, ""))
+        local = here / name
+        have = hashlib.sha256(local.read_bytes()).hexdigest() if local.exists() else ""
+        if not want or want == have:
+            continue
+        try:
+            body = SESSION.get(API + "/static/agente/" + name, timeout=30).content
+        except requests.RequestException:
+            return False
+        if hashlib.sha256(body).hexdigest() != want:
+            return False
+        tmp = local.with_suffix(".new")
+        tmp.write_bytes(body)
+        tmp.replace(local)
+        changed = True
+        print(f"[UPDATE] {name} actualizado desde el máster.", flush=True)
+    return changed
+
+
 def main():
     global ACTIVE_TASKS
+    if self_update():
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+    last_update_check = time.time()
     if not TOKEN:
         raise SystemExit("Falta MASTER_API_TOKEN.")
     if ROLE not in {"senior", "junior", "auto"}:
@@ -716,6 +791,10 @@ def main():
         try:
             task = api("GET", f"/api/cluster/nodes/{NODE_ID}/tasks/next").json().get("task")
             if not task:
+                if time.time() - last_update_check > UPDATE_EVERY:
+                    last_update_check = time.time()
+                    if self_update():
+                        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
                 api("POST", f"/api/cluster/nodes/{NODE_ID}/heartbeat",
                     json={"active_tasks": 0, "status": "online"})
                 time.sleep(POLL_SECONDS)
