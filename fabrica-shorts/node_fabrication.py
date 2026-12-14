@@ -187,6 +187,59 @@ def _ff_configured() -> bool:
     return bool(FLASHFORGE_IP and FLASHFORGE_SERIAL and FLASHFORGE_CHECK_CODE)
 
 
+FF_ENV_FILE = Path(os.getenv("FLASHFORGE_ENV_FILE", str(Path.home() / ".genesis-taller.env")))
+FF_RESCAN_EVERY = 300
+_ff_last_scan = 0.0
+
+
+def _ff_serial_at(ip: str) -> str:
+    """Número de serie que anuncia una FlashForge por su puerto 8899 (sin clave); "" si no es una."""
+    import socket
+    try:
+        with socket.create_connection((ip, 8899), timeout=0.6) as sock:
+            sock.settimeout(1.5)
+            sock.sendall(b"~M601 S1\r\n")
+            sock.recv(1024)
+            sock.sendall(b"~M115\r\n")
+            reply = sock.recv(2048).decode("ascii", "ignore")
+    except OSError:
+        return ""
+    found = re.search(r"SN:\s*(\S+)", reply)
+    return found.group(1) if found else ""
+
+
+def _ff_rediscover() -> bool:
+    """Si la impresora cambió de IP (router/DHCP), la busca en la red por su número de serie y guarda la nueva."""
+    global FLASHFORGE_IP, _ff_last_scan
+    import socket
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    if time.time() - _ff_last_scan < FF_RESCAN_EVERY or FLASHFORGE_IP.count(".") != 3:
+        return False
+    _ff_last_scan = time.time()
+    prefix = FLASHFORGE_IP.rsplit(".", 1)[0]
+
+    def probe(n: int) -> str:
+        ip = f"{prefix}.{n}"
+        try:
+            socket.create_connection((ip, 8899), timeout=0.4).close()
+        except OSError:
+            return ""
+        return ip if _ff_serial_at(ip) == FLASHFORGE_SERIAL else ""
+    with ThreadPoolExecutor(64) as pool:
+        hit = next((ip for ip in pool.map(probe, range(1, 255)) if ip), "")
+    if not hit or hit == FLASHFORGE_IP:
+        return False
+    FLASHFORGE_IP = hit
+    try:
+        if FF_ENV_FILE.is_file():
+            text = re.sub(r"(?m)^FLASHFORGE_IP=.*$", f"FLASHFORGE_IP={hit}", FF_ENV_FILE.read_text(encoding="utf-8"))
+            FF_ENV_FILE.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
 def _ff_url(path: str) -> str:
     return f"http://{FLASHFORGE_IP}:{FLASHFORGE_PORT}{path}"
 
@@ -216,9 +269,15 @@ def flashforge_status() -> dict | None:
     try:
         detail = _ff_reply(requests.post(_ff_url("/detail"), json=_ff_auth(), timeout=5)).get("detail") or {}
     except requests.RequestException as exc:
-        return {**base, "reachable": False, "connected": False, "state": f"La impresora no responde: {type(exc).__name__}"}
+        if _ff_rediscover():          # cambió de IP: se reintenta en la nueva al momento
+            return flashforge_status()
+        return {**base, "reachable": False, "connected": False,
+                "state": "Apagada o sin red: se reconectará sola al encenderla", "error": type(exc).__name__}
     except RuntimeError as exc:
-        return {**base, "reachable": True, "connected": False, "state": str(exc)}
+        needs_code = "code" in str(exc).lower() or "código" in str(exc).lower()
+        return {**base, "reachable": True, "connected": False, "needs_code": needs_code,
+                "state": ("Necesita nuevo código de acceso (check code): pásalo en el panel o en el chat"
+                          if needs_code else str(exc))}
     status = str(detail.get("status") or "?")
     if str(detail.get("pid")) == "36":
         base["model"] = "FlashForge Adventurer 5M Pro"

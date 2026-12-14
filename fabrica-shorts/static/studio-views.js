@@ -56,7 +56,16 @@ async function refreshView() {
 
 // ── Nodos ────────────────────────────────────────────────────────────────
 async function viewNodes(box) {
-  const [d, pr] = await Promise.all([api("/api/studio/overview"), api("/api/studio/pairing").catch(() => ({requests: []}))]);
+  const [d, pr, prn] = await Promise.all([api("/api/studio/overview"), api("/api/studio/pairing").catch(() => ({requests: []})),
+    api("/api/studio/printers").catch(() => ({}))]);
+  // Las impresoras 3D salen como un nodo más: el taller las vigila y reconecta solo.
+  const printerRows = (prn.printers_3d || []).map(p => { const on = !!p.connected;
+    const st = on ? (p.idle ? "Conectada" : "Imprimiendo") : p.needs_code ? "Necesita código" : "Desconectada";
+    const temps = [num(p.tool_c) != null ? `boquilla ${Math.round(p.tool_c)} °C` : null, num(p.bed_c) != null ? `cama ${Math.round(p.bed_c)} °C` : null].filter(Boolean).join(" · ") || "—";
+    return `<tr class="${on ? "" : "dim"}"><td><b>🖨️ ${esc(p.model || "Impresora 3D")}</b></td><td>impresora 3D</td>
+      <td><span class="st ${on ? "ok" : "off"}" title="${esc(p.state || "")}">${st}</span></td><td>—</td><td>${temps}</td>
+      <td colspan="3">${on ? esc(p.state || "") + (p.idle ? "" : ` · ${p.progress ?? 0} %`) : esc(p.state || "")}</td>
+      <td>${on && !p.idle ? 1 : 0}</td><td>vía ${esc(p.node || "")}</td><td></td></tr>`; }).join("");
   const reqs = pr.requests || [];
   const pairing = reqs.length ? `<h3>📱 Solicitudes para unirse</h3>${reqs.map(r => `<form class="pair" data-id="${esc(r.id)}" data-ch="${esc(r.challenge || "")}">
       <b>${esc(r.name)}</b>${r.remaining_ms ? `<small>caduca en ${Math.ceil(r.remaining_ms / 60000)} min</small>` : ""}
@@ -76,7 +85,7 @@ async function viewNodes(box) {
       <td>${num(m.ram_available_mb) != null ? gb(m.ram_available_mb) + (num(m.ram_total_mb) ? " / " + gb(m.ram_total_mb) : "") : "—"}</td>
       <td>${gpu}</td><td>${num(m.battery_percent) != null ? Math.round(m.battery_percent) + " %" : "—"}</td>
       <td>${n.active_tasks ?? 0}</td><td>${ago(n.last_seen)}</td>
-      <td><button class="mini danger" data-del="${esc(n.id)}" data-name="${esc(n.name)}">Borrar</button></td></tr>`; }).join("")}</tbody></table>
+      <td><button class="mini danger" data-del="${esc(n.id)}" data-name="${esc(n.name)}">Borrar</button></td></tr>`; }).join("")}${printerRows}</tbody></table>
     <p class="muted">Datos del último latido de cada nodo. Si un nodo está desconectado, son los de su última señal.</p>`;
   box.querySelectorAll("button[data-del]").forEach(b => b.onclick = async () => {
     if (!confirm(`¿Borrar el nodo «${b.dataset.name}» del clúster?\n\nSi vuelve a conectarse tendrá que vincularse de nuevo. El historial de tareas se conserva.`)) return;
