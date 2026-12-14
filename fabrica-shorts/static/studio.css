@@ -236,3 +236,7 @@ tr.dim td{opacity:.55}
 /* Pantallas pequeñas: pestañas compactas (studio-fit.js pone la clase si la barra no cabe) */
 .compact .top{gap:10px;padding:6px 10px}.compact .brand{min-width:0}.compact .brand strong{font-size:24px}
 .compact nav{gap:2px}.compact nav a{padding:7px 7px;font-size:14px;gap:5px}.compact .cluster-pill{min-width:0;padding:6px 10px}
+
+#chat-log .agent-card{align-self:flex-start;max-width:85%;padding:9px 12px;border-radius:10px;background:#13224d;border:1px solid #2a4a95}
+#chat-log .agent-card audio{width:100%;margin-top:6px}
+#chat-log .agent-card p{max-width:100%;padding:0;background:none;border:0}

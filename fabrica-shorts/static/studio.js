@@ -344,6 +344,62 @@ function chatLine(cls, text) {
   const p = document.createElement("p"); p.className = cls; p.textContent = text;
   $("#chat-log").append(p); $("#chat-log").scrollTop = $("#chat-log").scrollHeight; return p;
 }
+// Agente por comandos: hace solo lo que pides y deja iterar ("más lento", "otra", "deshaz").
+let agentCurrent = null;
+async function agentApi(path, body) {
+  const r = await fetch("/api/studio/agent" + path, {method: body ? "POST" : "GET",
+    headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || "Error " + r.status);
+  return d;
+}
+async function agentMedia(url) {
+  const r = await fetch(url, {headers: {Authorization: "Bearer " + token}});
+  return URL.createObjectURL(await r.blob());
+}
+async function agentShow(asset) {
+  agentCurrent = asset;
+  const box = document.createElement("div"); box.className = "assistant agent-card";
+  box.innerHTML = `<b></b><small></small><div class="agent-out"></div>`;
+  box.querySelector("b").textContent = asset.title;
+  box.querySelector("small").textContent = ` · versión ${asset.version} de ${asset.versions}` + (asset.status === "pending" ? " · en cola en un nodo…" : "");
+  const out = box.querySelector(".agent-out");
+  if (asset.status === "error") out.textContent = "Error: " + (asset.error || "desconocido");
+  else if (asset.file && ["voz", "personaje"].includes(asset.kind)) { const a = document.createElement("audio"); a.controls = true; a.src = await agentMedia(asset.file); out.append(a); }
+  else if (asset.file && asset.kind === "imagen") { const i = document.createElement("img"); i.src = await agentMedia(asset.file); i.style.maxWidth = "100%"; out.append(i); }
+  if (asset.text) { const p = document.createElement("p"); p.textContent = asset.text; out.append(p); }
+  $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  if (asset.status === "pending") setTimeout(async () => { if (agentCurrent?.id === asset.id) agentShow(await agentApi("/assets/" + asset.id)); }, 15000);
+}
+function agentConfirm(intent) {
+  return new Promise(resolve => {
+    const box = document.createElement("div"); box.className = "assistant agent-card";
+    box.innerHTML = `<p></p><button class="mini" data-ok>Hacer</button> <button class="mini" data-no>Cancelar</button>`;
+    box.querySelector("p").textContent = "Voy a: " + intent.summary;
+    box.querySelector("[data-ok]").onclick = () => { box.querySelectorAll("button").forEach(b => b.disabled = true); resolve(true); };
+    box.querySelector("[data-no]").onclick = () => { box.querySelectorAll("button").forEach(b => b.disabled = true); resolve(false); };
+    $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  });
+}
+// Devuelve true si el agente se encargó del mensaje; false si es una charla normal.
+async function agentHandle(text) {
+  const intent = await agentApi("/interpret", {text, current: agentCurrent?.id || null});
+  if (intent.action === "chat") return false;
+  if (intent.action === "unavailable") { chatLine("assistant", intent.summary); return true; }
+  if (intent.action === "show") { await agentShow(await agentApi("/assets/" + intent.asset_id)); return true; }
+  if (!(await agentConfirm(intent))) { chatLine("sys", "Cancelado. No he hecho nada."); return true; }
+  if (intent.action === "short") {
+    await fetch("/crear-short-distribuido", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: JSON.stringify(intent.params)}).then(r => { if (!r.ok) throw new Error("No se pudo lanzar el short (" + r.status + ")"); });
+    chatLine("assistant", "Producción completa en cola. Se parará para revisión en la pestaña Proyectos.");
+    return true;
+  }
+  const wait = chatLine("wait", "Trabajando solo en eso…");
+  try { await agentShow(await agentApi("/run", {action: intent.action, kind: intent.kind || null, asset_id: intent.asset_id || null, params: intent.params || {}})); }
+  finally { wait.remove(); }
+  return true;
+}
+
 $("#chat-open").onclick = () => { if (!token) return askToken(); $("#chat").showModal(); $("#chat-input").focus(); };
 $("#chat-close").onclick = () => $("#chat").close();
 $("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
@@ -351,7 +407,10 @@ $("#chat-form").addEventListener("submit", async e => {
   e.preventDefault();
   const text = $("#chat-input").value.trim(); if (!text) return;
   $("#chat-input").value = ""; chat.push({role: "user", content: text}); chatLine("user", text);
-  const wait = chatLine("wait", "La IA está pensando…"); $("#chat-send").disabled = true;
+  $("#chat-send").disabled = true;
+  try { if (await agentHandle(text)) { chat.pop(); $("#chat-send").disabled = false; return; } }
+  catch (err) { chat.pop(); chatLine("err", err.message); $("#chat-send").disabled = false; return; }
+  const wait = chatLine("wait", "La IA está pensando…");
   try {
     const r = await fetch("/api/studio/chat", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
       body: JSON.stringify({messages: chat.slice(-20)})});

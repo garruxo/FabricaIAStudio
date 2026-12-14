@@ -183,6 +183,11 @@ async function viewProjects(box) {
   box.querySelector("#new-short").onsubmit = async e => {
     e.preventDefault(); box.querySelector("#ns-go").disabled = true;
     try {
+      const it = await send("/api/studio/agent/interpret", "POST", {text: box.querySelector("#ns-tema").value.trim(), use_ai: false}).catch(() => null);
+      if (it && !["short", "chat"].includes(it.action)) {
+        say("Eso no es un short completo: " + (it.action === "unavailable" ? it.summary : "pídelo en «Conversar con la IA» y haré solo ese paso."), true);
+        box.querySelector("#ns-go").disabled = false; return;
+      }
       await send("/crear-short-distribuido", "POST", {tema: box.querySelector("#ns-tema").value.trim(), require_master_review: box.querySelector("#ns-review").checked,
         personaje: box.querySelector("#ns-pj")?.value || "", idioma: box.querySelector("#ns-lang")?.value || ""});
       say("Producción en cola. La verás en el panel de Producción."); refreshView();
