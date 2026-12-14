@@ -169,7 +169,7 @@ function drawDetail(data) {
   $("#d-cpu").title = m.cpu_percent == null && m.app_cpu_percent != null ? "Android no deja leer la CPU de todo el móvil; solo la de la app." : "";
   $("#d-cpu").textContent = pct(cpu); setBar("#d-cpu-b", cpu);
   $("#d-gpu").textContent = pct(gpu); setBar("#d-gpu-b", gpu);
-  $("#d-vram").textContent = vu != null && vt ? `${(vu / 1024).toFixed(1)} / ${(vt / 1024).toFixed(0)} GB` : "—";
+  $("#d-vram").textContent = vu != null && vt ? `${size(vu)} / ${size(vt)}` : "—";
   setBar("#d-vram-b", vu != null && vt ? vu / vt * 100 : null);
   $("#d-temp").textContent = temp == null ? "—" : Math.round(temp) + " °C";
   const t = n && data.tasks.find(t => t.node_id === n.id && t.status === "running");
@@ -180,8 +180,17 @@ function drawDetail(data) {
   $("#task").innerHTML = rows.filter(r => r[1]).map(([k, v]) => `<p><span class="muted">${k}:</span> ${esc(String(v).slice(0, 90))}</p>`).join("");
 }
 
+// Tamaño legible: en MB si no llega a 1 GB.
+const size = mb => mb == null ? "—" : mb < 1024 ? Math.round(mb) + " MB" : (mb / 1024).toFixed(1) + " GB";
+// Varios nodos pueden ser la misma máquina (p. ej. «Kali · cerebro IA» y «Taller 3D (Kali)»): se cuenta una vez.
+const machineKey = m => num(m.ram_total_mb) ? `${m.ram_total_mb}|${Math.round(num(m.disk_free_gb) ?? -1)}` : null;
+function uniqueMachines(list) {
+  const seen = new Set();
+  return list.filter(m => { const k = machineKey(m); if (!k) return true; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 function drawResources(data) {
-  const on = data.nodes.filter(n => n.status === "online").map(metrics);
+  const on = uniqueMachines(data.nodes.filter(n => n.status === "online").map(metrics));
   const avg = k => { const v = on.map(m => num(m[k])).filter(v => v != null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; };
   const tot = on.filter(m => num(m.ram_total_mb) && num(m.ram_available_mb) != null);
   const ram = tot.length ? 100 - tot.reduce((a, m) => a + m.ram_available_mb, 0) / tot.reduce((a, m) => a + m.ram_total_mb, 0) * 100 : null;
@@ -189,6 +198,14 @@ function drawResources(data) {
   $("#r-cpu").textContent = pct(cpu); setBar("#r-cpu-b", cpu);
   $("#r-gpu").textContent = pct(gpu); setBar("#r-gpu-b", gpu);
   $("#r-ram").textContent = pct(ram); setBar("#r-ram-b", ram);
+  const ramT = tot.reduce((a, m) => a + m.ram_total_mb, 0), ramU = tot.reduce((a, m) => a + m.ram_total_mb - m.ram_available_mb, 0);
+  const vr = on.filter(m => num(m.vram_total_mb) ?? num(m.vram_mb));
+  const vT = vr.reduce((a, m) => a + (num(m.vram_total_mb) ?? num(m.vram_mb)), 0), vU = vr.reduce((a, m) => a + (num(m.vram_used_mb) ?? 0), 0);
+  const sinTotal = on.length - tot.length;
+  $("#r-tot").textContent = on.length ? `RAM ${size(ramU)} / ${size(ramT)} · VRAM ${vT ? size(vU) + " / " + size(vT) : "—"} · ${on.length} equipo${on.length > 1 ? "s" : ""}` +
+    (sinTotal ? ` (${sinTotal} sin RAM total)` : "") : "—";
+  $("#r-tot").title = "Suma de los equipos en línea; cada máquina física cuenta una sola vez.";
+  setBar("#r-vram-b", vT ? vU / vT * 100 : null);
 }
 
 function line(canvas, series, colors) {

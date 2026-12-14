@@ -185,7 +185,8 @@ def hardware_benchmark() -> dict:
         tools.extend(node_fabrication.tools_for(fabrication))
     measured = telemetry.sample(WORK_DIR if WORK_DIR.exists() else Path.cwd())
     measured.setdefault("disk_free_gb", disk_free_gb)
-    measured["gpu_percent"] = gpu_utilization
+    if gpu_utilization is not None:   # nvidia-smi; si no hay, se queda el dato de amdgpu (PS4)
+        measured["gpu_percent"] = gpu_utilization
     return {
         "telemetry": measured,
         "cpu_cores": cores, "cpu_score": float(cores * 1000),
