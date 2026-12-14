@@ -23,6 +23,10 @@ try:
     import node_fabrication     # impresoras y 3D; opcional para no romper nodos con un despliegue antiguo
 except ImportError:
     node_fabrication = None
+try:
+    import agent_roles          # roles e instrucciones de trabajo compartidas con el máster
+except ImportError:
+    agent_roles = None
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
@@ -419,6 +423,19 @@ def max_temperature_c() -> float:
     return max(temps, default=0.0)
 
 
+def local_llm(system: str, user: str, model_hint: str = "") -> str:
+    """Pregunta a la IA local (Ollama) de este nodo; la usan el taller 3D y otras tareas sin plantilla."""
+    bench = hardware_benchmark()
+    model = (installed_model(model_hint) or selected_model() or
+             discover_ai(bench["ram_available_mb"], bench["disk_free_gb"], bench["vram_mb"], bench["cpu_cores"], [])["recommended_model"])
+    ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    response = requests.post(ollama + "/api/chat", timeout=600, json={
+        "model": model, "stream": False, "options": {"temperature": 0.2, "num_ctx": 4096},
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+    response.raise_for_status()
+    return response.json().get("message", {}).get("content", "")
+
+
 def execute(task: dict) -> dict:
     kind, payload = task["kind"], task["payload"]
     if NODE_TYPE == "ps4":
@@ -428,7 +445,8 @@ def execute(task: dict) -> dict:
         if temp >= PS4_MAX_TEMP_C:
             raise RuntimeError(f"Nodo PS4 en pausa térmica: {temp:.0f} °C >= {PS4_MAX_TEMP_C:.0f} °C.")
     if node_fabrication and kind in node_fabrication.FABRICATION_KINDS:
-        return node_fabrication.execute(kind, payload, task["task_id"], fetch_file, upload_file, WORK_DIR)
+        return node_fabrication.execute(kind, payload, task["task_id"], fetch_file, upload_file, WORK_DIR,
+                                        ask_llm=lambda system, user: local_llm(system, user, str(payload.get("ai_model") or "")))
     if kind == "node_setup":
         if TOKEN.startswith("GS1_"):
             raise PermissionError("SENTINEL reserva la instalación para el operador.")
@@ -453,6 +471,8 @@ def execute(task: dict) -> dict:
             "organization": "Eres coordinador de proyectos. Divide el trabajo en tareas, responsables y prioridades.",
             "text": "Resuelve la tarea con claridad y estructura.",
         }.get(kind, "Resuelve la tarea con claridad.")
+        if agent_roles:
+            system = agent_roles.PROMPTS.get(kind, system)
         provider = payload.get("ai_provider", "local")
         if provider == "cloud":
             provider = "local"  # Workers never call external AI, even via centralita.
@@ -740,7 +760,7 @@ def heartbeat_loop():
         time.sleep(20)
 
 
-AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py")
+AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py")
 UPDATE_EVERY = 300.0
 
 

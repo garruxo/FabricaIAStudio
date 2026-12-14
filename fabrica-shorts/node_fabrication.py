@@ -1,19 +1,72 @@
-"""Impresión y fabricación 3D en un nodo: impresoras normales (CUPS), impresoras 3D (OctoPrint),
-laminado de modelos (PrusaSlicer) y render de modelos 3D (Blender).
+"""Impresión y fabricación 3D en un nodo: impresoras normales (CUPS), impresoras 3D (FlashForge
+Adventurer 5M por su API LAN nativa u OctoPrint), laminado (PrusaSlicer), modelos 3D desde texto
+(IA + OpenSCAD) y render de modelos 3D (Blender: imagen o vídeo giratorio).
 
-Todo se detecta en la máquina donde corre el agente: si no hay impresora, OctoPrint, laminador o
+Todo se detecta en la máquina donde corre el agente: si no hay impresora, laminador, OpenSCAD o
 Blender, el nodo no anuncia esa capacidad y el máster no le manda esos trabajos.
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import requests
 
-FABRICATION_KINDS = ("print_doc", "print_3d", "slice_3d", "render_3d")
+FABRICATION_KINDS = ("print_doc", "print_3d", "print_3d_control", "slice_3d", "render_3d", "model_3d")
+# FlashForge Adventurer 5M (una boquilla, un color): API HTTP LAN en el puerto 8898.
+# Número de serie y «check code» salen en la pantalla de la impresora (Ajustes → Red → modo solo LAN).
+FLASHFORGE_IP = os.getenv("FLASHFORGE_IP", "").strip()
+FLASHFORGE_PORT = int(os.getenv("FLASHFORGE_PORT", "8898"))
+FLASHFORGE_SERIAL = os.getenv("FLASHFORGE_SERIAL", "").strip()
+FLASHFORGE_CHECK_CODE = os.getenv("FLASHFORGE_CHECK_CODE", "").strip()
+FF_IDLE = {"ready", "completed", "cancel"}
+FF_STATES_ES = {"ready": "Lista", "busy": "Ocupada", "heating": "Calentando", "printing": "Imprimiendo",
+                "pausing": "Pausando", "paused": "En pausa", "cancel": "Cancelada", "completed": "Terminada",
+                "error": "Error", "calibrate_doing": "Calibrando"}
+BUILD_MM = (220.0, 220.0, 220.0)      # volumen de impresión de la Adventurer 5M
+OPENSCAD_TIMEOUT = float(os.getenv("OPENSCAD_TIMEOUT", "300"))
+SCAD_FORBIDDEN = re.compile(r"\b(import|include|use|surface)\s*[(<]")
+# Perfil base PLA para la Adventurer 5M (cama 220 mm centrada en 0,0; firmware Klipper de FlashForge).
+# Es un punto de partida: la primera impresión debe vigilarse y el perfil afinarse si hace falta.
+AD5M_PROFILE = """\
+bed_shape = -110x-110,110x-110,110x110,-110x110
+max_print_height = 220
+nozzle_diameter = 0.4
+printer_model =
+gcode_flavor = klipper
+use_relative_e_distances = 1
+retract_length = 0.8
+retract_speed = 35
+layer_height = 0.2
+first_layer_height = 0.25
+perimeters = 2
+top_solid_layers = 4
+bottom_solid_layers = 3
+fill_density = 15%
+fill_pattern = gyroid
+skirts = 1
+skirt_distance = 3
+filament_diameter = 1.75
+filament_type = PLA
+temperature = 210
+first_layer_temperature = 215
+bed_temperature = 60
+first_layer_bed_temperature = 60
+cooling = 1
+max_fan_speed = 100
+min_fan_speed = 100
+perimeter_speed = 150
+external_perimeter_speed = 100
+infill_speed = 200
+travel_speed = 300
+first_layer_speed = 40
+support_material = 0
+start_gcode = M140 S[first_layer_bed_temperature]\\nM104 S[first_layer_temperature]\\nG90\\nM83\\nG28\\nM190 S[first_layer_bed_temperature]\\nM109 S[first_layer_temperature]\\nG1 Z0.3 F600\\nG1 X-105 Y-105 F6000\\nG1 X100 E15 F1500\\nG92 E0
+end_gcode = M104 S0\\nM140 S0\\nG91\\nG1 Z5 F600\\nG90\\nG1 X100 Y100 F6000\\nM107\\nM84
+"""
 PRINT_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".txt"}
 MODEL_EXTENSIONS = {".stl", ".3mf", ".obj"}
 OCTOPRINT_URL = os.getenv("OCTOPRINT_URL", "").rstrip("/")
@@ -26,7 +79,9 @@ RENDER3D_TIMEOUT = float(os.getenv("RENDER3D_TIMEOUT", "900"))
 
 BLENDER_SCRIPT = r"""
 import bpy, sys, math, mathutils
-src, out = sys.argv[sys.argv.index("--") + 1:][:2]
+args = sys.argv[sys.argv.index("--") + 1:]
+src, out = args[:2]
+frames = int(args[2]) if len(args) > 2 else 1
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ext = src.lower().rsplit(".", 1)[-1]
 if ext == "stl":
@@ -56,9 +111,23 @@ scene.camera = cam
 scene.render.engine = "BLENDER_WORKBENCH"
 scene.display.shading.light = "STUDIO"; scene.display.shading.color_type = "MATERIAL"
 scene.render.resolution_x = scene.render.resolution_y = 900
-scene.render.film_transparent = True
 scene.render.filepath = out
-bpy.ops.render.render(write_still=True)
+if frames <= 1:
+    scene.render.film_transparent = True
+    bpy.ops.render.render(write_still=True)
+else:
+    # Vídeo giratorio de 360°: la cámara cuelga de un eje que da una vuelta completa.
+    pivot = bpy.data.objects.new("pivot", None); bpy.context.scene.collection.objects.link(pivot)
+    pivot.location = center
+    cam.parent = pivot; cam.location = cam.location - center
+    scene.frame_start, scene.frame_end = 1, frames
+    bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"   # giro a velocidad constante
+    pivot.rotation_euler = (0, 0, 0); pivot.keyframe_insert("rotation_euler", frame=1)
+    pivot.rotation_euler = (0, 0, 2 * math.pi); pivot.keyframe_insert("rotation_euler", frame=frames + 1)
+    scene.display.shading.background_type = "VIEWPORT"
+    scene.render.resolution_x = scene.render.resolution_y = 720
+    scene.render.image_settings.file_format = "PNG"
+    bpy.ops.render.render(animation=True)
 """
 
 
@@ -101,34 +170,189 @@ def octoprint_status() -> dict | None:
         return {"reachable": False, "connected": False, "state": f"OctoPrint no responde: {type(exc).__name__}"}
 
 
+def _ff_configured() -> bool:
+    return bool(FLASHFORGE_IP and FLASHFORGE_SERIAL and FLASHFORGE_CHECK_CODE)
+
+
+def _ff_url(path: str) -> str:
+    return f"http://{FLASHFORGE_IP}:{FLASHFORGE_PORT}{path}"
+
+
+def _ff_auth() -> dict:
+    return {"serialNumber": FLASHFORGE_SERIAL, "checkCode": FLASHFORGE_CHECK_CODE}
+
+
+def _ff_reply(response) -> dict:
+    """La impresora siempre contesta HTTP 200: el resultado real va en el campo code."""
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError("La impresora devolvió una respuesta no válida.")
+    if data.get("code") == -2:
+        raise RuntimeError("La impresora no está en modo «solo LAN»: actívalo en su pantalla (Ajustes → Red).")
+    if data.get("code") != 0:
+        raise RuntimeError(f"La impresora rechazó la orden: {data.get('message', 'código ' + str(data.get('code')))}")
+    return data
+
+
+def flashforge_status() -> dict | None:
+    """Estado real de la FlashForge Adventurer 5M por su API LAN; None si no está configurada."""
+    if not _ff_configured():
+        return None
+    base = {"driver": "flashforge", "model": "FlashForge Adventurer 5M", "build_mm": list(BUILD_MM)}
+    try:
+        detail = _ff_reply(requests.post(_ff_url("/detail"), json=_ff_auth(), timeout=5)).get("detail") or {}
+    except requests.RequestException as exc:
+        return {**base, "reachable": False, "connected": False, "state": f"La impresora no responde: {type(exc).__name__}"}
+    except RuntimeError as exc:
+        return {**base, "reachable": True, "connected": False, "state": str(exc)}
+    status = str(detail.get("status") or "?")
+    return {**base, "reachable": True, "connected": True, "status": status, "idle": status in FF_IDLE,
+            "state": FF_STATES_ES.get(status, status), "name": detail.get("name") or "",
+            "tool_c": detail.get("rightTemp") or detail.get("leftTemp"), "bed_c": detail.get("platTemp"),
+            "progress": round(float(detail.get("printProgress") or 0) * 100, 1),
+            "file": detail.get("printFileName") or "", "remaining_s": detail.get("estimatedTime") or 0,
+            "layer": detail.get("printLayer"), "layers": detail.get("targetPrintLayer"),
+            "filament": detail.get("rightFilamentType") or detail.get("leftFilamentType") or "",
+            "camera": detail.get("cameraStreamUrl") or ""}
+
+
+def flashforge_upload(path: Path, name: str, start: bool) -> dict:
+    headers = {**_ff_auth(), "fileSize": str(path.stat().st_size), "printNow": "true" if start else "false",
+               "levelingBeforePrint": "true"}
+    with path.open("rb") as source:
+        _ff_reply(requests.post(_ff_url("/uploadGcode"), headers=headers,
+                                files={"gcodeFile": (name, source, "application/octet-stream")}, timeout=600))
+    return {"printer": "FlashForge Adventurer 5M", "enviado": name, "started": start}
+
+
+def printer3d_status() -> dict | None:
+    """La impresora 3D de este nodo: la Adventurer 5M nativa si está configurada; si no, OctoPrint."""
+    ff = flashforge_status()
+    if ff is not None:
+        return ff
+    octo = octoprint_status()
+    return {**octo, "driver": "octoprint", "idle": None} if octo else None
+
+
+def _slice_profile() -> tuple[str, str]:
+    """(ruta del perfil, descripción). Sin perfil propio se usa el base de la Adventurer 5M."""
+    if SLICER_PROFILE and Path(SLICER_PROFILE).is_file():
+        return SLICER_PROFILE, "propio"
+    return "", "base Adventurer 5M PLA"
+
+
 def discover() -> dict:
     """Lo que este nodo puede fabricar o imprimir ahora mismo."""
-    octo = octoprint_status()
-    return {"cups": cups_printers(), "octoprint": octo, "slicer": bool(_slicer()),
+    printer = printer3d_status()
+    # «octoprint» se mantiene por compatibilidad con paneles antiguos: lleva la impresora 3D sea cual sea.
+    return {"cups": cups_printers(), "printer_3d": printer, "octoprint": printer, "slicer": bool(_slicer()),
             "slicer_profile": bool(SLICER_PROFILE and Path(SLICER_PROFILE).is_file()),
-            "blender": bool(shutil.which("blender"))}
+            "blender": bool(shutil.which("blender")), "openscad": bool(shutil.which("openscad"))}
 
 
 def tools_for(info: dict) -> list[str]:
     tools = []
     if info["cups"]:
         tools.append("lp")
-    if info["octoprint"] and info["octoprint"].get("reachable"):
-        tools.append("octoprint")
+    printer = info.get("printer_3d") or info.get("octoprint")
+    if printer and printer.get("reachable"):
+        tools += ["printer3d", "octoprint"]      # «octoprint»: nombre antiguo que aún esperan másteres viejos
     if info["slicer"]:
         tools.append("prusa-slicer")
     if info["blender"]:
         tools.append("blender")
+    if info.get("openscad"):
+        tools.append("openscad")
     return tools
 
 
 def capabilities(info: dict) -> list[str]:
     tools = set(tools_for(info))
-    need = {"print_doc": "lp", "print_3d": "octoprint", "slice_3d": "prusa-slicer", "render_3d": "blender"}
+    need = {"print_doc": "lp", "print_3d": "printer3d", "print_3d_control": "printer3d", "slice_3d": "prusa-slicer",
+            "render_3d": "blender", "model_3d": "openscad"}
     return [kind for kind, tool in need.items() if tool in tools]
 
 
-def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path) -> dict:
+SCAD_SYSTEM = ("Eres ingeniero de diseño para impresión 3D FDM. Escribe SOLO código OpenSCAD válido, sin markdown "
+               "ni explicaciones. Unidades en milímetros. La pieza debe caber en 220x220x220 mm (FlashForge "
+               "Adventurer 5M, una boquilla de 0,4 mm, un solo color), apoyarse plana sobre z=0, evitar voladizos "
+               "de más de 45 grados, paredes de al menos 1,2 mm y $fn=64 en curvas. Una sola pieza. "
+               "No uses import, include, use ni surface.")
+
+
+def _clean_scad(text: str) -> str:
+    fenced = re.search(r"```(?:openscad|scad)?\s*\n(.*?)```", text, re.S)
+    return (fenced.group(1) if fenced else text).strip()
+
+
+def stl_size_mm(path: Path) -> list[float]:
+    """Tamaño (x, y, z) de un STL ASCII como el que exporta OpenSCAD."""
+    lo, hi = [float("inf")] * 3, [float("-inf")] * 3
+    with path.open("r", encoding="utf-8", errors="ignore") as stl:
+        for line in stl:
+            parts = line.split()
+            if len(parts) == 4 and parts[0] == "vertex":
+                for i, v in enumerate(map(float, parts[1:])):
+                    lo[i], hi[i] = min(lo[i], v), max(hi[i], v)
+    if lo[0] == float("inf"):
+        raise RuntimeError("El modelo generado está vacío.")
+    return [round(h - l, 1) for l, h in zip(lo, hi)]
+
+
+def model_from_text(prompt: str, ask_llm, work_dir: Path, task_id: str) -> tuple[Path, Path, list[float]]:
+    """La IA escribe OpenSCAD y OpenSCAD lo convierte en STL. Un reintento con el error del compilador."""
+    request, error = prompt, ""
+    for attempt in range(2):
+        if error:
+            request = f"{prompt}\n\nTu código anterior falló en OpenSCAD con este error; corrígelo:\n{error[-600:]}"
+        code = _clean_scad(ask_llm(SCAD_SYSTEM, request))
+        if not code or SCAD_FORBIDDEN.search(code):
+            error = "El código está vacío o usa import/include/use/surface, que no están permitidos."
+            continue
+        scad, stl = work_dir / f"{task_id}.scad", work_dir / f"{task_id}.stl"
+        scad.write_text(code, encoding="utf-8")
+        done = subprocess.run(["openscad", "--export-format", "asciistl", "-o", str(stl), str(scad)],
+                              capture_output=True, text=True, timeout=OPENSCAD_TIMEOUT)
+        if done.returncode == 0 and stl.is_file() and stl.stat().st_size > 0:
+            size = stl_size_mm(stl)
+            if any(s > b for s, b in zip(size, BUILD_MM)):
+                error = f"La pieza mide {size} mm y no cabe en 220x220x220 mm. Hazla más pequeña."
+                continue
+            return scad, stl, size
+        error = (done.stderr or done.stdout or "sin detalle").strip()
+    raise RuntimeError("No se pudo generar un modelo válido: " + error[-300:])
+
+
+def control_print(action: str) -> dict:
+    """Pausar, reanudar o cancelar la impresión 3D en curso."""
+    if action not in {"pause", "continue", "cancel"}:
+        raise ValueError("Acción de impresora no válida.")
+    if _ff_configured():
+        body = {**_ff_auth(), "payload": {"cmd": "jobCtl_cmd", "args": {"jobID": "", "action": action}}}
+        _ff_reply(requests.post(_ff_url("/control"), json=body, timeout=10))
+    elif OCTOPRINT_URL and OCTOPRINT_KEY:
+        body = {"command": "cancel"} if action == "cancel" else {"command": "pause", "action": "pause" if action == "pause" else "resume"}
+        requests.post(OCTOPRINT_URL + "/api/job", headers={"X-Api-Key": OCTOPRINT_KEY}, json=body, timeout=10).raise_for_status()
+    else:
+        raise RuntimeError("Este nodo no tiene impresora 3D configurada.")
+    return {"printer_action": action}
+
+
+def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path, ask_llm=None) -> dict:
+    if kind == "print_3d_control":
+        return control_print(str(payload.get("control") or ""))
+    if kind == "model_3d":
+        if not shutil.which("openscad"):
+            raise RuntimeError("No hay OpenSCAD instalado en este nodo.")
+        if ask_llm is None:
+            raise RuntimeError("Este nodo no tiene IA local para diseñar el modelo.")
+        prompt = str(payload.get("prompt") or "").strip()
+        if len(prompt) < 5:
+            raise ValueError("Describe la pieza que quieres imprimir.")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        scad, stl, size = model_from_text(prompt[:1500], ask_llm, work_dir, task_id)
+        return {"artifact": upload_file(stl, task_id), "source": upload_file(scad, task_id), "size_mm": size}
     file_id, name = payload.get("file_id"), Path(str(payload.get("filename") or "archivo")).name
     if not file_id:
         raise ValueError("Falta el archivo.")
@@ -149,10 +373,14 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
     if kind == "print_3d":
         if suffix != ".gcode":
             raise ValueError("La impresora 3D necesita un archivo .gcode (lamina el modelo primero).")
-        state = octoprint_status()
+        state = printer3d_status()
         if not state or not state.get("connected"):
-            raise RuntimeError("La impresora 3D no está conectada: " + (state or {}).get("state", "OctoPrint sin configurar"))
+            raise RuntimeError("La impresora 3D no está conectada: " + (state or {}).get("state", "sin configurar"))
+        if state.get("idle") is False:
+            raise RuntimeError(f"La impresora 3D está ocupada ({state.get('state')}); espera a que termine.")
         path = fetch_file(file_id, f"{task_id}.gcode", task_id)
+        if state.get("driver") == "flashforge":
+            return flashforge_upload(path, name, bool(payload.get("start", True)))
         with path.open("rb") as source:
             r = requests.post(OCTOPRINT_URL + "/api/files/local", headers={"X-Api-Key": OCTOPRINT_KEY},
                               files={"file": (name, source)},
@@ -168,14 +396,16 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
             raise ValueError("Formatos de modelo: STL, 3MF u OBJ.")
         model = fetch_file(file_id, f"{task_id}{suffix}", task_id)
         gcode = work_dir / f"{Path(name).stem[:60] or task_id}.gcode"
-        command = [slicer, "--export-gcode", "--output", str(gcode)]
-        if SLICER_PROFILE and Path(SLICER_PROFILE).is_file():
-            command += ["--load", SLICER_PROFILE]
-        command.append(str(model))
+        profile, profile_name = _slice_profile()
+        if not profile:
+            profile = str(work_dir / "adventurer5m_pla.ini")
+            Path(profile).write_text(AD5M_PROFILE, encoding="utf-8")
+        command = [slicer, "--export-gcode", "--load", profile, "--center", "0,0", "--ensure-on-bed",
+                   "--output", str(gcode), str(model)]
         done = subprocess.run(command, capture_output=True, text=True, timeout=SLICE_TIMEOUT)
         if done.returncode or not gcode.is_file():
             raise RuntimeError("El laminado falló: " + (done.stderr or done.stdout).strip()[-400:])
-        return {"artifact": upload_file(gcode, task_id), "profile": "propio" if "--load" in command else "por defecto de PrusaSlicer"}
+        return {"artifact": upload_file(gcode, task_id), "profile": profile_name}
     if kind == "render_3d":
         if not shutil.which("blender"):
             raise RuntimeError("No hay Blender instalado en este nodo.")
@@ -184,10 +414,27 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
         model = fetch_file(file_id, f"{task_id}{suffix}", task_id)
         script = work_dir / "render3d.py"
         script.write_text(BLENDER_SCRIPT, encoding="utf-8")
-        image = work_dir / f"{task_id}-modelo.png"
-        done = subprocess.run(["blender", "-b", "--factory-startup", "-P", str(script), "--", str(model), str(image)],
+        if not payload.get("turntable"):
+            image = work_dir / f"{task_id}-modelo.png"
+            done = subprocess.run(["blender", "-b", "--factory-startup", "-P", str(script), "--", str(model), str(image)],
+                                  capture_output=True, text=True, timeout=RENDER3D_TIMEOUT)
+            if done.returncode or not image.is_file():
+                raise RuntimeError("Blender no pudo renderizar: " + (done.stderr or done.stdout).strip()[-400:])
+            return {"artifact": upload_file(image, task_id)}
+        # Vídeo giratorio: Blender saca los fotogramas y FFmpeg los monta en MP4 (24 fps, 4 s por vuelta).
+        frames_dir = work_dir / f"{task_id}-giro"
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(["blender", "-b", "--factory-startup", "-P", str(script), "--", str(model),
+                               str(frames_dir / "f_####"), "96"],
+                              capture_output=True, text=True, timeout=RENDER3D_TIMEOUT * 4)
+        if done.returncode or not any(frames_dir.glob("f_*.png")):
+            raise RuntimeError("Blender no pudo renderizar el giro: " + (done.stderr or done.stdout).strip()[-400:])
+        video = work_dir / f"{task_id}-giro.mp4"
+        done = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "24", "-i", str(frames_dir / "f_%04d.png"),
+                               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(video)],
                               capture_output=True, text=True, timeout=RENDER3D_TIMEOUT)
-        if done.returncode or not image.is_file():
-            raise RuntimeError("Blender no pudo renderizar: " + (done.stderr or done.stdout).strip()[-400:])
-        return {"artifact": upload_file(image, task_id)}
+        shutil.rmtree(frames_dir, ignore_errors=True)
+        if done.returncode or not video.is_file():
+            raise RuntimeError("FFmpeg no pudo montar el giro: " + (done.stderr or "").strip()[-300:])
+        return {"artifact": upload_file(video, task_id)}
     raise ValueError(f"Tarea de fabricación desconocida: {kind}")

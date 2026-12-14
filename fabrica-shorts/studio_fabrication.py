@@ -1,7 +1,7 @@
 """Apartado de impresoras y fabricación 3D del panel studio.
 
 El máster no imprime: reparte el trabajo al nodo que tiene la impresora (CUPS), la impresora 3D
-(OctoPrint), el laminador (PrusaSlicer) o Blender. Lo que se muestra sale de lo que cada nodo
+(FlashForge Adventurer 5M nativa u OctoPrint), el laminador (PrusaSlicer), OpenSCAD o Blender. Lo que se muestra sale de lo que cada nodo
 detecta y comunica en su latido; si nadie lo tiene, se dice.
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import agent_roles
 import cluster
 
 router = APIRouter(prefix="/api/studio", tags=["studio-fabricacion"], dependencies=[Depends(cluster.auth_master)])
@@ -26,8 +27,9 @@ MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 LIVE_SECONDS = 90
 CHAIN_TIMEOUT = 3 * 3600
 CHAIN_POLL = 5
-ACTIONS = {"print_doc": "lp", "print_3d": "octoprint", "slice_3d": "prusa-slicer", "render_3d": "blender",
-           "slice_and_print": "prusa-slicer"}
+ACTIONS = {"print_doc": "lp", "print_3d": "printer3d", "slice_3d": "prusa-slicer", "render_3d": "blender",
+           "slice_and_print": "prusa-slicer", "model_3d": "openscad", "print_3d_control": "printer3d"}
+FAB_KINDS = ("print_doc", "print_3d", "print_3d_control", "slice_3d", "render_3d", "model_3d")
 
 
 def _live_nodes(db) -> list[dict]:
@@ -37,7 +39,12 @@ def _live_nodes(db) -> list[dict]:
     for row in rows:
         bench = (json.loads(row["metadata"] or "{}").get("benchmark") or {})
         fab = bench.get("fabrication")
-        out.append({"id": row["id"], "name": row["name"], "tools": bench.get("tools") or [],
+        tools = bench.get("tools") or []
+        if "octoprint" in tools and "printer3d" not in tools:
+            tools = [*tools, "printer3d"]      # agentes antiguos solo anunciaban «octoprint»
+        if isinstance(fab, dict) and "printer_3d" not in fab:
+            fab = {**fab, "printer_3d": fab.get("octoprint")}
+        out.append({"id": row["id"], "name": row["name"], "tools": tools,
                     "fabrication": fab if isinstance(fab, dict) else None})
     return out
 
@@ -50,8 +57,10 @@ def printers():
     return {"nodes": nodes,
             "reporting": [n["name"] for n in nodes if n["fabrication"] is not None],
             "cups": [{"node_id": n["id"], "node": n["name"], **p} for n in nodes if n["fabrication"] for p in n["fabrication"]["cups"]],
-            "printers_3d": [{"node_id": n["id"], "node": n["name"], **n["fabrication"]["octoprint"]}
-                            for n in nodes if n["fabrication"] and n["fabrication"].get("octoprint")],
+            "printers_3d": [{"node_id": n["id"], "node": n["name"], **n["fabrication"]["printer_3d"]}
+                            for n in nodes if n["fabrication"] and n["fabrication"].get("printer_3d")],
+            "openscad": [{"node_id": n["id"], "node": n["name"]} for n in nodes
+                         if n["fabrication"] and n["fabrication"].get("openscad")],
             "slicers": [{"node_id": n["id"], "node": n["name"], "profile": n["fabrication"].get("slicer_profile")}
                         for n in nodes if n["fabrication"] and n["fabrication"].get("slicer")],
             "blender": [{"node_id": n["id"], "node": n["name"]} for n in nodes if n["fabrication"] and n["fabrication"].get("blender")]}
@@ -87,8 +96,11 @@ async def upload(request: Request, filename: str):
 
 
 class FabricationJob(BaseModel):
-    action: str = Field(pattern="^(print_doc|print_3d|slice_3d|render_3d|slice_and_print)$")
-    file_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    action: str = Field(pattern="^(print_doc|print_3d|slice_3d|render_3d|slice_and_print|model_3d|print_3d_control)$")
+    file_id: str = Field(default="", pattern=r"^([a-f0-9-]{36})?$")
+    prompt: str = Field(default="", max_length=1500)          # model_3d: descripción de la pieza
+    turntable: bool = False                                    # render_3d: vídeo de 360° en vez de imagen
+    control: str = Field(default="", pattern="^(|pause|continue|cancel)$")
     node_id: str = Field(min_length=3, max_length=80)
     printer: str = Field(default="", max_length=120)
     copies: int = Field(default=1, ge=1, le=20)
@@ -128,6 +140,21 @@ def _slice_then_print(slice_id: str, print_node: str):
 
 @router.post("/fabrication/jobs", status_code=201)
 def create_job(body: FabricationJob):
+    if body.action in {"model_3d", "print_3d_control"}:
+        with closing(cluster.connect()) as db:
+            _node_with(db, body.node_id, ACTIONS[body.action])
+        if body.action == "model_3d":
+            if len(body.prompt.strip()) < 5:
+                raise HTTPException(422, "Describe la pieza que quieres imprimir.")
+            payload = {"target_node_id": body.node_id, "prompt": body.prompt.strip()}
+        else:
+            if not body.control:
+                raise HTTPException(422, "Indica pausar, reanudar o cancelar.")
+            payload = {"target_node_id": body.node_id, "control": body.control}
+        task = cluster.submit_task(cluster.TaskSubmission(kind=body.action, payload=payload, priority=2))
+        return {"task_id": task["task_id"]}
+    if not body.file_id:
+        raise HTTPException(422, "Falta el archivo.")
     with closing(cluster.connect()) as db:
         file_row = db.execute("SELECT name FROM files WHERE id=?", (body.file_id,)).fetchone()
         if not file_row:
@@ -136,9 +163,12 @@ def create_job(body: FabricationJob):
         if body.action == "print_doc" and body.printer not in {p["name"] for p in node["fabrication"]["cups"]}:
             raise HTTPException(409, "Esa impresora no está configurada en el nodo elegido.")
         if body.action in {"print_3d", "slice_and_print"}:
-            printer_node = _node_with(db, body.print_node_id or body.node_id, "octoprint")
-            if not (printer_node["fabrication"]["octoprint"] or {}).get("connected"):
-                raise HTTPException(409, "La impresora 3D no está conectada a OctoPrint ahora mismo.")
+            printer_node = _node_with(db, body.print_node_id or body.node_id, "printer3d")
+            state = printer_node["fabrication"].get("printer_3d") or {}
+            if not state.get("connected"):
+                raise HTTPException(409, "La impresora 3D no está conectada ahora mismo: " + str(state.get("state") or "sin configurar"))
+            if state.get("idle") is False:
+                raise HTTPException(409, f"La impresora 3D está ocupada ({state.get('state')}).")
     name = file_row["name"]
     if body.action == "print_doc":
         return {"task_id": _submit("print_doc", body.file_id, name, body.node_id, printer=body.printer, copies=body.copies)}
@@ -146,7 +176,7 @@ def create_job(body: FabricationJob):
         task_id = _submit("slice_3d", body.file_id, name, body.node_id)
         threading.Thread(target=_slice_then_print, args=(task_id, body.print_node_id or body.node_id), daemon=True).start()
         return {"task_id": task_id, "then": "print_3d"}
-    return {"task_id": _submit(body.action, body.file_id, name, body.node_id, start=True)}
+    return {"task_id": _submit(body.action, body.file_id, name, body.node_id, start=True, turntable=body.turntable)}
 
 
 @router.get("/fabrication/jobs")
@@ -154,12 +184,20 @@ def list_jobs():
     with closing(cluster.connect()) as db:
         rows = db.execute("""SELECT t.id,t.kind,t.status,t.payload,t.result,t.error,t.updated_at,n.name AS node
                              FROM tasks t LEFT JOIN nodes n ON n.id=t.assigned_node
-                             WHERE t.kind IN ('print_doc','print_3d','slice_3d','render_3d')
+                             WHERE t.kind IN ('print_doc','print_3d','print_3d_control','slice_3d','render_3d','model_3d')
                              ORDER BY t.created_at DESC LIMIT 30""").fetchall()
     jobs = []
     for r in rows:
         payload, result = json.loads(r["payload"] or "{}"), json.loads(r["result"] or "{}")
-        jobs.append({"id": r["id"], "kind": r["kind"], "status": r["status"], "file": payload.get("filename"),
+        jobs.append({"id": r["id"], "kind": r["kind"], "status": r["status"],
+                     "file": payload.get("filename") or (payload.get("prompt") or payload.get("control") or "")[:80],
+                     "size_mm": result.get("size_mm"),
                      "printer": payload.get("printer"), "node": r["node"], "error": r["error"],
                      "artifact": result.get("artifact"), "updated_at": r["updated_at"]})
     return {"jobs": jobs}
+
+
+@router.get("/agents")
+def agents():
+    """Roles e instrucciones de trabajo de los agentes (mismo archivo que usan los nodos)."""
+    return agent_roles.overview()

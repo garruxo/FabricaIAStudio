@@ -45,7 +45,7 @@ DEPARTMENTS = {
     "quality": {"label": "SENTINEL · Calidad", "tasks": {"quality"}, "tier": "junior"},
     "archive": {"label": "VAULT · Memoria creativa", "tasks": {"archive"}, "tier": "junior"},
     "organization": {"label": "Organización", "tasks": {"organization"}, "tier": "junior"},
-    "fabricacion": {"label": "Impresión y 3D", "tasks": {"print_doc", "print_3d", "slice_3d", "render_3d"}, "tier": "junior"},
+    "fabricacion": {"label": "Impresión y 3D", "tasks": {"print_doc", "print_3d", "print_3d_control", "slice_3d", "render_3d", "model_3d"}, "tier": "junior"},
 }
 # Trabajos de impresión y 3D: siempre van dirigidos al nodo que tiene la impresora o la herramienta.
 FABRICATION_TASKS = frozenset(DEPARTMENTS["fabricacion"]["tasks"])
@@ -315,7 +315,8 @@ REQUIRED_TOOL = {"text": "ollama", "script": "ollama", "marketing": "ollama",
                  "development": "ollama", "rnd": "ollama",
                  "organization": "ollama", "social": "ollama", "quality": "ollama", "archive": "ollama",
                  "audio": "edge-tts", "assets": "pexels", "video": "ffmpeg", "render": "ffmpeg",
-                 "print_doc": "lp", "print_3d": "octoprint", "slice_3d": "prusa-slicer", "render_3d": "blender"}
+                 "print_doc": "lp", "print_3d": "printer3d", "print_3d_control": "printer3d", "slice_3d": "prusa-slicer",
+                 "render_3d": "blender", "model_3d": "openscad"}
 
 
 def node_eligible(db, node, kind: str) -> bool:
@@ -337,7 +338,7 @@ def node_eligible(db, node, kind: str) -> bool:
     reported_tools = hw.get("tools", [])
     tools = {tool for tool in reported_tools if isinstance(tool, str)} if isinstance(reported_tools, list) else set()
     required_tool = REQUIRED_TOOL.get(kind)
-    if required_tool == "ollama" and not hw.get("ollama_available", False):
+    if (required_tool == "ollama" or kind == "model_3d") and not hw.get("ollama_available", False):
         # No asignar IA local a un nodo cuyo servicio Ollama no responde.
         return False
     if hw and required_tool and required_tool not in tools:
