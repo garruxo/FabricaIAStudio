@@ -278,7 +278,10 @@ def heartbeat(node_id: str, body: Heartbeat):
             cur = db.execute("""UPDATE nodes SET last_seen=?,status=?,active_tasks=?
                                 WHERE id=?""",
                              (time.time(), body.status, body.active_tasks, node_id))
-        if cur.rowcount:
+        # Un agente de PC/PS4 que dice estar libre no está trabajando: si tenía tareas «running»
+        # (se reinició a mitad), no se renuevan y vuelven a la cola al caducar el lease.
+        idle_restart = body.active_tasks == 0 and not node_id.startswith("android-")
+        if cur.rowcount and not idle_restart:
             # Heartbeats también renuevan el lease de las tareas largas
             # (descarga de modelos, síntesis de voz y render).
             now = time.time()
