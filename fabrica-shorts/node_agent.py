@@ -208,7 +208,12 @@ def publish_benchmark():
 
 def register():
     global NODE_ID
-    if not NODE_ID and NODE_ID_FILE.is_file():
+    # Si el rol o las capacidades cambiaron desde el registro, el máster tendría datos viejos
+    # (p. ej. un nodo pasado a senior seguiría sin poder hacer voz ni render): se registra de nuevo.
+    profile = f"{ROLE}|{','.join(sorted(CAPABILITIES))}"
+    profile_file = NODE_ID_FILE.with_name(NODE_ID_FILE.name + ".perfil")
+    same_profile = profile_file.is_file() and profile_file.read_text(encoding="utf-8").strip() == profile
+    if not NODE_ID and NODE_ID_FILE.is_file() and same_profile:
         NODE_ID = NODE_ID_FILE.read_text(encoding="utf-8").strip()
     if NODE_ID:
         try:
@@ -228,6 +233,7 @@ def register():
     }).json()
     NODE_ID = data["node_id"]
     NODE_ID_FILE.write_text(NODE_ID, encoding="utf-8")
+    profile_file.write_text(profile, encoding="utf-8")
     publish_benchmark()
     print(f"[NODE] {NAME} registrado como {ROLE}: {NODE_ID}", flush=True)
 
