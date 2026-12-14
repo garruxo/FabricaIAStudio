@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "com.fabrica.genesisnode.app-debug-5:/xml_network_security_config.xml.flat",
+        "source": "com.fabrica.genesisnode.app-main-7:/xml/network_security_config.xml"
+    }
+]

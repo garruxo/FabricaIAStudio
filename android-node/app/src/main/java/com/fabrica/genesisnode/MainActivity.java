@@ -31,9 +31,31 @@ public class MainActivity extends Activity {
     private TextView roleLabel;
     private android.net.Uri exportDestination;
 
-    @Override protected void onStart() { super.onStart(); autoLink.start(); }
-    @Override protected void onStop() { autoLink.stop(); super.onStop(); }
-    @Override protected void onDestroy() { autoLink.close(); evolution.close(); executor.shutdownNow(); super.onDestroy(); }
+    // La conexión ya no se corta al apagar la pantalla o salir de la app: un servicio en primer plano
+    // mantiene el proceso, la CPU y el Wi-Fi despiertos. Solo se cierra si se destruye la app.
+    @Override protected void onStart() { super.onStart(); autoLink.start(); keepAlive(); }
+    @Override protected void onDestroy() { autoLink.close(); evolution.close(); executor.shutdownNow(); KeepAliveService.stop(this); super.onDestroy(); }
+
+    private void keepAlive() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 41);
+        }
+        KeepAliveService.start(this);
+        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (power != null && !power.isIgnoringBatteryOptimizations(getPackageName()) && !askedBattery) {
+            askedBattery = true;
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+            } catch (android.content.ActivityNotFoundException ignored) {
+                startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            }
+        }
+    }
+
+    /** La exención de ahorro de batería se pide una sola vez por arranque de la app. */
+    private static boolean askedBattery;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);

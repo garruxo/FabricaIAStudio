@@ -89,6 +89,7 @@ final class AutoLink {
     }
 
     void start() {
+        if (active) { updateResources(); return; }   // ya conectado: volver a la app no reinicia la sesión
         active = true;
         updateResources();
         if (preferences.contains("secret") || preferences.getBoolean("pairing_in_progress", false)) begin();
@@ -433,6 +434,7 @@ final class AutoLink {
             ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
             manager.getMemoryInfo(memory);
             data.put("ram_available_mb", memory.availMem / 1048576);
+            data.put("ram_total_mb", memory.totalMem / 1048576);
         }
         StatFs disk = new StatFs(context.getFilesDir().getAbsolutePath());
         data.put("disk_free_gb", disk.getAvailableBytes() / 1073741824.0);

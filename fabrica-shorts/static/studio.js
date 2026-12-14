@@ -10,13 +10,13 @@ const prodHistory = [], synHistory = [];
 
 // Dispositivos conocidos del clúster. Los no registrados aparecen como "sin conectar".
 const ROSTER = [
-  {label: "Poco", sub: "Obrero IA", keys: ["poco"], kind: "phone", g: "linear-gradient(160deg,#ff3df2,#5b2dff 55%,#1a1060)", c: "#22e07a"},
-  {label: "Xiaomi", sub: "Obrero", keys: ["xiaomi", "redmi"], kind: "phone", g: "linear-gradient(150deg,#ffcf3a,#ff6a00 45%,#2a0a3a)", c: "#ff7a2f"},
+  {label: "Poco", sub: "Obrero IA", keys: ["poco", "2510epc8bg"], kind: "phone", g: "linear-gradient(160deg,#ff3df2,#5b2dff 55%,#1a1060)", c: "#22e07a"},
+  {label: "Xiaomi", sub: "Obrero", keys: ["xiaomi", "redmi", "mi note"], kind: "phone", g: "linear-gradient(150deg,#ffcf3a,#ff6a00 45%,#2a0a3a)", c: "#ff7a2f"},
   {label: "PS4", sub: "Render", keys: ["ps4"], type: "ps4", kind: "console", g: "linear-gradient(150deg,#7a4dff,#2a12a8 60%,#120a40)", c: "#b06bff"},
   {label: "HP 620", sub: "Servidor central", keys: ["hp 620", "hp620", "hp-620"], kind: "laptop", g: "linear-gradient(160deg,#3ad0ff,#1060ff 60%,#0a1a60)", c: "#21d4ff"},
   {label: "Lenovo T10", sub: "Obrero", keys: ["lenovo", "tab", "t10"], kind: "tablet", g: "linear-gradient(160deg,#78b6ff,#2a4ad0 60%,#0a1450)", c: "#3b8cff"},
   {label: "OPPO", sub: "Obrero", keys: ["oppo"], kind: "phone", g: "linear-gradient(160deg,#8fe9ff,#2a7aff 55%,#10204a)", c: "#21d4ff"},
-  {label: "Realme", sub: "Obrero", keys: ["realme"], kind: "phone", g: "linear-gradient(160deg,#9dffb0,#15b0a0 50%,#0a3050)", c: "#22e07a"},
+  {label: "Realme", sub: "Obrero", keys: ["realme", "rmx"], kind: "phone", g: "linear-gradient(160deg,#9dffb0,#15b0a0 50%,#0a3050)", c: "#22e07a"},
 ];
 // Posiciones en elipse alrededor del cerebro (porcentaje del escenario), como en el diseño.
 const SPOTS = [[50, 12], [83, 24], [83, 64], [50, 86], [17, 80], [17, 50], [17, 20], [83, 92], [50, 50]];
@@ -32,6 +32,14 @@ const STAGES = [
 ];
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+// Las métricas llegan en sitios distintos según el agente: PC/PS4 en metadata.benchmark.telemetry,
+// móviles en metadata.telemetry. Se juntan en un solo objeto plano.
+const metrics = n => {
+  const m = n?.metadata || {}, b = m.benchmark || {};
+  const out = {...m, ...b, ...(b.telemetry || {}), ...(m.telemetry || {})};
+  if (out.ram_total_mb == null && out.ram_used_mb != null && out.ram_available_mb != null) out.ram_total_mb = out.ram_used_mb + out.ram_available_mb;
+  return out;
+};
 const num = v => typeof v === "number" && isFinite(v) ? v : null;
 const pct = v => v == null ? "—" : Math.round(v) + "%";
 const setBar = (id, v) => { $(id).style.width = (v == null ? 0 : Math.max(0, Math.min(100, v))) + "%"; };
@@ -45,11 +53,13 @@ async function api(path, raw) {
   return raw ? r : r.json();
 }
 
-function matchNodes(nodes) {
+function matchNodes(all) {
   const used = new Set(), out = [];
+  // Primero los conectados: un registro viejo sin señal no debe quitarle el sitio al equipo activo.
+  const nodes = [...all].sort((a, b) => (b.status === "online") - (a.status === "online") || b.last_seen - a.last_seen);
   // Solo se dibujan nodos registrados de verdad; el ROSTER solo aporta el aspecto de cada equipo.
   for (const d of ROSTER) {
-    const n = nodes.find(n => !used.has(n.id) && ((d.type && n.metadata?.node_type === d.type) ||
+    const n = nodes.find(n => !used.has(n.id) && ((d.type && metrics(n).node_type === d.type) ||
       d.keys.some(k => n.name.toLowerCase().includes(k))));
     if (!n) continue;
     used.add(n.id);
@@ -85,7 +95,7 @@ function drawStage(data) {
     el.style.cssText = `left:${x}%;top:${y}%;--c:${d.c};--g:${d.g}`;
     el.innerHTML = `<div class="pod"></div><div class="dev"></div>
       <div class="tag"><b>${esc(d.label)}</b><small>${esc(nodeSub(d))}</small></div>
-      <div class="ring">${ring(on ? num(n.metadata?.cpu_percent) : null, d.c)}</div>`;
+      <div class="ring">${ring(on ? num(metrics(n).cpu_percent) : null, d.c)}</div>`;
     el.title = n ? `${n.name} · ${n.role} · tareas activas: ${n.active_tasks}` : `${d.label}: aún no registrado en el clúster`;
     if (n) el.onclick = () => { selected = n.id; render(lastData); };
     box.append(el);
@@ -146,16 +156,17 @@ function drawProject(p, missing = []) {
 function pickDetailNode(data) {
   const online = data.nodes.filter(n => n.status === "online");
   return data.nodes.find(n => n.id === selected) ||
-    online.find(n => n.metadata?.node_type === "ps4") ||
+    online.find(n => metrics(n).node_type === "ps4" || /ps4/i.test(n.name)) ||
     online.slice().sort((a, b) => b.active_tasks - a.active_tasks)[0] || null;
 }
 
 function drawDetail(data) {
-  const n = pickDetailNode(data), m = n?.metadata || {};
+  const n = pickDetailNode(data), m = metrics(n);
   $("#d-name").textContent = n ? n.name.toUpperCase() : "—";
   const cpu = num(m.cpu_percent), gpu = num(m.gpu_percent);
   const vu = num(m.vram_used_mb), vt = num(m.vram_total_mb) ?? num(m.vram_mb);
   const temp = num(m.cpu_temperature_c) ?? num(m.battery_temperature_c);
+  $("#d-cpu").title = m.cpu_percent == null && m.app_cpu_percent != null ? "Android no deja leer la CPU de todo el móvil; solo la de la app." : "";
   $("#d-cpu").textContent = pct(cpu); setBar("#d-cpu-b", cpu);
   $("#d-gpu").textContent = pct(gpu); setBar("#d-gpu-b", gpu);
   $("#d-vram").textContent = vu != null && vt ? `${(vu / 1024).toFixed(1)} / ${(vt / 1024).toFixed(0)} GB` : "—";
@@ -170,7 +181,7 @@ function drawDetail(data) {
 }
 
 function drawResources(data) {
-  const on = data.nodes.filter(n => n.status === "online").map(n => n.metadata || {});
+  const on = data.nodes.filter(n => n.status === "online").map(metrics);
   const avg = k => { const v = on.map(m => num(m[k])).filter(v => v != null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; };
   const tot = on.filter(m => num(m.ram_total_mb) && num(m.ram_available_mb) != null);
   const ram = tot.length ? 100 - tot.reduce((a, m) => a + m.ram_available_mb, 0) / tot.reduce((a, m) => a + m.ram_total_mb, 0) * 100 : null;
