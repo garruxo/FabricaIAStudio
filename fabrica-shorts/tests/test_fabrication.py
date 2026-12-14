@@ -187,3 +187,32 @@ def test_media_library_characters_and_voices(monkeypatch, tmp_path):
     item = ml.add_character(ml.Character(name="Nora", voice="en-US-GuyNeural", tone="terror pausado"))
     assert ml.character("nora")["voice"] == "en-US-GuyNeural" and item["lang"] == "en"
     assert ml.delete_character("nora") == {"deleted": "nora"}
+
+
+def test_marketing_drafts_need_approval(portal, monkeypatch, tmp_path):
+    import json as _json
+    import time as _time
+    import marketing
+    monkeypatch.setattr(marketing, "SALIDA", tmp_path)
+    wf, script_task = "11111111-2222-3333-4444-555555555555", "s-1"
+    (tmp_path / wf).mkdir()
+    (tmp_path / wf / "SHORT_FINAL.mp4").write_bytes(b"mp4")
+    script = {"titulo": "CAJAS FUERTES MALDITAS", "subtitulo": "Historia", "cta": "Sígueme",
+              "escenas": [{"texto": "Nadie podía abrirlas.", "etiqueta": "CERRADURAS IMPOSIBLES", "busqueda": "safe"}]}
+    with cluster.connect() as db:
+        db.execute("INSERT INTO tasks(id,kind,payload,status,result,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                   (script_task, "script", "{}", "completed", _json.dumps({"output": _json.dumps(script)}), _time.time(), _time.time()))
+        db.execute("""INSERT INTO shorts_workflows(id,topic,status,stage,script_task_id,created_at,updated_at)
+                      VALUES(?,?,'COMPLETED','FINALIZADO',?,?,?)""", (wf, "cajas", script_task, _time.time(), _time.time()))
+        db.commit()
+    ids = marketing.create_drafts(marketing.DraftRequest(workflow_id=wf, platforms=["youtube", "tiktok"]))["posts"]
+    yt = marketing._post(ids[0])
+    assert yt["title"] == "Cajas fuertes malditas #Shorts" and "#cerraduras" in yt["hashtags"] and yt["privacy"] == "private"
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        marketing.publish(ids[0])                      # sin aprobar no se publica nunca
+    marketing.approve_post(ids[1])
+    with pytest.raises(HTTPException):
+        marketing.publish(ids[1])                      # TikTok: solo paquete por ahora
+    assert marketing.package(ids[1]).media_type == "application/zip"

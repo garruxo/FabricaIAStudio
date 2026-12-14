@@ -95,6 +95,9 @@ app.include_router(cluster_router)
 app.include_router(intelligence_router)
 app.include_router(fabrication_router)
 app.include_router(media_library.router)
+import marketing
+app.include_router(marketing.router)
+app.include_router(marketing.public_router)
 
 
 class ShortRequest(BaseModel):
