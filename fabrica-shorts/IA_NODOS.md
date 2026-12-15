@@ -50,3 +50,34 @@ y que cada uno se dedique a lo que mejor hace.
   largos siguen mejor el Kali o el Taller.
 - La IA local no «ve» imágenes ni vídeos. Para eso haría falta un modelo de visión (por ejemplo `qwen2.5vl:3b` o
   `moondream`) en un equipo con RAM suficiente.
+
+## Diseño de la APK 2.1: la IA se instala desde la propia app
+
+Lo que pide la persona: que el móvil tenga su IA sin Termux ni comandos, instalada y gestionada por la app GENESIS NODE.
+
+**Cómo funcionaría**
+1. Al abrir la app, mide la RAM total, la RAM libre, el disco, la CPU y la temperatura. Elige el modelo que le cabe:
+   - 8 GB o más: un modelo de unos 1,5B.
+   - 6 GB: uno de 0,5B a 1B.
+   - Menos de 6 GB: sin IA, solo voz, imagen y vídeo.
+2. Descarga el modelo **del máster**, no de internet: el máster lo baja una vez y lo sirve a todos los móviles por
+   la red local (todo local). La app comprueba el sha256 antes de usarlo.
+3. Ejecuta el modelo dentro de la app, con un motor integrado:
+   - **Opción A, llama.cpp** (licencia MIT), con modelos GGUF como Qwen2.5 0.5B/1.5B (Apache 2.0, se pueden bajar sin
+     cuenta). Funciona en casi cualquier Android ARM64 por CPU. Es la más abierta.
+   - **Opción B, LiteRT-LM de Google** (el sucesor del LLM Inference de MediaPipe), con Gemma 3 1B. Es más rápida en
+     móviles modernos (usa GPU), pero Gemma tiene sus propias condiciones de uso y la descarga en Hugging Face
+     pide aceptarlas con una cuenta.
+4. Informa al máster en cada latido de la RAM, el modelo y si la IA está lista. Con eso GÉNESIS le asigna la
+   especialidad solo (guion corto, títulos, búsqueda de recursos).
+5. Tarea nueva `node_search`: el móvil busca en fuentes libres y lo comparte con la biblioteca común.
+
+**Límites técnicos**
+- La APK pasa de unos pocos MB a unos 15-30 MB por el motor. El modelo (300-1000 MB) se baja aparte, la primera vez.
+- Android puede cerrar la app si se queda sin memoria. La IA se carga solo para cada tarea y se libera al terminar.
+- Velocidad orientativa en CPU: un modelo de 0,5B saca varias palabras por segundo; uno de 1,5B, menos. Vale para
+  textos cortos, no para guiones largos.
+- El móvil se calienta: la app ya para cuando Android avisa de temperatura moderada, y seguirá haciéndolo.
+- Compilar la APK con llama.cpp necesita el NDK de Android en el Kali (hay SDK; falta comprobar el NDK).
+
+**Recomendación:** opción A (llama.cpp + Qwen2.5), servida desde el máster.
