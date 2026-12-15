@@ -72,7 +72,7 @@ def friendly(exc: Exception) -> str:
 
 def call_trellis(space: str, images: list[Path], out: Path):
     from gradio_client import Client, handle_file          # solo hace falta si se usa fuera
-    client = Client(space, hf_token=token(), verbose=False)
+    client = Client(space, token=token(), verbose=False)
     client.predict(api_name="/start_session")
     pre = [client.predict(image=handle_file(str(p)), api_name="/preprocess_image") for p in images]
     multi = [{"image": handle_file(p), "caption": None} for p in pre] if len(pre) > 1 else []
