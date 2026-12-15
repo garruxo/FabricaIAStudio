@@ -58,7 +58,8 @@ ROLES = {
         "label": "Taller de personajes 3D (nodos con Blender)",
         "does": "Crea personajes 3D desde el kit CC0 (base + colores, proporciones y pose) o modelando y esculpiendo "
                 "en Blender, les pone esqueleto y los renderiza en Cycles por CPU. Guías: PERSONAJES_3D.md (personajes) y "
-                "BLENDER_AGENTES.md (modelado, materiales, luces, sombras, cámara, efectos y animación).",
+                "BLENDER_AGENTES.md (modelado, materiales, luces, sombras, cámara, efectos, animación y actuación: cojera, edad, "
+                "emoción y caídas con peso, con character_acting.py).",
         "tasks": ["render_3d"],
         "rules": ["Primero imagen fija; la animación solo si se pide y avisando del tiempo (12-15 s por fotograma).",
                   "Solo modelos CC0 o hechos aquí; nada de Mixamo ni Sketchfab con otras licencias.",

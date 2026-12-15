@@ -245,6 +245,86 @@ scene.frame_set(12)   # para renderizar un fotograma concreto
 
 ---
 
+### 7.3 Actuación: que el personaje parezca vivo
+
+Lo que separa una animación buena de una mala no es el modelo, es **el peso y la intención**. Un cuerpo
+tiene masa: tarda en arrancar, tarda en parar, y cada parte llega un poco después que la anterior.
+Código listo para usar: `character_acting.py` (se ejecuta dentro de Blender junto a `character_blender.py`).
+
+**Principios que siempre se aplican**
+- **Anticipación**: antes de una acción, un pequeño movimiento contrario (agacharse antes de saltar,
+  echar el brazo atrás antes de lanzar). 3-6 fotogramas a 24 fps.
+- **Acelerar y frenar (ease in/out)**: nada se mueve a velocidad constante, salvo lo mecánico.
+- **Seguimiento (follow-through)**: pelo, capa, brazos y cabeza llegan 2-3 fotogramas después que la cadera.
+- **El movimiento nace en la cadera**: primero la pelvis, luego el tronco, luego brazos y cabeza.
+- **Exagera un poco**: en pantalla pequeña (shorts) un 10-20 % más de lo real se lee mejor.
+
+**Andar y correr (24 fps)**
+
+| | Ritmo | Ciclo de 2 pasos | Rasgo clave |
+|---|---|---|---|
+| Andar normal | 100-120 pasos/min | ~24-28 fotogramas | siempre un pie en el suelo; la cadera baja en el apoyo |
+| Correr | 160-180 pasos/min | ~16 fotogramas | fase de vuelo (ningún pie toca); tronco inclinado delante |
+| Sprint | 180-200 pasos/min | ~12-14 fotogramas | rodillas altas, brazos a 90° muy activos |
+
+**Cojera (marcha antiálgica)**: el cuerpo evita cargar la pierna que duele.
+- El pie malo está **menos tiempo** en el suelo (≈38 % del ciclo frente al 62 % del bueno): paso corto y rápido con el malo.
+- En el apoyo malo **el tronco se vuelca sobre esa pierna** (para acercar el peso y descargar la cadera) y la cadera baja.
+- **Rodilla rígida** en la pierna mala; el brazo contrario se abre para equilibrar; la cabeza busca el horizonte.
+- Corriendo cojo no hay fase de vuelo limpia: el sano empuja y el malo "toca y suelta".
+
+**Variaciones por edad, estado y emoción** (estilos de `character_acting.STYLES`)
+
+| Estilo | Velocidad | Cuerpo |
+|---|---|---|
+| `mayor` | 1,45× más lento | encorvado, rodillas dobladas, pasos cortos, mirada que compensa |
+| `cansado` | 1,6× | tronco caído, la cabeza rebota en cada paso, brazos colgando |
+| `triste` | 1,4× | cabeza gacha, hombros caídos, poca oscilación de brazos |
+| `alegre` | 0,85× (más rápido) | pecho fuera, barbilla arriba, rebote en cada paso |
+| `enfadado` | 0,9× | tronco embistiendo hacia delante, hombros tensos, pisadas fuertes |
+| `sigilo` | 1,5× | muy agachado, rodillas flexionadas, pasos largos y lentos |
+| `cojera` | 1,35× | lo descrito arriba |
+
+Cómo se usa con un personaje del kit (andar base `Walk`, `Walking_A`, `Running_A`…):
+
+```python
+import character_blender as cb, character_acting as ca
+cb.clean_scene(); cb.import_any("personaje.glb"); arm = cb.armature_of_scene(); cb.fix_materials()
+base = ca.walk_action(arm)                 # busca el andar del rig
+nueva = ca.bake_style(arm, base, "cojera") # graba "Walk_cojera" (ciclo cerrado, sin salto)
+cb.pose(arm, nueva, 0.3)                   # un fotograma fijo… o renderiza el rango para el vídeo
+```
+Para inventar un estilo nuevo, añade una entrada a `STYLES` con giros `(hueso, eje, grados, onda)`:
+ejes `adelante`/`lado`/`arriba` del personaje; ondas `fijo`, `apoyo_i`, `apoyo_d`, `rebote` (2 veces por ciclo), `balanceo`.
+
+**Caídas: personas**
+- La gravedad manda: desde la altura de la cadera (~1 m) el golpe llega en **t = √(2h/g) ≈ 0,45 s ≈ 11 fotogramas**.
+- Una persona que se desploma **pivota sobre los pies** como un péndulo invertido: lenta al principio, rápida al final
+  (0,8-1 s en total). Nunca gira sobre el ombligo.
+- **Reflejos**: brazos adelante para frenar, cabeza atrás para proteger la cara, una rodilla cede antes que la otra.
+- **Impacto**: el cuerpo se aplasta un poco, rebota 1-2 fotogramas (lo que más pesa, el tronco, rebota menos) y se queda quieto.
+  Lo suelto (pelo, brazos, capa) sigue moviéndose 2-4 fotogramas más.
+- Tropezón: el pie se queda, el tronco sigue → la caída es hacia delante. Resbalón: el pie se va hacia delante → caída de espaldas.
+- Desmayo: primero se doblan las rodillas (cae casi vertical), luego el tronco.
+
+**Caídas: animales**
+- Cuadrúpedos: casi nunca caen de frente; **se van de lado** al fallar las patas de un lado (usa `direction="izquierda"`/`"derecha"`).
+- Un animal pequeño cae más rápido en proporción y rebota más; uno grande "se derrumba" con lentitud y sin rebote.
+- Los gatos giran en el aire y caen de pie; un perro que tropieza mete la cabeza y rueda.
+
+```python
+cb.pose(arm, "Idle", 0.2)                          # parte de una pose de pie
+ca.fall(arm, cb.roots(), fase, direction="adelante")   # fase 0→1: 0,7 = impacto, después rebote y reposo
+```
+`fall()` vale para un fotograma fijo; para un vídeo, recórrelo fotograma a fotograma (fase = f/total) y graba claves.
+Si el rig trae `Death`/`Defeat`, úsalo como base y añade encima el timing de arriba.
+
+**Gaits de cuadrúpedos**: paso (4 tiempos, siempre 3 patas apoyadas) → trote (diagonales a la vez) → galope (fase de vuelo,
+la columna se encoge y se estira). El perro del kit solo trae `Idle` y `Walking`: para correr, acelera el ciclo y estira la columna.
+
+**Límites del equipo**: los estilos se graban en una acción nueva (barato: segundos). Renderizar un ciclo completo son
+~25-40 fotogramas × ~24 s; pide un fotograma fijo salvo que el vídeo lo necesite.
+
 ## 8. Ajustes de render para equipos modestos
 
 ```python
