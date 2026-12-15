@@ -67,7 +67,8 @@ function matchNodes(all) {
     used.add(n.id);
     out.push({...d, node: n});
   }
-  for (const n of nodes) if (!used.has(n.id) && out.length < SPOTS.length)
+  // Los registros desconectados no ocupan hueco: el escenario es para los equipos que dan señal.
+  for (const n of nodes) if (!used.has(n.id) && n.status === "online" && out.length < SPOTS.length)
     out.push({label: n.name, sub: n.role, keys: [], kind: "phone", g: "linear-gradient(160deg,#9fb6ff,#3b5cff 60%,#101a50)", c: "#8b5cff", node: n});
   return out;
 }
@@ -318,6 +319,9 @@ function render(data) {
   $("#cluster-dot").classList.toggle("ok", online > 0);
   drawStage(data); drawProject(data.project, data.missing_nodes || []); drawDetail(data); drawResources(data);
   if (window.drawAlerts) window.drawAlerts(data);
+  // El cerebro late solo mientras algún nodo está trabajando en una tarea o hay producción en marcha.
+  const busy = (data.tasks || []).some(t => t.status === "running") || data.project?.status === "RUNNING";
+  $(".brain").classList.toggle("working", busy);
 }
 
 async function tick() {

@@ -78,6 +78,11 @@ radial-gradient(ellipse at 50% 0,#ff9b3a22,transparent 40%);pointer-events:none}
 background:radial-gradient(ellipse,#1d4fff44 0,#0b1a5522 45%,transparent 70%);border:1px solid #2b5cff44;box-shadow:0 0 40px #2b5cff33 inset}
 .brain{position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);height:52%;aspect-ratio:250/295;pointer-events:none}
 .brain img{width:100%;height:100%;filter:drop-shadow(0 0 22px #3b6dff88)}
+.brain.working img{animation:latido 1.6s ease-in-out infinite}
+@keyframes latido{0%,100%{filter:drop-shadow(0 0 18px #3b6dff77) brightness(1)}
+  15%{filter:drop-shadow(0 0 40px #5b8dffdd) brightness(1.18)}30%{filter:drop-shadow(0 0 22px #3b6dff88) brightness(1.04)}
+  45%{filter:drop-shadow(0 0 34px #5b8dffbb) brightness(1.12)}}
+@media (prefers-reduced-motion:reduce){.brain.working img{animation:none;filter:drop-shadow(0 0 32px #5b8dffcc)}}
 .node{position:absolute;transform:translate(-50%,-50%);width:200px;height:150px;cursor:pointer}
 .node .dev{position:absolute;left:18px;top:0;width:62px;height:104px;transform:perspective(300px) rotateY(-14deg) rotate(8deg);
 border-radius:10px;border:2px solid #9fb6e0;background:var(--g);box-shadow:0 0 22px var(--c),inset 0 0 12px #fff4}
