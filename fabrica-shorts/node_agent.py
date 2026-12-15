@@ -801,6 +801,48 @@ def heartbeat_loop():
         time.sleep(20)
 
 
+SHARE_DIR = Path(os.getenv("NODE_SHARE_DIR", str(WORK_DIR / "compartido"))).resolve()
+SHARE_EVERY = float(os.getenv("NODE_SHARE_EVERY", "600"))
+SHARE_MAX_BYTES = 200 * 1024 * 1024
+SHARE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".mp4", ".webm", ".mov", ".mkv", ".mp3", ".wav",
+              ".ogg", ".m4a", ".flac", ".txt", ".md", ".json", ".csv", ".srt", ".glb", ".gltf", ".fbx", ".obj",
+              ".blend", ".stl", ".3mf", ".pdf", ".zip", ".hdr", ".exr", ".svg"}
+
+
+def share_once() -> int:
+    """Sube a la biblioteca común de GÉNESIS lo nuevo de la carpeta compartida de este nodo."""
+    SHARE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        done = {f["nombre"] for f in api("GET", f"/api/cluster/resources/{NODE_ID}/shared").json().get("archivos", [])}
+    except (requests.RequestException, ValueError):
+        return 0          # máster sin biblioteca de recursos todavía: no pasa nada
+    sent = 0
+    for path in sorted(SHARE_DIR.iterdir()):
+        if (not path.is_file() or path.name.startswith(".") or path.name in done
+                or path.suffix.lower() not in SHARE_EXTS or path.stat().st_size > SHARE_MAX_BYTES):
+            continue
+        try:
+            with path.open("rb") as source:
+                api("PUT", f"/api/cluster/resources/{NODE_ID}/share", params={"filename": path.name},
+                    data=source, headers={"Content-Type": "application/octet-stream"})
+            sent += 1
+            print(f"[RECURSOS] Compartido con GÉNESIS: {path.name}", flush=True)
+        except requests.RequestException as exc:
+            print(f"[RECURSOS] No se pudo compartir {path.name}: {exc}", flush=True)
+            if getattr(exc, "response", None) is not None and exc.response.status_code == 507:
+                break     # cupo de este nodo lleno
+    return sent
+
+
+def share_loop():
+    while True:
+        try:
+            share_once()
+        except OSError as exc:
+            print(f"[RECURSOS] Carpeta compartida no disponible: {exc}", flush=True)
+        time.sleep(SHARE_EVERY)
+
+
 AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py",
                "fabrication_presets.py", "character_blender.py", "node_onboarding.py",
                "character_acting.py", "character_accessories.py")
@@ -850,6 +892,8 @@ def main():
         raise SystemExit("Un Junior no puede anunciar capacidades audiovisuales.")
     register()
     threading.Thread(target=heartbeat_loop, daemon=True).start()
+    if os.getenv("NODE_SHARE", "1") == "1":
+        threading.Thread(target=share_loop, daemon=True).start()   # cada nodo aporta sus recursos a la biblioteca común
     start_onboarding()
     while True:
         try:

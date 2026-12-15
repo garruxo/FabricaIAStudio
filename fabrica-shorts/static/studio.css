@@ -263,3 +263,9 @@ tr.dim td{opacity:.55}
 #chat-log .agent-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #chat-log .agent-opts .mini.picked{background:#5b3dd6;border-color:#8b6bff;color:#fff;opacity:1}
 #chat-log .agent-opts .mini.no{opacity:.75}
+
+.chat-attach{cursor:pointer;font-size:20px;align-self:center;padding:0 6px;opacity:.85}
+.chat-attach:hover{opacity:1}
+.chat-pending{flex-basis:100%;font-size:12px;opacity:.75}
+.res-card pre{white-space:pre-wrap;font-size:12px;max-height:160px;overflow:auto}
+#chat-form{flex-wrap:wrap}

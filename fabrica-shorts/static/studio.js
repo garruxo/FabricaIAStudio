@@ -454,9 +454,94 @@ async function agentHandle(text) {
 $("#chat-open").onclick = () => { if (!token) return askToken(); $("#chat").showModal(); $("#chat-input").focus(); };
 $("#chat-close").onclick = () => $("#chat").close();
 $("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
+// Adjuntos del chat y búsqueda de recursos: se guardan en la biblioteca de recursos de GÉNESIS.
+const RES_OFF = "Esta función se activa cuando se reinicie el máster con la versión nueva.";
+async function resApi(path, opts = {}) {
+  const r = await fetch("/api/studio/resources" + path, {...opts, headers: {Authorization: "Bearer " + token, ...(opts.headers || {})}});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 404 && !d.detail?.startsWith?.("No existe")) throw new Error(RES_OFF);
+  if (!r.ok) throw new Error(d.detail || "Error " + r.status);
+  return d;
+}
+function resCard(entry, title) {
+  const box = document.createElement("div"); box.className = (title ? "assistant" : "user") + " agent-card res-card";
+  box.innerHTML = `<b></b><small></small><div class="agent-out"></div>`;
+  box.querySelector("b").textContent = title || entry.nombre;
+  box.querySelector("small").textContent = ` · ${entry.tipo}` + (entry.autor ? ` · ${entry.autor}` : "") + (entry.licencia ? ` (${entry.licencia})` : "");
+  const out = box.querySelector(".agent-out");
+  const tag = {imagen: "img", video: "video", audio: "audio"}[entry.tipo]
+    || (entry.tipo === "textura" && /\.(jpe?g|png|webp)$/i.test(entry.principal || "") ? "img" : null);
+  if (tag) {
+    const m = document.createElement(tag); m.style.maxWidth = "100%"; if (tag === "img") m.style.maxHeight = "220px";
+    if (tag !== "img") m.controls = true;
+    agentMedia(`/api/studio/resources/${encodeURIComponent(entry.id)}/file`).then(u => { m.src = u; });
+    out.append(m);
+  } else if (entry.texto) { const p = document.createElement("pre"); p.textContent = entry.texto.slice(0, 600); out.append(p); }
+  $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  return box;
+}
+async function uploadAttachments(files, note) {
+  const saved = [];
+  for (const f of files) {
+    const wait = chatLine("wait", `Subiendo ${f.name}…`);
+    try {
+      saved.push(await resApi(`/upload?filename=${encodeURIComponent(f.name)}&nota=${encodeURIComponent(note.slice(0, 400))}`,
+        {method: "PUT", body: f, headers: {"Content-Type": "application/octet-stream"}}));
+      resCard(saved[saved.length - 1]);
+    } catch (err) { chatLine("err", `${f.name}: ${err.message}`); }
+    finally { wait.remove(); }
+  }
+  return saved;
+}
+const FIND_RE = /^(busca(me)?|encuentra(me)?|trae(me)?|consigue(me)?)\b.*\b(modelos?|texturas?|materiales?|hdri|cielos?|recursos?|3d)\b/i;
+async function findResources(text) {
+  const tipo = /textura|material/i.test(text) ? "textura" : /hdri|cielo/i.test(text) ? "hdri" : /modelo|3d/i.test(text) ? "modelo" : "";
+  const q = text.replace(FIND_RE, m => m.replace(/^\S+/, "")).replace(/\b(un|una|de|del|el|la|los|las|me|para)\b/gi, " ").trim() || text;
+  const wait = chatLine("wait", "Buscando primero en la biblioteca y luego en fuentes libres (CC0)…");
+  try {
+    const d = await resApi(`/find?q=${encodeURIComponent(q)}&tipo=${tipo}`);
+    if (!d.recursos.length) { chatLine("assistant", "No he encontrado nada libre que encaje. Prueba con otras palabras o adjúntame una referencia con 📎."); return; }
+    chatLine("assistant", d.origen === "biblioteca" ? "Ya lo tenía en la biblioteca:" : `Lo he traído de ${d.origen === "polyhaven" ? "Poly Haven" : "ambientCG"} (CC0) y queda guardado para todos los nodos:`);
+    d.recursos.slice(0, 4).forEach(e => resCard(e, e.nombre));
+    if (d.otras_opciones?.length) chatLine("sys", "Otras opciones: " + d.otras_opciones.map(o => o.nombre).join(", "));
+  } finally { wait.remove(); }
+}
+$("#chat-files").addEventListener("change", () => {
+  const n = $("#chat-files").files.length;
+  $("#chat-pending").textContent = n ? `${n} archivo${n > 1 ? "s" : ""} listo${n > 1 ? "s" : ""} para enviar` : "";
+});
 $("#chat-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const text = $("#chat-input").value.trim(); if (!text) return;
+  const files = [...$("#chat-files").files];
+  let text = $("#chat-input").value.trim(); if (!text && !files.length) return;
+  if (files.length) {
+    $("#chat-files").value = ""; $("#chat-pending").textContent = ""; $("#chat-send").disabled = true;
+    if (text) { $("#chat-input").value = ""; chatLine("user", text); }
+    const saved = await uploadAttachments(files, text);
+    $("#chat-send").disabled = false;
+    const texts = saved.filter(s => s.texto).map(s => `[Adjunto ${s.nombre}]\n${s.texto.slice(0, 3000)}`);
+    const media = saved.filter(s => !s.texto).map(s => `${s.tipo} «${s.nombre}»`);
+    if (media.length) chatLine("sys", `Guardado como referencia en la biblioteca: ${media.join(", ")}.`);
+    if (!text) return;
+    chat.push({role: "user", content: [text, ...texts, media.length ? `(He adjuntado como referencia: ${media.join(", ")})` : ""].filter(Boolean).join("\n\n")});
+    $("#chat-send").disabled = true;
+    const wait = chatLine("wait", "La IA está pensando…");
+    try {
+      const r = await fetch("/api/studio/chat", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+        body: JSON.stringify({messages: chat.slice(-20)})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || "Error " + r.status);
+      chat.push({role: "assistant", content: d.reply}); wait.remove(); chatLine("assistant", d.reply);
+    } catch (err) { chat.pop(); wait.remove(); chatLine("err", err.message); }
+    finally { $("#chat-send").disabled = false; }
+    return;
+  }
+  if (FIND_RE.test(text)) {
+    $("#chat-input").value = ""; chatLine("user", text); $("#chat-send").disabled = true;
+    try { await findResources(text); } catch (err) { chatLine("err", err.message); }
+    finally { $("#chat-send").disabled = false; }
+    return;
+  }
   $("#chat-input").value = ""; chat.push({role: "user", content: text}); chatLine("user", text);
   $("#chat-send").disabled = true;
   try { if (await agentHandle(text)) { chat.pop(); $("#chat-send").disabled = false; return; } }

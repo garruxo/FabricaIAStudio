@@ -4,9 +4,9 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GÉNESIS MASTER STUDIO</title>
 <link rel="icon" href="/static/studio/logo.webp">
-<link rel="stylesheet" href="/static/studio.css?v=1797365000">
+<link rel="stylesheet" href="/static/studio.css?v=1797366000">
 <script src="/static/studio-fit.js?v=1797341000"></script>
-<script src="/static/studio.js?v=1797365000" defer></script>
+<script src="/static/studio.js?v=1797366000" defer></script>
 <script src="/static/studio-views.js?v=1797364000" defer></script>
 <script src="/static/studio-printers.js?v=1797310000" defer></script>
 <script src="/static/studio-library.js?v=1797320000" defer></script>
@@ -127,7 +127,7 @@
 <dialog id="chat" class="chat"><div class="chat-head"><h2>✦ IA local GÉNESIS</h2><small id="chat-model">Ollama · máster</small>
   <button type="button" id="chat-close" aria-label="Cerrar">✕</button></div>
   <div id="chat-log" aria-live="polite"><p class="sys">Pide cosas sueltas: «haz una voz que diga: …», «busca una imagen de …», «escribe un guion sobre …». Luego ajusta: «más lenta», «otra», «deshaz». El short completo solo si lo pides. La conversación no sale de tu red.</p></div>
-  <form id="chat-form"><textarea id="chat-input" rows="2" maxlength="4000" required placeholder="Escribe un mensaje… (Enter para enviar)"></textarea><button id="chat-send">Enviar</button></form>
+  <form id="chat-form"><label id="chat-attach" class="chat-attach" title="Adjuntar imágenes, vídeo, audio, texto o archivos">📎<input id="chat-files" type="file" multiple hidden accept="image/*,video/*,audio/*,.txt,.md,.json,.csv,.srt,.pdf,.zip,.glb,.gltf,.fbx,.obj,.blend,.stl,.3mf,.hdr,.exr,.svg"></label><textarea id="chat-input" rows="2" maxlength="4000" placeholder="Escribe un mensaje… (Enter para enviar). Con 📎 puedes adjuntar imágenes, vídeo, audio o archivos."></textarea><button id="chat-send">Enviar</button><div id="chat-pending" class="chat-pending"></div></form>
 </dialog>
 <dialog id="login"><form method="dialog" id="login-form">
   <img src="/static/studio/logo.webp" alt=""><h2>GÉNESIS MASTER STUDIO</h2>

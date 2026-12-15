@@ -97,6 +97,9 @@ app.include_router(fabrication_router)
 app.include_router(media_library.router)
 import agent_commands
 app.include_router(agent_commands.router)
+import resource_hub
+app.include_router(resource_hub.router)
+app.include_router(resource_hub.node_router)
 import marketing
 app.include_router(marketing.router)
 app.include_router(marketing.public_router)
