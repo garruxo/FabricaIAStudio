@@ -35,6 +35,9 @@ services:
       SALIDA_DIR: /app/salida
       CLUSTER_MAX_UPLOAD_MB: ${CLUSTER_MAX_UPLOAD_MB:-512}
       CLUSTER_TASK_LEASE_SECONDS: ${CLUSTER_TASK_LEASE_SECONDS:-180}
+      # Servicios libres de fuera cuando en casa no hay medios (imagen→3D sin GPU). 0 = solo casa.
+      GENESIS_EXTERNAL: ${GENESIS_EXTERNAL:-1}
+      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - ./salida:/app/salida
       # El panel se sirve desde aquí: los cambios de interfaz no obligan a reiniciar el máster.
