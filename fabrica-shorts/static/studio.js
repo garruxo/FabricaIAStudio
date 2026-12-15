@@ -41,6 +41,8 @@ const metrics = n => {
   return out;
 };
 const num = v => typeof v === "number" && isFinite(v) ? v : null;
+// Android solo deja medir la CPU de la app: se usa esa cuando falta la del equipo entero.
+const cpuOf = m => num(m.cpu_percent) ?? num(m.app_cpu_percent);
 const pct = v => v == null ? "—" : Math.round(v) + "%";
 const setBar = (id, v) => { $(id).style.width = (v == null ? 0 : Math.max(0, Math.min(100, v))) + "%"; };
 const fmtTime = s => { s = Math.max(0, Math.floor(s || 0)); return [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":"); };
@@ -95,8 +97,9 @@ function drawStage(data) {
     el.style.cssText = `left:${x}%;top:${y}%;--c:${d.c};--g:${d.g}`;
     el.innerHTML = `<div class="pod"></div><div class="dev"></div>
       <div class="tag"><b>${esc(d.label)}</b><small>${esc(nodeSub(d))}</small></div>
-      <div class="ring">${ring(on ? num(metrics(n).cpu_percent) : null, d.c)}</div>`;
-    el.title = n ? `${n.name} · ${n.role} · tareas activas: ${n.active_tasks}` : `${d.label}: aún no registrado en el clúster`;
+      <div class="ring">${ring(on ? cpuOf(metrics(n)) : null, d.c)}</div>`;
+    const free = n ? num(metrics(n).ram_available_mb) : null;
+    el.title = n ? `${n.name} · ${n.role} · tareas activas: ${n.active_tasks}${free != null ? " · RAM libre " + size(free) : ""}` : `${d.label}: aún no registrado en el clúster`;
     if (n) el.onclick = () => { selected = n.id; render(lastData); };
     box.append(el);
     const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -163,7 +166,7 @@ function pickDetailNode(data) {
 function drawDetail(data) {
   const n = pickDetailNode(data), m = metrics(n);
   $("#d-name").textContent = n ? n.name.toUpperCase() : "—";
-  const cpu = num(m.cpu_percent), gpu = num(m.gpu_percent);
+  const cpu = cpuOf(m), gpu = num(m.gpu_percent);
   const vu = num(m.vram_used_mb), vt = num(m.vram_total_mb) ?? num(m.vram_mb);
   const temp = num(m.cpu_temperature_c) ?? num(m.battery_temperature_c);
   $("#d-cpu").title = m.cpu_percent == null && m.app_cpu_percent != null ? "Android no deja leer la CPU de todo el móvil; solo la de la app." : "";
