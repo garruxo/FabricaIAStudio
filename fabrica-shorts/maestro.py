@@ -102,6 +102,8 @@ app.include_router(node_specialties.router)
 node_specialties.start_auto()
 import studio_render
 app.include_router(studio_render.router)
+import external_ai
+app.include_router(external_ai.router)
 import resource_hub
 app.include_router(resource_hub.router)
 app.include_router(resource_hub.node_router)

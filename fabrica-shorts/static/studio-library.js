@@ -10,6 +10,7 @@ async function viewLibrary(box) {
   const langOpts = Object.entries(lib.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   box.innerHTML = `
     <h3>🧍 Personajes y renders 3D creados</h3><div id="lib-chars" class="lib-grid"><p class="muted">Cargando…</p></div>
+    <h3>🌐 Hecho fuera de casa</h3><div id="lib-ext"><p class="muted">Cargando…</p></div>
     <h3>☺ Personajes narradores</h3>
     <table class="vt"><tr><th>Personaje</th><th>Idioma</th><th>Voz</th><th>Estilo</th><th></th></tr>
     ${lib.characters.map(c => `<tr><td><b>${esc(c.name)}</b> <small>@${esc(c.handle)}</small></td><td>${esc(lib.languages[c.lang] || c.lang)}</td>
@@ -39,6 +40,7 @@ async function viewLibrary(box) {
     <p class="muted">Si un short no encuentra vídeo para una escena, usa una imagen guardada cuyas etiquetas encajen.</p>`;
 
   showCreatedCharacters(box.querySelector("#lib-chars"));
+  showExternalJobs(box.querySelector("#lib-ext"));
   const audio = box.querySelector("#lib-audio");
   const play = async (voice, text) => {
     try {
@@ -109,4 +111,17 @@ async function showCreatedCharacters(grid) {
       try { const u = await agentMedia(img.dataset.asset); img.src = u; img.parentElement.href = u; } catch (e) { /* sin imagen */ }
     });
   } catch (e) { grid.innerHTML = '<p class="muted">No se pudieron cargar los personajes.</p>'; }
+}
+
+// Lo que GÉNESIS ha tenido que pedir fuera porque en casa no había medios (p. ej. imagen → 3D sin GPU).
+async function showExternalJobs(el) {
+  try {
+    const d = await api("/api/studio/external");
+    const st = {running: "en marcha", done: "hecho", error: "falló"};
+    el.innerHTML = `<p class="muted">${d.activo ? "Activado: cuando en casa no hay medios, GÉNESIS usa servicios libres de fuera y lo anota aquí."
+      : "Desactivado: GÉNESIS solo usa los medios de casa."}${d.clave_hf ? "" : " Sin clave de Hugging Face: cuota gratuita pequeña."}</p>`
+      + (d.trabajos.length ? `<table class="vt"><tr><th>Qué</th><th>Servicio</th><th>Estado</th><th>Cuándo</th></tr>${d.trabajos.map(j =>
+        `<tr><td>${esc(j.title)}</td><td>${esc(j.service || "—")}</td><td>${esc(st[j.status] || j.status)}${j.error ? ` <small>${esc(j.error)}</small>` : ""}</td><td>${when(j.created_at)}</td></tr>`).join("")}</table>`
+        : '<p class="muted">Todavía no se ha usado ningún servicio externo.</p>');
+  } catch (e) { el.innerHTML = '<p class="muted">Se activa al reiniciar el máster.</p>'; }
 }

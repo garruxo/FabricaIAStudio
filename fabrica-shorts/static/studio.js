@@ -506,6 +506,31 @@ async function findResources(text) {
     if (d.otras_opciones?.length) chatLine("sys", "Otras opciones: " + d.otras_opciones.map(o => o.nombre).join(", "));
   } finally { wait.remove(); }
 }
+// Imagen → modelo 3D. Si en casa no hay medios (GPU), GÉNESIS lo pide fuera y lo dice claramente.
+const TO3D_RE = /\b(en|a) 3d\b|modelo 3d|tridimensional|modelal[oa]|convi[eé]rte(lo|la|los|las)? en 3d/i;
+async function imageTo3d(imgs, text) {
+  const nombre = (text.replace(TO3D_RE, " ").replace(/\b(convierte|haz|hazme|crea|creame|esta|estas|imagen(es)?|de|un|una|el|la|me)\b/gi, " ")
+    .replace(/\s+/g, " ").trim() || imgs[0].nombre).slice(0, 80);
+  const r = await fetch("/api/studio/external/image-to-3d", {method: "POST",
+    headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+    body: JSON.stringify({recursos: imgs.slice(0, 4).map(i => i.id), nombre, renderizar: true})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 404 && !d.detail ? RES_OFF : d.detail || "Error " + r.status);
+  chatLine("sys", "🌐 Fuera de casa: " + d.aviso);
+  const wait = chatLine("wait", "Creando el modelo 3D en Hugging Face (2-5 minutos)…");
+  for (let i = 0; i < 60; i++) {
+    await new Promise(res => setTimeout(res, 15000));
+    const j = await (await fetch("/api/studio/external/jobs/" + d.id, {headers: {Authorization: "Bearer " + token}})).json();
+    if (j.status === "running") continue;
+    wait.remove();
+    if (j.status === "error") { chatLine("err", j.error); return; }
+    chatLine("assistant", `Modelo 3D listo y guardado en la biblioteca («${j.title}»). Lo renderizo en el estudio de casa.`);
+    if (j.result?.render) agentShow(await agentApi("/assets/" + j.result.render));
+    else if (j.result?.render_error) chatLine("err", j.result.render_error);
+    return;
+  }
+  wait.remove(); chatLine("sys", "Sigue en marcha fuera; el resultado aparecerá en la Biblioteca.");
+}
 // Render profesional de un modelo libre: «renderiza una rata en una calle», «renderiza un sofá en vertical».
 const RENDER_RE = /^(render[ií]za(me)?|haz(me)? un render)(\s|$)/i;
 async function renderResource(text) {
@@ -539,6 +564,12 @@ $("#chat-form").addEventListener("submit", async e => {
     const texts = saved.filter(s => s.texto).map(s => `[Adjunto ${s.nombre}]\n${s.texto.slice(0, 3000)}`);
     const media = saved.filter(s => !s.texto).map(s => `${s.tipo} «${s.nombre}»`);
     if (media.length) chatLine("sys", `Guardado como referencia en la biblioteca: ${media.join(", ")}.`);
+    const imgs = saved.filter(s => s.tipo === "imagen");
+    if (imgs.length && TO3D_RE.test(text)) {
+      try { await imageTo3d(imgs, text); } catch (err) { chatLine("err", err.message); }
+      finally { $("#chat-send").disabled = false; }
+      return;
+    }
     if (!text) return;
     chat.push({role: "user", content: [text, ...texts, media.length ? `(He adjuntado como referencia: ${media.join(", ")})` : ""].filter(Boolean).join("\n\n")});
     $("#chat-send").disabled = true;
