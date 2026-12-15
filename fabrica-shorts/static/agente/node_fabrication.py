@@ -515,7 +515,11 @@ def blender_bench(payload: dict, work_dir: Path, task_id: str) -> dict:
 CHARACTER_KEYS = {"animacion": str, "fase": float, "colores": dict, "matiz": float, "saturacion": float, "cabeza": float,
                   "ancho": float, "alto": float, "angulo": str, "fondo": str, "color_suelo": str, "suelo": bool,
                   "transparente": bool, "ancho_px": int, "alto_px": int, "muestras": int, "margen": float,
-                  "estilo": str, "caida": float, "direccion_caida": str}
+                  "estilo": str, "caida": float, "direccion_caida": str, "accesorios": list,
+                  "colores_accesorios": dict}
+
+
+ACCESSORY_ITEMS = ("orejas_rata", "hocico_rata", "cola_rata", "gorra", "gorra_atras", "gafas", "cadena", "aros")
 
 
 def character_params(raw: dict) -> dict:
@@ -525,6 +529,9 @@ def character_params(raw: dict) -> dict:
         if key not in raw:
             continue
         value = raw[key]
+        if kind is list:
+            out[key] = [str(x) for x in list(value)[:12] if str(x) in ACCESSORY_ITEMS]
+            continue
         if kind is dict:
             out[key] = {str(k)[:20]: str(v)[:7] for k, v in dict(value).items() if re.fullmatch(r"#[0-9a-fA-F]{6}", str(v))}
         elif kind is str:

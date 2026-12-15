@@ -394,6 +394,17 @@ def load_acting():
         return None
 
 
+def load_accessories():
+    """character_accessories.py viaja junto a este script; si falta (agente antiguo), se renderiza sin accesorios."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import character_accessories
+        return character_accessories
+    except ImportError as exc:
+        print("Sin accesorios:", exc)
+        return None
+
+
 def cmd_render(a):
     src, params_path, out_png = a[:3]
     with open(params_path, encoding="utf-8") as f:
@@ -413,6 +424,9 @@ def cmd_render(a):
         if base:   # andar con carácter (cojera, mayor, triste…) a partir del andar del propio rig
             pose(arm, acting.bake_style(arm, base, p["estilo"]), float(p.get("fase", 0.35)))
     proportions(arm, p)
+    extras = load_accessories() if p.get("accesorios") else None
+    if extras:   # piezas sencillas (orejas, gorra, gafas, cadena…) pegadas a los huesos para que sigan la pose
+        extras.apply(arm, p.get("accesorios"), p.get("colores_accesorios"))
     if acting and "caida" in p:   # caída con peso: pivota sobre los pies, reflejos y reposo en el suelo
         acting.fall(arm, roots(), float(p["caida"]), str(p.get("direccion_caida", "adelante")))
     w, h = int(p.get("ancho_px", 360)), int(p.get("alto_px", 640))
