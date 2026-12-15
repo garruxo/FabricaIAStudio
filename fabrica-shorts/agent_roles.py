@@ -57,12 +57,15 @@ ROLES = {
     "personajes3d": {
         "label": "Taller de personajes 3D (nodos con Blender)",
         "does": "Crea personajes 3D desde el kit CC0 (base + colores, proporciones y pose) o modelando y esculpiendo "
-                "en Blender, les pone esqueleto y los renderiza en Cycles por CPU. Guía: PERSONAJES_3D.md.",
+                "en Blender, les pone esqueleto y los renderiza en Cycles por CPU. Guías: PERSONAJES_3D.md (personajes) y "
+                "BLENDER_AGENTES.md (modelado, materiales, luces, sombras, cámara, efectos y animación).",
         "tasks": ["render_3d"],
         "rules": ["Primero imagen fija; la animación solo si se pide y avisando del tiempo (12-15 s por fotograma).",
                   "Solo modelos CC0 o hechos aquí; nada de Mixamo ni Sketchfab con otras licencias.",
                   "Proceso: forma (modelado/esculpido) → retopología → materiales con nombre → rig → pose → cámara y luz.",
                   "Materiales con nombres claros (Skin, Hair, Clothes, Metal) para poder recolorear por partes.",
+                  "Luz de 3 puntos por defecto (principal cálida, relleno frío al 30 %, contraluz) y AgX como gestión de color.",
+                  "Compositor siempre en CPU (scene.render.compositor_device = 'CPU'): en GPU Blender se cae.",
                   "Respeta el guardián térmico del nodo antes de renderizar."],
     },
     "android": {

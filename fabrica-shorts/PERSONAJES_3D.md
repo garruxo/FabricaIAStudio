@@ -11,6 +11,8 @@ lo pide, animación corta.**
 
 ---
 
+Para la escena (luces, sombras, materiales, cámara, efectos y animación) ver [BLENDER_AGENTES.md](./BLENDER_AGENTES.md).
+
 ## 1. El proceso de un personaje (de la nada a la imagen)
 
 | Paso | Qué es | En Blender | Qué mirar |

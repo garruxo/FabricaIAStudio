@@ -76,6 +76,7 @@ La primera vez se genera el token maestro en `salida/.master_admin_token`. Abre 
 | Inteligencia dual y roles | [INTELLIGENCE.md](./fabrica-shorts/INTELLIGENCE.md) |
 | Agentes y su reparto | [AGENTES.md](./fabrica-shorts/AGENTES.md) |
 | Personajes 3D | [PERSONAJES_3D.md](./fabrica-shorts/PERSONAJES_3D.md) |
+| Blender para los agentes | [BLENDER_AGENTES.md](./fabrica-shorts/BLENDER_AGENTES.md) |
 | HP 620 como servidor | [HP620_SERVIDOR.md](./fabrica-shorts/HP620_SERVIDOR.md) |
 | Instalar en Kali | [INSTALL_KALI.md](./fabrica-shorts/INSTALL_KALI.md) |
 | Actualizaciones (Evolution) | [EVOLUTION.md](./fabrica-shorts/EVOLUTION.md) |
