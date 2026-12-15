@@ -1,70 +1,83 @@
-# MASTER STUDIO AI
+# GÉNESIS · Fábrica de vídeo IA con equipos que ibas a tirar
 
-**Centralita local para coordinar departamentos de inteligencia artificial.**
+**Convierte un portátil viejo, varios móviles Android, un mini-PC y hasta una PS4 en un estudio de vídeo con IA que funciona en tu casa, sin nube y sin GPU obligatoria.**
 
-El PC Linux es el nodo principal: ejecuta Ollama, Redis/Celery, los trabajadores, el almacenamiento y la producción. El móvil Android se conecta por la red local y funciona como panel de control; no procesa los vídeos.
+> 🇬🇧 *GÉNESIS turns old laptops, Android phones, thin clients and even a PS4 into a private, self-hosted AI video factory. Each device gets only the jobs it can safely handle (script, voice, render), orchestrated from one dashboard. English docs coming soon.*
 
-## Arquitectura
+<!-- TODO: GIF del panel /studio con nodos trabajando y foto del montaje real -->
 
-- **Servidor central (PC Linux):** FastAPI, Ollama, Redis y trabajadores Celery.
-- **Aplicación móvil:** PWA móvil servida desde el propio servidor y APK Android nativo que se conecta a él.
-- **Conexión:** LAN/Wi-Fi. La API se protege con un token configurado por el usuario.
-- **Primer departamento operativo:** Fábrica Shorts IA.
-- **Departamentos previstos:** cine, guiones, imagen y audio. Se muestran como módulos preparados, todavía no son motores de producción independientes.
+## Por qué existe
+
+Casi todos tenemos un cajón con móviles y ordenadores que "ya no sirven". Por separado son lentos; juntos y bien organizados pueden escribir guiones, generar voces, renderizar y montar vídeos. GÉNESIS reparte **tareas distintas** entre equipos distintos según la RAM y la temperatura de cada uno, para que ninguno trabaje por encima de lo que aguanta.
+
+## Cómo funciona
+
+```
+            ┌──────────────── Panel /studio + app Android ────────────────┐
+            │                                                             │
+   Servidor central (p. ej. HP t620, ~65 MB RAM)  ── API + cola de trabajos
+            │
+   ┌────────┼──────────────┬──────────────────┬───────────────────┐
+ Cerebro máster       Móviles Android      Portátiles / PCs       PS4 (Linux)
+ (Ollama: guiones)    (IA ligera, voz)     (voz, vídeo, render)   (render FFmpeg CPU)
+```
+
+- **Reparto por capacidad:** cada nodo declara RAM y tipo; recibe solo trabajos que puede asumir. Pausa térmica automática.
+- **Sin límite de equipos:** conecta todos los nodos y servidores que quieras, gratis. Son tu equipo y tu servidor.
+- **Auto-alta de nodos:** el agente comprueba Ollama y descarga el modelo que le cabe al equipo.
+- **Cadena completa:** tema → guion (LLM local) → voz (TTS) → imágenes/vídeo de stock → subtítulos (Whisper) → montaje (FFmpeg) → MP4 listo.
+- **Panel y app:** estado del clúster, telemetría por nodo, cola de trabajos, descargas y chat con la IA local.
+
+## Estado del proyecto (honesto)
+
+| Parte | Estado |
+|---|---|
+| Fábrica de Shorts (guion, voz, montaje) | Funciona |
+| Clúster de nodos Senior/Junior, emparejamiento, panel /studio | Funciona |
+| Servidor ligero en HP t620 (Debian 13 mínimo) | Funciona |
+| App Android de obrero (GENESIS NODE) | Funciona |
+| Nodo PS4 (render FFmpeg por CPU) | **Experimental**: la GPU no es estable en Linux |
+| Departamentos de cine, animación 3D y audio | En desarrollo |
 
 ## Inicio rápido
 
-~~~bash
-cd fabrica-shorts
-cp .env.example .env
-~~~
+Lo único exigente es **un equipo máster capaz de ejecutar una IA pequeña** (en nuestras pruebas, un portátil de 8 GB con un modelo de 3B). El resto pueden ser equipos antiguos de 4, 6 u 8 GB que por sí solos no podrían con la IA.
 
-Edita .env y configura un token largo:
+Requisitos del máster: Linux de 64 bits, Docker con Compose y [Ollama](https://ollama.com).
 
-~~~bash
-openssl rand -hex 32
-~~~
-
-Copia el resultado en MASTER_API_TOKEN. Configura también PEXELS_API_KEY para la producción de vídeos y comprueba que Ollama está instalado y responde en el PC.
-
-~~~bash
-ollama pull qwen2.5:7b
+```bash
+git clone https://github.com/garruxo/FabricaIAStudio.git
+cd FabricaIAStudio/fabrica-shorts
+cp .env.example .env          # pon un MASTER_API_TOKEN largo: openssl rand -hex 32
+ollama pull qwen2.5:3b
 docker compose up -d --build
-docker compose ps
-~~~
+```
 
-Abre el panel desde el PC en http://127.0.0.1:8080. Desde un móvil conectado a la misma Wi-Fi, instala el APK del artefacto de GitHub Actions o abre http://IP_LOCAL_DEL_PC:8080 en Chrome. En el APK, introduce esa dirección al iniciar y después el token del servidor.
+Abre `http://127.0.0.1:8080/studio`. Desde otro equipo de la red: `http://IP_DEL_SERVIDOR:8080`.
 
-Para conocer la IP local del PC en Linux:
-
-~~~bash
-hostname -I
-~~~
+Guías:
+- [Servidor central ligero en HP t620](./fabrica-shorts/HP620_SERVIDOR.md)
+- [Añadir nodos obreros](./fabrica-shorts/NODE_SETUP.md) · [Contrato de la API del clúster](./fabrica-shorts/CLUSTER_API.md)
+- [Instalación en Kali / Debian de escritorio](./fabrica-shorts/INSTALL_KALI.md)
 
 ## Seguridad
 
-- Mantén el servidor dentro de una red privada y de confianza.
-- Cambia el token de ejemplo antes de arrancar.
-- No compartas el token ni lo subas al repositorio.
-- No expongas directamente el puerto 8080 ni Redis a Internet.
-- Para acceso remoto futuro, añade VPN, HTTPS y controles de acceso adicionales.
+Pensado para tu red local. Cambia el token, no expongas el puerto 8080 ni Redis a Internet y, para acceso remoto, usa VPN y HTTPS (`docker-compose.https.yml`).
 
-## Documentación
+## Ediciones
 
-- [Instalación y uso de la centralita y la PWA](./fabrica-shorts/README.md)
-- [Código de la API central](./fabrica-shorts/maestro.py)
-- [Interfaz móvil](./fabrica-shorts/static/)
+GÉNESIS es **open core**: el núcleo es libre y siempre lo será (fábrica, clúster, nodos, panel). La edición gratuita incluirá un paquete de bienvenida (2 personajes y un escenario) y permitirá importar o crear un personaje propio. Habrá una edición **Pro** opcional, activada con una clave firmada que se comprueba en tu equipo sin depender de ningún servidor externo, con paquetes de voces, personajes y escenarios, animación y render avanzados, y comodidades para quien quiere ahorrar tiempo. Las compras de Pro financian el desarrollo del núcleo abierto.
 
-## Alcance actual
+<!-- TODO: enlazar la página de Pro cuando exista -->
 
-La PWA permite conectarse al servidor, consultar el estado de la centralita, ver departamentos, enviar temas a Fábrica Shorts IA, seguir trabajos y descargar MP4 terminados. Los departamentos adicionales son una estructura preparada para futuras integraciones. El repositorio incluye un proyecto Android nativo y un flujo de GitHub Actions que genera un APK de depuración. La PWA también está disponible desde el navegador; para instalarla como PWA completa por LAN se recomienda configurar HTTPS.
+## Proyectos relacionados
 
-## Artefactos
+GÉNESIS se inspira en y convive con: [exo](https://github.com/exo-explore/exo) (un LLM repartido entre varios dispositivos), [Flamenco](https://flamenco.blender.org) (granja de render de Blender) y [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo) (Shorts automáticos en un solo equipo). La diferencia: GÉNESIS reparte **trabajos distintos** entre hardware viejo y mezclado para producir el vídeo de principio a fin.
 
-GitHub Actions valida el backend, construye la imagen Docker, empaqueta el proyecto ZIP y genera el APK Android como artefactos descargables.
+## Contribuir
 
-## Arquitectura distribuida (rama de desarrollo)
+Se agradecen pruebas en equipos raros (cuéntanos qué hardware has revivido), issues y PRs. Busca las etiquetas `good first issue`.
 
-Se está desarrollando el registro de nodos Senior/Junior, asignación automática por capacidades, transferencia de archivos mediante API autenticada y límites de resolución/tamaño para Pexels. Redis sigue privado dentro de Docker. Consulta [guía de nodos](./fabrica-shorts/NODE_SETUP.md) y [contrato de API](./fabrica-shorts/CLUSTER_API.md).
+## Licencia
 
-Nota: el flujo actual de creación de Shorts sigue utilizando Celery en el servidor central; la cola distribuida permite delegar tareas especializadas, pero la migración de la cadena integral de producción aún es una fase posterior.
+El núcleo de GÉNESIS se publica bajo [AGPL-3.0](./LICENSE). Puedes usarlo, estudiarlo, modificarlo y compartirlo; si lo ofreces como servicio a otros, debes publicar tus cambios. Las funciones y paquetes Pro tienen licencia propia y no forman parte de este repositorio.
