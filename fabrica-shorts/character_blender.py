@@ -308,7 +308,9 @@ def stage(p: dict, res: tuple[int, int], samples: int):
     span = max(height, depth * res[1] / res[0]) * float(p.get("margen", 1.18))
     dist = span / (2 * math.tan(cam.data.angle_y / 2)) + depth / 2
     rad = math.radians(angle)
-    cam.location = center + mathutils.Vector((dist * math.sin(rad), -dist * math.cos(rad), height * 0.12))
+    # De pie: cámara casi a la altura del personaje (como siempre). Tumbado (caída): algo más alta, para ver el suelo.
+    lift = height * 0.12 if depth <= height else max(height * 0.12, depth * 0.7)
+    cam.location = center + mathutils.Vector((dist * math.sin(rad), -dist * math.cos(rad), lift))
     cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
     for name, kind, energy, rot in (("clave", "SUN", 3.5, (50, 0, 35)), ("relleno", "SUN", 1.2, (65, 0, -60)),
@@ -323,7 +325,7 @@ def stage(p: dict, res: tuple[int, int], samples: int):
     bg.inputs["Color"].default_value = hex_rgb(p.get("fondo", "#1d2030"))
     bg.inputs["Strength"].default_value = 0.9
     if p.get("suelo", True):
-        bpy.ops.mesh.primitive_plane_add(size=height * 8, location=(center.x, center.y, lo.z))
+        bpy.ops.mesh.primitive_plane_add(size=height * 8 if depth <= height else depth * 30, location=(center.x, center.y, lo.z))
         floor = bpy.context.active_object
         mat = bpy.data.materials.new("suelo")
         mat.use_nodes = True
@@ -381,6 +383,17 @@ def cmd_convert(a):
     render_to(out_png)
 
 
+def load_acting():
+    """character_acting.py viaja junto a este script; si falta (agente antiguo), se renderiza sin actuación."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import character_acting
+        return character_acting
+    except ImportError as exc:
+        print("Sin actuación:", exc)
+        return None
+
+
 def cmd_render(a):
     src, params_path, out_png = a[:3]
     with open(params_path, encoding="utf-8") as f:
@@ -394,7 +407,14 @@ def cmd_render(a):
             o.animation_data.action = None
     recolor(p.get("colores") or {}, float(p.get("matiz", 0.0)), float(p.get("saturacion", 1.0)))
     pose(arm, p.get("animacion", ""), float(p.get("fase", 0.35)))
+    acting = load_acting() if (p.get("estilo") or "caida" in p) else None
+    if acting and arm and p.get("estilo") in acting.STYLES:
+        base = acting.walk_action(arm)
+        if base:   # andar con carácter (cojera, mayor, triste…) a partir del andar del propio rig
+            pose(arm, acting.bake_style(arm, base, p["estilo"]), float(p.get("fase", 0.35)))
     proportions(arm, p)
+    if acting and "caida" in p:   # caída con peso: pivota sobre los pies, reflejos y reposo en el suelo
+        acting.fall(arm, roots(), float(p["caida"]), str(p.get("direccion_caida", "adelante")))
     w, h = int(p.get("ancho_px", 360)), int(p.get("alto_px", 640))
     stage(p, (max(64, min(w, 1920)), max(64, min(h, 1920))), max(4, min(int(p.get("muestras", 16)), 128)))
     render_to(out_png)

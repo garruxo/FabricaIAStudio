@@ -27,6 +27,10 @@ try:
     import agent_roles          # roles e instrucciones de trabajo compartidas con el máster
 except ImportError:
     agent_roles = None
+try:
+    import node_onboarding      # IA local automática según el hardware (llega con la autoactualización)
+except ImportError:
+    node_onboarding = None
 
 API = os.getenv("MASTER_API_URL", "http://127.0.0.1:8080").rstrip("/")
 TOKEN = os.getenv("MASTER_API_TOKEN", "")
@@ -431,6 +435,29 @@ def max_temperature_c() -> float:
     return max(temps, default=0.0)
 
 
+def llm_limits() -> dict:
+    """Tope de CPU para Ollama: siempre queda un núcleo libre para el sistema y el agente."""
+    return node_onboarding.llm_options(os.cpu_count() or 1) if node_onboarding else {}
+
+
+def start_onboarding() -> None:
+    if not node_onboarding:
+        return
+
+    def work():
+        try:
+            node_onboarding.run(
+                profile_fn=hardware_benchmark,
+                setup_fn=lambda payload: install_setup_action(payload, "onboarding"),
+                busy_fn=lambda: ACTIVE_TASKS > 0, temp_fn=max_temperature_c, catalog=MODEL_CATALOG,
+                node_type=NODE_TYPE, capabilities=CAPABILITIES, log=lambda m: print(m, flush=True))
+            publish_benchmark()
+        except Exception as exc:   # el onboarding nunca tumba el agente
+            print(f"[IA] Onboarding detenido: {exc}", flush=True)
+
+    threading.Thread(target=work, name="onboarding", daemon=True).start()
+
+
 def local_llm(system: str, user: str, model_hint: str = "") -> str:
     """Pregunta a la IA local (Ollama) de este nodo; la usan el taller 3D y otras tareas sin plantilla."""
     bench = hardware_benchmark()
@@ -438,7 +465,7 @@ def local_llm(system: str, user: str, model_hint: str = "") -> str:
              discover_ai(bench["ram_available_mb"], bench["disk_free_gb"], bench["vram_mb"], bench["cpu_cores"], [])["recommended_model"])
     ollama = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     response = requests.post(ollama + "/api/chat", timeout=LLM_TIMEOUT, json={
-        "model": model, "stream": False, "options": {"temperature": 0.2, "num_ctx": 4096},
+        "model": model, "stream": False, "options": {"temperature": 0.2, "num_ctx": 4096, **llm_limits()},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     response.raise_for_status()
     return response.json().get("message", {}).get("content", "")
@@ -495,7 +522,7 @@ def execute(task: dict) -> dict:
             "model": model, "stream": False,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": prompt + "\\n\\nContexto:\\n" + context}],
-            "options": {"temperature": 0.7 if kind == "script" else 0.4, "num_ctx": 4096},
+            "options": {"temperature": 0.7 if kind == "script" else 0.4, "num_ctx": 4096, **llm_limits()},
         }
         if kind == "script":
             request_body["format"] = "json"
@@ -775,7 +802,8 @@ def heartbeat_loop():
 
 
 AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py",
-               "fabrication_presets.py")
+               "fabrication_presets.py", "character_blender.py", "node_onboarding.py",
+               "character_acting.py")
 UPDATE_EVERY = 300.0
 
 
@@ -822,6 +850,7 @@ def main():
         raise SystemExit("Un Junior no puede anunciar capacidades audiovisuales.")
     register()
     threading.Thread(target=heartbeat_loop, daemon=True).start()
+    start_onboarding()
     while True:
         try:
             task = api("GET", f"/api/cluster/nodes/{NODE_ID}/tasks/next").json().get("task")

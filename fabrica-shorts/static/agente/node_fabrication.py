@@ -7,6 +7,7 @@ Blender, el nodo no anuncia esa capacidad y el máster no le manda esos trabajos
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -511,6 +512,61 @@ def blender_bench(payload: dict, work_dir: Path, task_id: str) -> dict:
                       "estimate_1s_24fps_min": round(spf * 24 / 60, 1), "estimate_10s_24fps_min": round(spf * 240 / 60, 1)}}
 
 
+CHARACTER_KEYS = {"animacion": str, "fase": float, "colores": dict, "matiz": float, "saturacion": float, "cabeza": float,
+                  "ancho": float, "alto": float, "angulo": str, "fondo": str, "color_suelo": str, "suelo": bool,
+                  "transparente": bool, "ancho_px": int, "alto_px": int, "muestras": int, "margen": float,
+                  "estilo": str, "caida": float, "direccion_caida": str}
+
+
+def character_params(raw: dict) -> dict:
+    """Solo las claves conocidas, con su tipo y dentro de límites: el script de Blender no recibe nada más."""
+    out = {}
+    for key, kind in CHARACTER_KEYS.items():
+        if key not in raw:
+            continue
+        value = raw[key]
+        if kind is dict:
+            out[key] = {str(k)[:20]: str(v)[:7] for k, v in dict(value).items() if re.fullmatch(r"#[0-9a-fA-F]{6}", str(v))}
+        elif kind is str:
+            out[key] = str(value)[:60]
+        else:
+            out[key] = kind(value)
+    out["ancho_px"] = max(64, min(int(out.get("ancho_px", 360)), 1920))
+    out["alto_px"] = max(64, min(int(out.get("alto_px", 640)), 1920))
+    out["muestras"] = max(4, min(int(out.get("muestras", 16)), 128))
+    if out.get("estilo") not in (None, "cojera", "mayor", "triste", "cansado", "alegre", "enfadado", "sigilo"):
+        out.pop("estilo")
+    if out.get("direccion_caida") not in (None, "adelante", "atras", "izquierda", "derecha"):
+        out.pop("direccion_caida")
+    for key, lo, hi in (("caida", 0.0, 1.0), ("cabeza", 0.5, 2.0), ("ancho", 0.5, 2.0), ("alto", 0.5, 2.0), ("fase", 0.0, 1.0), ("matiz", -1.0, 1.0)):
+        if key in out:
+            out[key] = max(lo, min(float(out[key]), hi))
+    return out
+
+
+def character_render(payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path) -> dict:
+    """Personaje 3D del kit (glTF con esqueleto) en una pose y con sus variaciones; imagen fija con Cycles CPU."""
+    if not shutil.which("blender"):
+        raise RuntimeError("No hay Blender instalado en este nodo.")
+    script = Path(__file__).resolve().parent / "character_blender.py"
+    if not script.is_file():
+        raise RuntimeError("Falta character_blender.py en este nodo; actualiza el agente.")
+    if Path(str(payload.get("filename") or "")).suffix.lower() != ".glb":
+        raise ValueError("El personaje tiene que llegar en .glb.")
+    if not payload.get("file_id"):
+        raise ValueError("Falta el archivo del personaje.")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    model = fetch_file(payload["file_id"], f"{task_id}.glb", task_id)
+    params = work_dir / f"{task_id}-personaje.json"
+    params.write_text(json.dumps(character_params(dict(payload["character"]))), encoding="utf-8")
+    image = work_dir / f"{task_id}-personaje.png"
+    done = subprocess.run(["blender", "-b", "--factory-startup", "-P", str(script), "--", "render", str(model),
+                           str(params), str(image)], capture_output=True, text=True, timeout=RENDER3D_TIMEOUT)
+    if done.returncode or not image.is_file():
+        raise RuntimeError("Blender no pudo renderizar el personaje: " + (done.stderr or done.stdout).strip()[-400:])
+    return {"artifact": upload_file(image, task_id)}
+
+
 def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path, ask_llm=None) -> dict:
     if kind == "print_3d_control":
         return control_print(str(payload.get("control") or ""))
@@ -542,6 +598,8 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
         return {"artifact": upload_file(stl, task_id), "source": upload_file(scad, task_id), "size_mm": size}
     if kind == "render_3d" and payload.get("bench"):
         return blender_bench(payload, work_dir, task_id)
+    if kind == "render_3d" and payload.get("character"):
+        return character_render(payload, task_id, fetch_file, upload_file, work_dir)
     file_id, name = payload.get("file_id"), Path(str(payload.get("filename") or "archivo")).name
     if not file_id:
         raise ValueError("Falta el archivo.")

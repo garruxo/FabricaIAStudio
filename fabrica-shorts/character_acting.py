@@ -194,17 +194,21 @@ def fall_angle(phase: float) -> float:
 def fall(arm, roots, phase: float, direction: str = "adelante") -> None:
     """Caída procedural para un fotograma fijo: el cuerpo pivota sobre los pies, con reflejos de protección."""
     angle = fall_angle(max(0.0, min(1.0, phase)))
-    axis = AXES["lado"] if direction in ("adelante", "atras") else AXES["adelante"]
+    lo, hi = mesh_bbox()
+    forward, side = AXES["adelante"], AXES["lado"]
+    if max(hi.x - lo.x, hi.y - lo.y) > hi.z - lo.z:      # más largo que alto: cuadrúpedo, el lomo marca "adelante"
+        forward, side = (Vector((1, 0, 0)), Vector((0, 1, 0))) if hi.x - lo.x > hi.y - lo.y else (forward, side)
+    axis = side if direction in ("adelante", "atras") else forward
     sign = 1.0 if direction in ("adelante", "derecha") else -1.0
     tilt = Quaternion(axis, math.radians(angle * sign))
-    lo, hi = mesh_bbox()
     pivot = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))     # gira sobre los pies, no sobre el ombligo
     turn = Matrix.Translation(pivot) @ tilt.to_matrix().to_4x4() @ Matrix.Translation(-pivot)
     for o in roots:
         o.matrix_world = turn @ o.matrix_world
     bpy.context.view_layer.update()
     k = angle / 88.0
-    reflexes = [("brazo_i", "lado", -70 * k), ("brazo_d", "lado", -70 * k),   # brazos adelante para frenar
+    arms = k if phase < 0.7 else 0.2      # los brazos frenan la caída; tras el golpe se relajan y el cuerpo se apoya
+    reflexes = [("brazo_i", "lado", -70 * arms), ("brazo_d", "lado", -70 * arms),   # brazos adelante para frenar
                 ("cabeza", "lado", -20 * k),                                  # cabeza atrás, protege la cara
                 ("rodilla_i", "lado", -15 * k), ("rodilla_d", "lado", -25 * k)]   # una pierna cede antes
     for role, ax, deg in (reflexes if arm else []):

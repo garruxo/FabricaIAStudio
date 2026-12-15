@@ -167,7 +167,7 @@ POSES = [
     (r"magi|hechiz|conjur", ["Spell1", "Spellcast_Shoot", "Staff_Attack", "Use_Item"]),
     (r"gana|victoria|celebr|feliz|alegr", ["Victory", "Yes", "Dance", "emote-yes", "Cheer"]),
     (r"triste|derrot|no\b|niega", ["Defeat", "No", "emote-no", "HitRecieve", "Hit_A"]),
-    (r"muert|muere|caid", ["Death", "Death_A", "die"]),
+    (r"muert|muere", ["Death", "Death_A", "die"]),
     (r"recog|coger", ["PickUp", "pick-up", "Interact"]),
     (r"quiet|reposo|de pie|normal|retrato|pose", ["Idle", "Idle_A", "idle", "Idle_Neutral"]),
 ]
@@ -284,11 +284,44 @@ def variation(text: str, base: dict, seed: int | None = None) -> dict:
         p.update(ancho_px=480, alto_px=480)
     if re.search(r"alta calidad|mejor calidad|hd\b", t):
         p["muestras"] = 48
+    acting(t, base, p)
     return p
+
+
+GAITS = [(r"coj|renque|herid[oa] en la pierna|lesionad", "cojera"), (r"ancian|viejit|abuel|persona mayor|\bmayor\b", "mayor"),
+         (r"sigil|a hurtadillas|de puntillas|agazapad", "sigilo"), (r"cansad|agotad|exhaust", "cansado"),
+         (r"triste|deprimid|abatid", "triste"), (r"alegre|feliz|content", "alegre"), (r"enfadad|furios|cabread|enojad", "enfadado")]
+WALKING = r"anda|camin|pase|corr|carrera|huy|marcha"
+
+
+def acting(t: str, base: dict, p: dict) -> None:
+    """Actuación: andar con carácter y caídas con peso (los aplica character_acting.py en el nodo)."""
+    actions = base.get("animaciones") or []
+    falling = re.search(r"se cae|cayendo|caerse|caida|tropez|resbal|desplom|se desmaya", t)
+    for pattern, style in GAITS:
+        if not re.search(pattern, t) or falling:
+            continue
+        # cojera, vejez y sigilo ya son una forma de andar; las emociones solo cambian el andar si se pide andar
+        if style in ("cojera", "mayor", "sigilo") or re.search(WALKING, t):
+            corre = re.search(r"corr|carrera|huy", t) and style != "mayor"
+            walk = pick_pose("corre" if corre else "anda", actions)
+            if re.search(r"walk|run|jog", walk.lower()):
+                p.update(estilo=style, animacion=walk, angulo="perfil" if p["angulo"] == "tres_cuartos" else p["angulo"])
+            break
+    if falling:
+        animal = base.get("estilo") == "animal"
+        side = "atras" if re.search(r"resbal|de espaldas|hacia atras", t) else "izquierda" if animal or "de lado" in t else "adelante"
+        phase = 0.45 if re.search(r"cayendo|mientras cae|en plena caida", t) else 1.0
+        p.update(caida=phase, direccion_caida=side, animacion=pick_pose("quieto", actions), fase=0.2,
+                 angulo="perfil" if p["angulo"] == "tres_cuartos" else p["angulo"])
 
 
 def describe(base: dict, p: dict) -> str:
     bits = [f"pose «{p['animacion']}»" if p.get("animacion") else "pose de reposo"]
+    if p.get("estilo"):
+        bits.append(f"andar con carácter: {p['estilo']}")
+    if "caida" in p:
+        bits.append(f"cayéndose hacia {p.get('direccion_caida', 'adelante')}" + (" (en el suelo)" if p["caida"] >= 0.7 else " (en plena caída)"))
     if p.get("colores"):
         bits.append("colores " + ", ".join(f"{k} {v}" for k, v in p["colores"].items()))
     if p.get("matiz"):

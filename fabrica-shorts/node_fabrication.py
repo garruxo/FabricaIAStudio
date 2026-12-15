@@ -514,7 +514,8 @@ def blender_bench(payload: dict, work_dir: Path, task_id: str) -> dict:
 
 CHARACTER_KEYS = {"animacion": str, "fase": float, "colores": dict, "matiz": float, "saturacion": float, "cabeza": float,
                   "ancho": float, "alto": float, "angulo": str, "fondo": str, "color_suelo": str, "suelo": bool,
-                  "transparente": bool, "ancho_px": int, "alto_px": int, "muestras": int, "margen": float}
+                  "transparente": bool, "ancho_px": int, "alto_px": int, "muestras": int, "margen": float,
+                  "estilo": str, "caida": float, "direccion_caida": str}
 
 
 def character_params(raw: dict) -> dict:
@@ -533,7 +534,11 @@ def character_params(raw: dict) -> dict:
     out["ancho_px"] = max(64, min(int(out.get("ancho_px", 360)), 1920))
     out["alto_px"] = max(64, min(int(out.get("alto_px", 640)), 1920))
     out["muestras"] = max(4, min(int(out.get("muestras", 16)), 128))
-    for key, lo, hi in (("cabeza", 0.5, 2.0), ("ancho", 0.5, 2.0), ("alto", 0.5, 2.0), ("fase", 0.0, 1.0), ("matiz", -1.0, 1.0)):
+    if out.get("estilo") not in (None, "cojera", "mayor", "triste", "cansado", "alegre", "enfadado", "sigilo"):
+        out.pop("estilo")
+    if out.get("direccion_caida") not in (None, "adelante", "atras", "izquierda", "derecha"):
+        out.pop("direccion_caida")
+    for key, lo, hi in (("caida", 0.0, 1.0), ("cabeza", 0.5, 2.0), ("ancho", 0.5, 2.0), ("alto", 0.5, 2.0), ("fase", 0.0, 1.0), ("matiz", -1.0, 1.0)):
         if key in out:
             out[key] = max(lo, min(float(out[key]), hi))
     return out

@@ -1,8 +1,11 @@
 {
- "node_agent.py": "fdf1c708a6156c54d786d2fe29689e65b81fcfaaa33f64eb3fcb623efb6c821e",
- "node_fabrication.py": "9ab1160e27ab2887dd5d29981e298441ebe3134ed3808802208224aca509a9cc",
+ "node_agent.py": "8f0eaee100e9b9bb37cc419cb66f5ee08d5746cba4ac4f750e373c249c7dfead",
+ "node_fabrication.py": "ee34dd21801ac5254a7c2938f551ff1946b9ad6efb47ff4e28740626068f43df",
  "telemetry.py": "30af0fd9b2023d57e04e915ea57b4bbcdc31a49aff54e5ddf3cc66856a9e4b3b",
  "template_render.py": "e44b70134987e5ef0f27e9fd379bafda05750425f19549214221f69882b65101",
- "agent_roles.py": "7e4e59e621cdb83dea164d48d0cbc2c18444ea8951688dc7b9930e9d4368ced4",
- "fabrication_presets.py": "50ea3b3a6c4864c6b4da5029c97a61df5b2b58beff4ff6fa192f72c14244016b"
+ "agent_roles.py": "2262896519cabc125649487279c901782d2ab41096735284f789db7bbeaa1e34",
+ "fabrication_presets.py": "50ea3b3a6c4864c6b4da5029c97a61df5b2b58beff4ff6fa192f72c14244016b",
+ "character_blender.py": "42d6e6dfae2a368b6472845417056942be9c3f6f2dfb31b46fedacb9c814a554",
+ "node_onboarding.py": "f8c88d832f2daaa28a7f657f05ef15954eea42cd46395d701a22321ad03615d3",
+ "character_acting.py": "140df00f5c905e3529fd7d496409fb725f25348fcea291e4a20824a75508479f"
 }
