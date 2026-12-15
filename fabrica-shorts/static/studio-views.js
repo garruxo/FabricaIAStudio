@@ -12,7 +12,7 @@ const VIEWS = {
   ajustes: {title: "⚙ Ajustes", load: viewSettings},
 };
 const STATUS_ES = {queued: "En cola", running: "En ejecución", completed: "Completada", failed: "Fallida", cancelled: "Cancelada",
-  QUEUED: "En cola", RUNNING: "En producción", COMPLETED: "Completado", FAILED: "Error"};
+  QUEUED: "En cola", RUNNING: "En producción", COMPLETED: "Completado", FAILED: "Error", CANCELLED: "Cancelado"};
 let currentView = "produccion";
 
 async function send(path, method, body) {

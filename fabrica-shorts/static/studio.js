@@ -327,6 +327,7 @@ function render(data) {
 async function tick() {
   try {
     const data = await api("/api/studio/overview");
+    if (data.project?.status === "CANCELLED") data.project = null;   // una producción cancelada no se muestra como actual
     lastData = data; $("#wifi").classList.add("ok");
     render(data); drawCharts(data); loadVideo(data.project); drawLive(data);
   } catch (e) {
