@@ -64,7 +64,7 @@ Pensado para tu red local. Cambia el token, no expongas el puerto 8080 ni Redis 
 
 ## Ediciones
 
-GÉNESIS es **open core**: el núcleo es libre y siempre lo será (fábrica, clúster, nodos, panel). La edición gratuita incluye un paquete de bienvenida (2 personajes y un escenario) y permite importar o crear un personaje propio. Habrá una edición **Pro** opcional, activada con una clave firmada que se comprueba en tu equipo sin depender de ningún servidor externo, con paquetes de voces, personajes y escenarios, animación y render avanzados, y comodidades para quien quiere ahorrar tiempo. Las compras de Pro financian el desarrollo del núcleo abierto.
+GÉNESIS es **open core**: el núcleo es libre y siempre lo será (fábrica, clúster, nodos, panel). La edición gratuita incluirá un paquete de bienvenida (2 personajes y un escenario) y permitirá importar o crear un personaje propio. Habrá una edición **Pro** opcional, activada con una clave firmada que se comprueba en tu equipo sin depender de ningún servidor externo, con paquetes de voces, personajes y escenarios, animación y render avanzados, y comodidades para quien quiere ahorrar tiempo. Las compras de Pro financian el desarrollo del núcleo abierto.
 
 <!-- TODO: enlazar la página de Pro cuando exista -->
 
