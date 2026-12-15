@@ -259,3 +259,7 @@ tr.dim td{opacity:.55}
 #chat-log .agent-card{align-self:flex-start;max-width:85%;padding:9px 12px;border-radius:10px;background:#13224d;border:1px solid #2a4a95}
 #chat-log .agent-card audio{width:100%;margin-top:6px}
 #chat-log .agent-card p{max-width:100%;padding:0;background:none;border:0}
+#chat-log .agent-ask small{color:var(--mut)}
+#chat-log .agent-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#chat-log .agent-opts .mini.picked{background:#5b3dd6;border-color:#8b6bff;color:#fff;opacity:1}
+#chat-log .agent-opts .mini.no{opacity:.75}

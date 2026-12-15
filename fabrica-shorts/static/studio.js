@@ -374,7 +374,7 @@ async function agentShow(asset) {
   const out = box.querySelector(".agent-out");
   if (asset.status === "error") out.textContent = "Error: " + (asset.error || "desconocido");
   else if (asset.file && ["voz", "personaje"].includes(asset.kind)) { const a = document.createElement("audio"); a.controls = true; a.src = await agentMedia(asset.file); out.append(a); }
-  else if (asset.file && asset.kind === "imagen") { const i = document.createElement("img"); i.src = await agentMedia(asset.file); i.style.maxWidth = "100%"; out.append(i); }
+  else if (asset.file && ["imagen", "personaje3d"].includes(asset.kind)) { const i = document.createElement("img"); i.src = await agentMedia(asset.file); i.style.maxWidth = "100%"; if (asset.kind === "personaje3d") i.style.width = "220px"; out.append(i); }
   if (asset.text) { const p = document.createElement("p"); p.textContent = asset.text; out.append(p); }
   $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
   if (asset.status === "pending") setTimeout(async () => { if (agentCurrent?.id === asset.id) agentShow(await agentApi("/assets/" + asset.id)); }, 15000);
@@ -389,12 +389,55 @@ function agentConfirm(intent) {
     $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
   });
 }
+// Creación guiada: una pregunta cada vez con botones (tipo, aspecto, ánimo, cuerpo, movimiento, color, fondo).
+function agentChoose(title, question, options) {
+  return new Promise(resolve => {
+    const box = document.createElement("div"); box.className = "assistant agent-card agent-ask";
+    box.innerHTML = `<small></small><p></p><div class="agent-opts"></div>`;
+    box.querySelector("small").textContent = title; box.querySelector("p").textContent = question;
+    const done = (value, label) => {
+      box.querySelectorAll("button").forEach(b => { b.disabled = true; if (b.textContent === label) b.classList.add("picked"); });
+      resolve(value);
+    };
+    for (const o of [...options, {etiqueta: "Cancelar", valor: null}]) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "mini" + (o.valor === null ? " no" : "");
+      b.textContent = o.etiqueta; b.onclick = () => done(o.valor, o.etiqueta); box.querySelector(".agent-opts").append(b);
+    }
+    $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  });
+}
+async function agentGuide(intent) {
+  const {steps} = await agentApi("/character/steps");
+  const total = intent.count || 1, intents = [];
+  chatLine("assistant", intent.summary);
+  for (let i = 1; i <= total; i++) {
+    const title = total > 1 ? `Personaje ${i} de ${total}` : "Tu personaje", answers = {};
+    for (const step of steps) {
+      let options = step.opciones;
+      if (step.id === "aspecto") options = step.segun_tipo[answers.tipo] || [];
+      else if (step.tipos && !step.tipos.includes(answers.tipo)) continue;
+      if (!options.length) continue;
+      const value = await agentChoose(title, step.pregunta, options);
+      if (value === null) { chatLine("sys", "Cancelado. No he hecho nada."); return; }
+      answers[step.id] = value;
+    }
+    const it = await agentApi("/character/guided", {answers});
+    if (!(await agentConfirm(it))) { chatLine("sys", total > 1 ? `Personaje ${i} descartado.` : "Cancelado. No he hecho nada."); continue; }
+    intents.push(it);
+  }
+  for (const it of intents) {
+    const wait = chatLine("wait", "Creando el personaje en el Taller 3D…");
+    try { await agentShow(await agentApi("/run", {action: "create", kind: it.kind, asset_id: null, params: it.params})); }
+    finally { wait.remove(); }
+  }
+}
 // Devuelve true si el agente se encargó del mensaje; false si es una charla normal.
 async function agentHandle(text) {
   const intent = await agentApi("/interpret", {text, current: agentCurrent?.id || null});
   if (intent.action === "chat") return false;
   if (intent.action === "unavailable") { chatLine("assistant", intent.summary); return true; }
   if (intent.action === "show") { await agentShow(await agentApi("/assets/" + intent.asset_id)); return true; }
+  if (intent.action === "guided") { await agentGuide(intent); return true; }
   if (!(await agentConfirm(intent))) { chatLine("sys", "Cancelado. No he hecho nada."); return true; }
   if (intent.action === "short") {
     await fetch("/crear-short-distribuido", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},

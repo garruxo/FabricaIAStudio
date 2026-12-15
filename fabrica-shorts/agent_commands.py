@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import character_kit as ckit
+import character_wizard as wizard
 import cluster
 import media_library as lib
 
@@ -159,6 +160,10 @@ def interpret(raw: str, current: dict | None) -> dict:
     if kind == "personaje3d" and not any(c.get("listo") for c in ckit.catalog()):
         return {"action": "unavailable", "summary": "El kit de personajes 3D aún no está preparado en este máster "
                                                     "(scripts/kit_personajes.py). No lanzo ningún short por esto."}
+    if kind == "personaje3d" and wizard.wants_guide(raw):
+        n = wizard.count(raw)
+        return {"action": "guided", "kind": kind, "count": n,
+                "summary": f"Te pregunto paso a paso cómo quieres {'el personaje' if n == 1 else f'cada uno de los {n} personajes'}."}
     params = new_params(kind, t, raw)
     return {"action": "create", "kind": kind, "params": params, "summary": describe(kind, params, new=True)}
 
@@ -412,6 +417,27 @@ def api_interpret(body: InterpretRequest):
             intent["guessed"] = True
             intent["summary"] = "Creo que pides esto: " + intent["summary"]
     return intent
+
+
+class GuidedRequest(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+@router.get("/character/steps")
+def api_character_steps():
+    """Preguntas de la creación guiada de personajes (tipo, aspecto, ánimo, cuerpo, movimiento, color, fondo)."""
+    return {"steps": wizard.steps()}
+
+
+@router.post("/character/guided")
+def api_character_guided(body: GuidedRequest):
+    """Respuestas elegidas → la misma intención de crear que una frase escrita (se confirma antes de hacer nada)."""
+    try:
+        base_id, phrase = wizard.compose(body.answers)
+    except (ValueError, StopIteration) as exc:
+        raise HTTPException(422, str(exc) or "Respuestas no válidas.")
+    params = character_params(phrase, ckit.get(base_id))
+    return {"action": "create", "kind": "personaje3d", "params": params, "summary": describe("personaje3d", params, new=True)}
 
 
 class RunRequest(BaseModel):
