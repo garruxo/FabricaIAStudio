@@ -46,3 +46,13 @@ def test_apply_only_adds(portal):  # noqa: F811
     assert "rnd" in done["departamentos"] and "fabricacion" in done["añadidos"] and "audio" not in done["departamentos"]
     assert client.post("/api/studio/specialties/n-1/apply", headers=head).json()["añadidos"] == []
     assert client.post("/api/studio/specialties/nada/apply", headers=head).status_code == 404
+
+
+def test_genesis_applies_specialties_by_itself(portal):  # noqa: F811
+    with cluster.connect() as db:
+        db.execute("INSERT INTO nodes(id,name,role,capabilities,capacity,status,last_seen,active_tasks,metadata) VALUES(?,?,?,?,?,?,?,?,?)",
+                   ("n-2", "PS4", "senior", '["render"]', 1, "online", time.time(), 0,
+                    json.dumps({"benchmark": {"tools": ["ffmpeg"], "cpu_cores": 8}})))
+        db.commit()
+    assert ns.auto_apply_all().get("PS4") == ["audio"]
+    assert "PS4" not in ns.auto_apply_all()          # la segunda vez no añade nada

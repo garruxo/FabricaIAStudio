@@ -6,7 +6,9 @@ un nodo que la persona ya configuró a mano, salvo que lo pida para ese nodo en 
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -94,15 +96,50 @@ def apply(node_id: str):
         row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Nodo desconocido.")
-        node, current = dict(row), set(_assigned(db, node_id))
-        added = []
-        for s in suggest(node):
-            dep = s["department"]
-            if dep in current:
-                continue
-            if dep == "audio" and node["role"] == "junior" and not node_id.startswith("android-"):
-                continue                      # misma regla que el panel: audio solo en Senior
-            db.execute("INSERT INTO node_departments(node_id,department,assigned_at) VALUES(?,?,?)", (node_id, dep, time.time()))
-            added.append(dep)
-        db.commit()
-        return {"node_id": node_id, "añadidos": added, "departamentos": sorted(current | set(added))}
+        return _apply(db, dict(row))
+
+
+def auto_apply_all() -> dict:
+    """GÉNESIS decide solo: a cada nodo conectado le añade lo que mejor hace según lo medido."""
+    with cluster.connect() as db:
+        return {n["name"]: r["añadidos"] for n in _live(db) if (r := _apply(db, n))["añadidos"]}
+
+
+def _auto_loop():
+    time.sleep(60)
+    while True:
+        try:
+            done = auto_apply_all()
+            if done:
+                print(f"[ESPECIALIDADES] {done}", flush=True)
+        except Exception as exc:          # noqa: BLE001 - un fallo aquí no debe tumbar el máster
+            print(f"[ESPECIALIDADES] no se pudo aplicar: {exc}", flush=True)
+        time.sleep(AUTO_EVERY)
+
+
+AUTO_EVERY = float(os.getenv("GENESIS_SPECIALTIES_EVERY", "600"))
+
+
+def start_auto():
+    if os.getenv("GENESIS_AUTO_SPECIALTIES", "1") == "1":
+        threading.Thread(target=_auto_loop, daemon=True, name="especialidades").start()
+
+
+@router.post("/auto")
+def run_auto():
+    return {"añadidos": auto_apply_all()}
+
+
+def _apply(db, node: dict) -> dict:
+    node_id, current = node["id"], set(_assigned(db, node["id"]))
+    added = []
+    for s in suggest(node):
+        dep = s["department"]
+        if dep in current:
+            continue
+        if dep == "audio" and node["role"] == "junior" and not node_id.startswith("android-"):
+            continue                      # misma regla que el panel: audio solo en Senior
+        db.execute("INSERT INTO node_departments(node_id,department,assigned_at) VALUES(?,?,?)", (node_id, dep, time.time()))
+        added.append(dep)
+    db.commit()
+    return {"node_id": node_id, "añadidos": added, "departamentos": sorted(current | set(added))}
