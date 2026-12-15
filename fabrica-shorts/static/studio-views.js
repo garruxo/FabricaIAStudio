@@ -225,12 +225,35 @@ async function viewAI(box) {
 
 // ── Archivos ─────────────────────────────────────────────────────────────
 async function viewFiles(box) {
-  const pr = await api("/api/studio/projects");
+  const [pr, as, res] = await Promise.all([api("/api/studio/projects"), api("/api/studio/agent/assets?limit=100").catch(() => ({assets: []})),
+    api("/api/studio/resources?tipo=modelo").catch(() => null)]);
   const done = pr.projects.filter(p => p.has_video);
-  box.innerHTML = done.length ? `<table class="vt"><thead><tr><th>Vídeo</th><th>Terminado</th><th></th></tr></thead><tbody>${
+  const renders = as.assets.filter(a => ["personaje3d", "render3d"].includes(a.kind) && a.file);
+  const models = res ? (res.recursos || []).filter(m => m.tipo === "modelo") : [];
+  box.innerHTML = `<h3>🎬 Vídeos</h3>` + (done.length ? `<table class="vt"><thead><tr><th>Vídeo</th><th>Terminado</th><th></th></tr></thead><tbody>${
     done.map(p => `<tr><td>🎬 ${esc(p.topic)}</td><td>${when(p.updated_at)}</td><td><button class="mini" data-dl="${esc(p.id)}">Descargar MP4</button></td></tr>`).join("")}</tbody></table>`
-    : '<p class="muted">Todavía no hay vídeos terminados. Aparecerán aquí cuando una producción se complete.</p>';
+    : '<p class="muted">Todavía no hay vídeos terminados. Aparecerán aquí cuando una producción se complete.</p>')
+    + `<h3>🧍 Personajes y renders 3D</h3>` + (renders.length ? `<div class="lib-grid">${renders.map(a => `<figure><img alt="${esc(a.title)}" data-asset="${esc(a.file)}">
+        <figcaption>${esc(a.title.replace(/^(Personaje 3D|Render): /, ""))}<br><button class="mini" data-img="${esc(a.file)}" data-name="${esc(a.title)}">Descargar PNG</button></figcaption></figure>`).join("")}</div>`
+      : '<p class="muted">Todavía no hay renders. Pide uno en el chat: «renderiza una rata en una calle».</p>')
+    + `<h3>🧊 Modelos 3D</h3>` + (!res ? '<p class="muted">Se ven al reiniciar el máster.</p>' : models.length ? `<table class="vt"><thead><tr><th>Modelo</th><th>Origen</th><th>Licencia</th><th></th></tr></thead><tbody>${
+      models.map(m => `<tr><td>🧊 ${esc(m.nombre)}</td><td>${esc(m.aportado_por?.startsWith("externo") ? "🌐 " + m.aportado_por : m.fuente || "—")}</td><td>${esc(m.licencia || "—")}</td><td>${
+        /\.gltf$/i.test(m.principal || "") ? '<small>glTF con texturas aparte (se usa en los renders)</small>'
+        : `<button class="mini" data-model="${esc(m.id)}" data-name="${esc((m.principal || m.id).split("/").pop())}">Descargar</button>`}</td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">Aún no hay modelos 3D en la biblioteca.</p>');
   bindDownloads(box);
+  box.querySelectorAll("img[data-asset]").forEach(async img => { try { img.src = await agentMedia(img.dataset.asset); } catch (e) { /* sin imagen */ } });
+  const save = async (url, name, b) => {
+    b.disabled = true; say("Descargando…");
+    try {
+      const blob = await (await api(url, true)).blob();
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); say("Descarga lista.");
+    } catch (e) { say(e.message, true); }
+    b.disabled = false;
+  };
+  box.querySelectorAll("button[data-img]").forEach(b => b.onclick = () => save(b.dataset.img, b.dataset.name.replace(/[^\w\- áéíóúñÁÉÍÓÚÑ()]/g, "").trim() + ".png", b));
+  box.querySelectorAll("button[data-model]").forEach(b => b.onclick = () => save(`/api/studio/resources/${encodeURIComponent(b.dataset.model)}/file`, b.dataset.name, b));
 }
 
 // ── Ajustes ──────────────────────────────────────────────────────────────
