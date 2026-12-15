@@ -374,7 +374,7 @@ async function agentShow(asset) {
   const out = box.querySelector(".agent-out");
   if (asset.status === "error") out.textContent = "Error: " + (asset.error || "desconocido");
   else if (asset.file && ["voz", "personaje"].includes(asset.kind)) { const a = document.createElement("audio"); a.controls = true; a.src = await agentMedia(asset.file); out.append(a); }
-  else if (asset.file && ["imagen", "personaje3d"].includes(asset.kind)) { const i = document.createElement("img"); i.src = await agentMedia(asset.file); i.style.maxWidth = "100%"; if (asset.kind === "personaje3d") i.style.width = "220px"; out.append(i); }
+  else if (asset.file && ["imagen", "personaje3d", "render3d"].includes(asset.kind)) { const i = document.createElement("img"); i.src = await agentMedia(asset.file); i.style.maxWidth = "100%"; if (asset.kind === "personaje3d") i.style.width = "220px"; out.append(i); }
   if (asset.text) { const p = document.createElement("p"); p.textContent = asset.text; out.append(p); }
   $("#chat-log").append(box); $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
   if (asset.status === "pending") setTimeout(async () => { if (agentCurrent?.id === asset.id) agentShow(await agentApi("/assets/" + asset.id)); }, 15000);
@@ -506,6 +506,23 @@ async function findResources(text) {
     if (d.otras_opciones?.length) chatLine("sys", "Otras opciones: " + d.otras_opciones.map(o => o.nombre).join(", "));
   } finally { wait.remove(); }
 }
+// Render profesional de un modelo libre: «renderiza una rata en una calle», «renderiza un sofá en vertical».
+const RENDER_RE = /^(render[ií]za(me)?|haz(me)? un render)(\s|$)/i;
+async function renderResource(text) {
+  const formato = /vertical|short|reel|tiktok/i.test(text) ? "vertical" : /cuadrad/i.test(text) ? "cuadrado" : "horizontal";
+  const calidad = /alta calidad|calidad alta|m[aá]xima calidad/i.test(text) ? "alta" : /r[aá]pid/i.test(text) ? "rapida" : "normal";
+  const texto = text.replace(/\b(en )?(vertical|horizontal|cuadrado)\b|,?\s*(en )?(alta calidad|calidad alta|m[aá]xima calidad|r[aá]pido)/gi, " ").replace(/\s+/g, " ").trim();
+  const wait = chatLine("wait", "Buscando el modelo y el ambiente (biblioteca y fuentes CC0)…");
+  try {
+    const r = await fetch("/api/studio/render", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: JSON.stringify({texto, formato, calidad})});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 404 && !d.detail ? RES_OFF : d.detail || "Error " + r.status);
+    chatLine("assistant", `Lo renderizo en el estudio con «${d.modelo}»` + (d.ambiente ? ` y el ambiente «${d.ambiente}».` : ".")
+      + (d.sin_ambiente ? " No encontré un ambiente libre para ese lugar; uso luz de estudio." : "") + " Tarda 1-3 minutos en el Kali.");
+    await agentShow(d.asset);
+  } finally { wait.remove(); }
+}
 $("#chat-files").addEventListener("change", () => {
   const n = $("#chat-files").files.length;
   $("#chat-pending").textContent = n ? `${n} archivo${n > 1 ? "s" : ""} listo${n > 1 ? "s" : ""} para enviar` : "";
@@ -533,6 +550,12 @@ $("#chat-form").addEventListener("submit", async e => {
       if (!r.ok) throw new Error(d.detail || "Error " + r.status);
       chat.push({role: "assistant", content: d.reply}); wait.remove(); chatLine("assistant", d.reply);
     } catch (err) { chat.pop(); wait.remove(); chatLine("err", err.message); }
+    finally { $("#chat-send").disabled = false; }
+    return;
+  }
+  if (RENDER_RE.test(text)) {
+    $("#chat-input").value = ""; chatLine("user", text); $("#chat-send").disabled = true;
+    try { await renderResource(text); } catch (err) { chatLine("err", err.message); }
     finally { $("#chat-send").disabled = false; }
     return;
   }

@@ -845,7 +845,7 @@ def share_loop():
 
 AGENT_FILES = ("node_agent.py", "node_fabrication.py", "telemetry.py", "template_render.py", "agent_roles.py",
                "fabrication_presets.py", "character_blender.py", "node_onboarding.py",
-               "character_acting.py", "character_accessories.py")
+               "character_acting.py", "character_accessories.py", "studio_pro.py")
 UPDATE_EVERY = 300.0
 
 

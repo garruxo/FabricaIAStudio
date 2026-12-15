@@ -1,6 +1,6 @@
 {
- "node_agent.py": "8ed4e22881e551e6ad3ef2e20479c5426788cd6aaab2f0ae7e92cadae9392651",
- "node_fabrication.py": "51d649f8cd87e54239e528cc04883d57e49bd5d304fc105b70c5a65f1522bfe5",
+ "node_agent.py": "211307cc3720c8fb6e718522825516340399ec802b365c9f886fe0449f178ddb",
+ "node_fabrication.py": "968dd41a1d4e39c1dd20754fab2403557812a1792e30a30289285a2a78b31349",
  "telemetry.py": "30af0fd9b2023d57e04e915ea57b4bbcdc31a49aff54e5ddf3cc66856a9e4b3b",
  "template_render.py": "e44b70134987e5ef0f27e9fd379bafda05750425f19549214221f69882b65101",
  "agent_roles.py": "2262896519cabc125649487279c901782d2ab41096735284f789db7bbeaa1e34",
@@ -8,5 +8,6 @@
  "character_blender.py": "991cc81e7ca3a15641aaa638577d062a6b42decebbedaf2b7c3a2b481415f248",
  "node_onboarding.py": "f8c88d832f2daaa28a7f657f05ef15954eea42cd46395d701a22321ad03615d3",
  "character_acting.py": "140df00f5c905e3529fd7d496409fb725f25348fcea291e4a20824a75508479f",
- "character_accessories.py": "7dc148d957bd77ed14ca05cd4c563c80e1644bc5b194b363fe1e0fce374ca1c1"
+ "character_accessories.py": "7dc148d957bd77ed14ca05cd4c563c80e1644bc5b194b363fe1e0fce374ca1c1",
+ "studio_pro.py": "50ece8ff1eb88986ad65b22bfc54956f14ae9b13c8661ea584786e91dbae644a"
 }

@@ -224,7 +224,7 @@ def fetch_polyhaven(slug: str, kind: str) -> dict:
     budget, saved, main = [0], [], ""
     if kind == "modelo":
         res = files.get("gltf", {})
-        pick = res.get("1k") or next(iter(res.values()), None)
+        pick = res.get("2k") or res.get("1k") or next(iter(res.values()), None)
         if not pick:
             raise HTTPException(404, "Ese modelo no tiene versión glTF.")
         gltf = pick["gltf"]

@@ -9,7 +9,7 @@ async function viewLibrary(box) {
   catch (e) { box.innerHTML = '<p class="muted">La biblioteca estará disponible al reiniciar GÉNESIS.</p>'; return; }
   const langOpts = Object.entries(lib.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   box.innerHTML = `
-    <h3>🧍 Personajes 3D creados</h3><div id="lib-chars" class="lib-grid"><p class="muted">Cargando…</p></div>
+    <h3>🧍 Personajes y renders 3D creados</h3><div id="lib-chars" class="lib-grid"><p class="muted">Cargando…</p></div>
     <h3>☺ Personajes narradores</h3>
     <table class="vt"><tr><th>Personaje</th><th>Idioma</th><th>Voz</th><th>Estilo</th><th></th></tr>
     ${lib.characters.map(c => `<tr><td><b>${esc(c.name)}</b> <small>@${esc(c.handle)}</small></td><td>${esc(lib.languages[c.lang] || c.lang)}</td>
@@ -101,7 +101,7 @@ async function viewLibrary(box) {
 // Personajes 3D que GÉNESIS ha creado (desde el chat o por los nodos), con su imagen.
 async function showCreatedCharacters(grid) {
   try {
-    const list = (await api("/api/studio/agent/assets?limit=60")).assets.filter(a => a.kind === "personaje3d" && a.file);
+    const list = (await api("/api/studio/agent/assets?limit=60")).assets.filter(a => ["personaje3d", "render3d"].includes(a.kind) && a.file);
     grid.innerHTML = list.map(a => `<figure><a target="_blank" data-full="${esc(a.file)}"><img alt="${esc(a.title)}" data-asset="${esc(a.file)}"></a>
       <figcaption>${esc(a.title.replace(/^Personaje 3D: /, ""))}</figcaption></figure>`).join("")
       || '<p class="muted">Todavía no hay personajes. Pídelos en el chat: «crea un personaje».</p>';

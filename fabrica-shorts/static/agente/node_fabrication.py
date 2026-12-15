@@ -574,6 +574,71 @@ def character_render(payload: dict, task_id: str, fetch_file, upload_file, work_
     return {"artifact": upload_file(image, task_id)}
 
 
+STUDIO_KEYS = {"hdri_fuerza": (int, float), "ancho": int, "alto": int, "muestras": int, "angulo": (int, float),
+               "altura_camara": (int, float), "fondo": str, "lente_mm": (int, float), "desenfoque": (int, float)}
+STUDIO_MODEL_EXTS = (".glb", ".gltf", ".obj", ".fbx")
+STUDIO_MAX_FILES = 200
+STUDIO_MAX_BYTES = 600 * 1024 * 1024
+
+
+def studio_params(raw: dict) -> dict:
+    """Solo valores conocidos y del tipo esperado; studio_pro.py vuelve a acotarlos."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: raw[k] for k, t in STUDIO_KEYS.items() if isinstance(raw.get(k), t) and not isinstance(raw.get(k), bool)}
+
+
+def unpack_bundle(bundle: Path, folder: Path) -> tuple[Path, Path | None]:
+    """Descomprime el paquete del estudio sin salirse de la carpeta. Devuelve (modelo, hdri o None)."""
+    import zipfile
+    folder.mkdir(parents=True, exist_ok=True)
+    root = folder.resolve()
+    with zipfile.ZipFile(bundle) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        if len(infos) > STUDIO_MAX_FILES or sum(i.file_size for i in infos) > STUDIO_MAX_BYTES:
+            raise ValueError("El paquete del modelo es demasiado grande.")
+        for info in infos:
+            target = (root / info.filename).resolve()
+            if root not in target.parents:
+                raise ValueError("El paquete trae rutas no válidas.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+    files = sorted(p for p in root.rglob("*") if p.is_file())
+    model = next((p for ext in STUDIO_MODEL_EXTS for p in files if p.suffix.lower() == ext and "hdri" not in p.parts), None)
+    hdri = next((p for p in files if p.suffix.lower() in (".hdr", ".exr")), None)
+    if not model:
+        raise ValueError("El paquete no trae ningún modelo 3D.")
+    return model, hdri
+
+
+def studio_render(payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path) -> dict:
+    """Modelo descargado (paquete .zip con su textura y, si viene, un HDRI) en el estudio profesional."""
+    if not shutil.which("blender"):
+        raise RuntimeError("No hay Blender instalado en este nodo.")
+    script = Path(__file__).resolve().parent / "studio_pro.py"
+    if not script.is_file():
+        raise RuntimeError("Falta studio_pro.py en este nodo; actualiza el agente.")
+    if Path(str(payload.get("filename") or "")).suffix.lower() != ".zip" or not payload.get("file_id"):
+        raise ValueError("El estudio necesita el modelo empaquetado en .zip.")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    folder = work_dir / f"{task_id}-estudio"
+    try:
+        model, hdri = unpack_bundle(fetch_file(payload["file_id"], f"{task_id}.zip", task_id), folder)
+        params = studio_params(payload.get("estudio"))
+        if hdri:
+            params["hdri"] = str(hdri)
+        pfile = folder / "params.json"
+        pfile.write_text(json.dumps(params), encoding="utf-8")
+        image = work_dir / f"{task_id}-estudio.png"
+        done = subprocess.run(["blender", "-b", "--factory-startup", "-P", str(script), "--", str(model), str(image), str(pfile)],
+                              capture_output=True, text=True, timeout=RENDER3D_TIMEOUT)
+        if done.returncode or not image.is_file():
+            raise RuntimeError("Blender no pudo renderizar en el estudio: " + (done.stderr or done.stdout).strip()[-400:])
+        return {"artifact": upload_file(image, task_id)}
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, work_dir: Path, ask_llm=None) -> dict:
     if kind == "print_3d_control":
         return control_print(str(payload.get("control") or ""))
@@ -605,6 +670,8 @@ def execute(kind: str, payload: dict, task_id: str, fetch_file, upload_file, wor
         return {"artifact": upload_file(stl, task_id), "source": upload_file(scad, task_id), "size_mm": size}
     if kind == "render_3d" and payload.get("bench"):
         return blender_bench(payload, work_dir, task_id)
+    if kind == "render_3d" and payload.get("estudio") is not None:
+        return studio_render(payload, task_id, fetch_file, upload_file, work_dir)
     if kind == "render_3d" and payload.get("character"):
         return character_render(payload, task_id, fetch_file, upload_file, work_dir)
     file_id, name = payload.get("file_id"), Path(str(payload.get("filename") or "archivo")).name
