@@ -41,7 +41,9 @@ Casi todos tenemos un cajón con móviles y ordenadores que "ya no sirven". Por 
 
 ## Inicio rápido
 
-Requisitos: Linux de 64 bits, Docker con Compose y [Ollama](https://ollama.com).
+Lo único exigente es **un equipo máster capaz de ejecutar una IA pequeña** (en nuestras pruebas, un portátil de 8 GB con un modelo de 3B). El resto pueden ser equipos antiguos de 4, 6 u 8 GB que por sí solos no podrían con la IA.
+
+Requisitos del máster: Linux de 64 bits, Docker con Compose y [Ollama](https://ollama.com).
 
 ```bash
 git clone https://github.com/garruxo/FabricaIAStudio.git
